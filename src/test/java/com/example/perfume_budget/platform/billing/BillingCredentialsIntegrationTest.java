@@ -325,4 +325,18 @@ class BillingCredentialsIntegrationTest extends AbstractBillingIntegrationTest {
         assertThat(credentialService.secretKey(BillingEnvironment.TEST)).contains("sk_test_DOCSEXAMPLEONLYNOTAKEY0009");
         assertThat(credentialService.secretKey(BillingEnvironment.LIVE)).isEmpty();
     }
+
+    @Test
+    void aGeneric403DoesNotPauseBilling_onlyA401OrAnInvalidKey403Does() throws Exception {
+        putCredentials("test", TEST_PK, TEST_SK);
+        verifyCredentials("test");
+        fake.outage(403, "You are not allowed to do this");
+        assertThat(paystackClient.verify(BillingEnvironment.TEST, "sub-t-1-tc-0-1")).isEqualTo(new PaystackResult.Rejected<com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction>(403));
+        assertThat(stored("status", "TEST")).as("one odd 403 must not mark the keys FAILED").isEqualTo("VERIFIED");
+        assertThat(data(asAdmin(get(SETTINGS), null)).get("health").get("paused").asBoolean()).isFalse();
+        fake.outage(403, "Invalid key");
+        assertThat(paystackClient.verify(BillingEnvironment.TEST, "sub-t-1-tc-0-1")).isInstanceOf(PaystackResult.KeyRejected.class);
+        assertThat(stored("status", "TEST")).isEqualTo("FAILED");
+        fake.outage(0);
+    }
 }

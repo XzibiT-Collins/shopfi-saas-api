@@ -35,24 +35,54 @@ class DevBillingControllerTest {
         @Bean Clock globalClock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
         @Bean BillingClock billingClock(Clock c) { return new BillingClock(c); }
         @Bean IdleBillingRound round() { return new IdleBillingRound(); }
+        @Bean com.example.perfume_budget.platform.billing.credentials.BillingCredentialRepository credentials() {
+            return org.mockito.Mockito.mock(com.example.perfume_budget.platform.billing.credentials.BillingCredentialRepository.class);
+        }
     }
 
     ApplicationContextRunner runner() {
         return new ApplicationContextRunner().withUserConfiguration(Beans.class, DevBillingController.class);
     }
 
+    private static org.springframework.boot.test.context.runner.ApplicationContextRunner profiles(ApplicationContextRunner r, String... profiles) {
+        return r.withInitializer(c -> c.getEnvironment().setActiveProfiles(profiles));
+    }
+
     @Test
-    void theBeanExistsOnlyWithTheDevFlagAndNeverUnderProd() {
-        runner().withPropertyValues("tenant.dev-endpoints.enabled=true").withInitializer(c -> c.getEnvironment().setActiveProfiles("dev"))
-                .run(ctx -> assertThat(ctx).hasSingleBean(DevBillingController.class));
-        runner().withPropertyValues("tenant.dev-endpoints.enabled=true")
-                .run(ctx -> assertThat(ctx).hasSingleBean(DevBillingController.class));
-        runner().run(ctx -> assertThat(ctx).doesNotHaveBean(DevBillingController.class));
-        runner().withPropertyValues("tenant.dev-endpoints.enabled=false").withInitializer(c -> c.getEnvironment().setActiveProfiles("dev"))
-                .run(ctx -> assertThat(ctx).doesNotHaveBean(DevBillingController.class));
-        // the second, independent switch: the flag leaked into production config, the bean still does not exist
-        runner().withPropertyValues("tenant.dev-endpoints.enabled=true").withInitializer(c -> c.getEnvironment().setActiveProfiles("prod"))
-                .run(ctx -> assertThat(ctx).doesNotHaveBean(DevBillingController.class));
+    void theBeanExistsOnlyUnderDevOrTestWithTheFlag_andNeverWhenProdIsActive_orWithNoProfileAtAll() {
+        String flag = "tenant.dev-endpoints.enabled=true";
+        profiles(runner().withPropertyValues(flag), "dev").run(ctx -> assertThat(ctx).hasSingleBean(DevBillingController.class));
+        profiles(runner().withPropertyValues(flag), "test").run(ctx -> assertThat(ctx).hasSingleBean(DevBillingController.class));
+        // the flag alone is not enough: an UNSET profile (staging, a forgotten ACTIVE_PROFILE) never gets the controller
+        runner().withPropertyValues(flag).run(ctx -> assertThat(ctx).doesNotHaveBean(DevBillingController.class));
+        profiles(runner().withPropertyValues(flag), "staging").run(ctx -> assertThat(ctx).doesNotHaveBean(DevBillingController.class));
+        // the profile alone is not enough either
+        profiles(runner(), "dev").run(ctx -> assertThat(ctx).doesNotHaveBean(DevBillingController.class));
+        profiles(runner().withPropertyValues("tenant.dev-endpoints.enabled=false"), "dev").run(ctx -> assertThat(ctx).doesNotHaveBean(DevBillingController.class));
+        // prod wins, alone or together with dev / test
+        for (String[] combo : new String[][]{{"prod"}, {"prod", "dev"}, {"dev", "prod"}, {"prod", "test"}, {"prod", "dev", "test"}}) {
+            profiles(runner().withPropertyValues(flag), combo).run(ctx -> assertThat(ctx).as(String.join(",", combo)).doesNotHaveBean(DevBillingController.class));
+        }
+    }
+
+    @Test
+    void clockMovesAndRoundsAreRefusedWhileLiveKeysAreStored() throws Exception {
+        var repo = org.mockito.Mockito.mock(com.example.perfume_budget.platform.billing.credentials.BillingCredentialRepository.class);
+        var live = new com.example.perfume_budget.platform.billing.credentials.BillingCredential();
+        live.setEnvironment(com.example.perfume_budget.platform.billing.BillingEnvironment.LIVE);
+        live.setSecretKeyEncrypted("v1:x");
+        org.mockito.Mockito.when(repo.findById(com.example.perfume_budget.platform.billing.BillingEnvironment.LIVE)).thenReturn(java.util.Optional.of(live));
+        MockMvc refusing = MockMvcBuilders.standaloneSetup(new DevBillingController(billing, new IdleBillingRound(), repo))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        for (var b : new org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder[]{
+                post("/api/v1/dev/billing/clock/advance").contentType("application/json").content("{\"seconds\":60}"), post("/api/v1/dev/billing/run")}) {
+            var r = refusing.perform(b).andReturn().getResponse();
+            assertThat(r.getStatus()).isEqualTo(409);
+            assertThat(r.getContentAsString()).contains("DEV_BILLING_REFUSED");
+        }
+        assertThat(billing.offsetSeconds()).isZero();
+        // the read-only clock view stays available
+        assertThat(refusing.perform(get("/api/v1/dev/billing/clock")).andReturn().getResponse().getStatus()).isEqualTo(200);
     }
 
     // ------------------------------------------------------------------------------------------ behaviour
@@ -65,7 +95,7 @@ class DevBillingControllerTest {
     void setUp() {
         global = Clock.fixed(NOW, ZoneOffset.UTC);
         billing = new BillingClock(global);
-        mvc = MockMvcBuilders.standaloneSetup(new DevBillingController(billing, new IdleBillingRound()))
+        mvc = MockMvcBuilders.standaloneSetup(new DevBillingController(billing, new IdleBillingRound(), org.mockito.Mockito.mock(com.example.perfume_budget.platform.billing.credentials.BillingCredentialRepository.class)))
                 .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(
                         org.springframework.http.converter.json.Jackson2ObjectMapperBuilder.json()
                                 .featuresToDisable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).build()))

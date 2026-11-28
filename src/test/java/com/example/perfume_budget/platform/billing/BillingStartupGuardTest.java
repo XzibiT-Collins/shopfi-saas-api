@@ -78,6 +78,21 @@ class BillingStartupGuardTest {
     }
 
     @Test
+    void prodWinsWhenItIsActiveTogetherWithDevOrTest_theGuardStaysStrict() {
+        for (String[] combo : new String[][]{{"prod", "dev"}, {"dev", "prod"}, {"prod", "test"}, {"prod", "dev", "test"}}) {
+            MockEnvironment e = new MockEnvironment().withProperty("platform.encryption.key", BillingStartupGuard.DEV_DEFAULT_KEY)
+                    .withProperty("billing.paystack.test-base-url", "http://127.0.0.1:19090");
+            e.setActiveProfiles(combo);
+            assertThatThrownBy(() -> start(e)).as(String.join(",", combo)).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("development default").hasMessageContaining("test-base-url");
+        }
+        // dev + test without prod is still lenient
+        MockEnvironment lenient = new MockEnvironment().withProperty("platform.encryption.key", BillingStartupGuard.DEV_DEFAULT_KEY);
+        lenient.setActiveProfiles("dev", "test");
+        start(lenient);
+    }
+
+    @Test
     void theMessageNeverContainsAKey() {
         String secretish = "super-secret-short";
         assertThatThrownBy(() -> start(env("prod", secretish))).hasMessageNotContaining(secretish);

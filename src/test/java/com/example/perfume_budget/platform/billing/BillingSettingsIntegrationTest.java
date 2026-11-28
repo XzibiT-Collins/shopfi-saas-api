@@ -415,4 +415,65 @@ class BillingSettingsIntegrationTest extends AbstractBillingIntegrationTest {
         assertThat(call(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(SETTINGS).cookie(c2).header("Origin", CONSOLE)
                 .contentType("application/json").content(b.toString())).getStatus()).isEqualTo(200);
     }
+
+    // ------------------------------------------------------------------------------------------ LIVE needs its own key (Security Low 1)
+
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.core.env.ConfigurableEnvironment environment;
+
+    private void blankDedicatedKey(boolean blank) {
+        var sources = environment.getPropertySources();
+        sources.remove("test-blank-billing-key");
+        if (blank) {
+            sources.addFirst(new org.springframework.core.env.MapPropertySource("test-blank-billing-key", java.util.Map.of("billing.encryption.key", "")));
+        }
+    }
+
+    @Test
+    void activatingLiveOrEnablingBillingOnLiveRequiresASeparateBillingKey() throws Exception {
+        String livePk = "pk_" + "live_" + "DOCSEXAMPLEONLYNOTAKEY0001";
+        String liveSk = "sk_" + "live_" + "DOCSEXAMPLEONLYNOTAKEY0002";
+        assertThat(putCredentials("live", livePk, liveSk).getStatus()).isEqualTo(200);
+        assertThat(verifyCredentials("live").getStatus()).isEqualTo(200);
+        try {
+            blankDedicatedKey(true);
+            assertThat(cipher.hasDedicatedKey()).isFalse();
+            ObjectNode live = settingsBody();
+            live.put("activeEnvironment", "LIVE");
+            MockHttpServletResponse r = putSettings(live);
+            assertThat(r.getStatus()).isEqualTo(400);
+            assertThat(body(r).at("/data/activeEnvironment").asText()).isEqualTo(
+                    com.example.perfume_budget.platform.billing.settings.BillingSettingsService.LIVE_KEY_MESSAGE);
+            assertThat(scalar("SELECT version FROM master.billing_settings")).isZero();
+        } finally {
+            blankDedicatedKey(false);
+        }
+        assertThat(cipher.hasDedicatedKey()).isTrue();
+        ObjectNode live = settingsBody();
+        live.put("activeEnvironment", "LIVE");
+        assertThat(putSettings(live).getStatus()).as("with a dedicated key LIVE can be activated").isEqualTo(200);
+        // enabling billing on the (now active) LIVE environment is the second gate
+        try {
+            blankDedicatedKey(true);
+            ObjectNode on = settingsBody();
+            on.put("billingEnabled", true);
+            MockHttpServletResponse r = putSettings(on);
+            assertThat(r.getStatus()).isEqualTo(400);
+            assertThat(body(r).at("/data/billingEnabled").asText()).isEqualTo(
+                    com.example.perfume_budget.platform.billing.settings.BillingSettingsService.LIVE_KEY_MESSAGE);
+        } finally {
+            blankDedicatedKey(false);
+        }
+        ObjectNode on = settingsBody();
+        on.put("billingEnabled", true);
+        assertThat(putSettings(on).getStatus()).isEqualTo(200);
+        // TEST never needs it
+        blankDedicatedKey(true);
+        try {
+            ObjectNode t = settingsBody();
+            t.put("graceDays", 9);
+            assertThat(putSettings(t).getStatus()).isEqualTo(200);
+        } finally {
+            blankDedicatedKey(false);
+        }
+    }
 }

@@ -39,7 +39,7 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
         fake.reset();
         throttle.reset();
         billingClock.reset();
-        paystackClient.resetCircuitsForTests();
+        com.example.perfume_budget.platform.billing.paystack.CircuitTestAccess.reset(paystackClient);
         resetBillingTables();
     }
 
@@ -54,6 +54,13 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
         } catch (java.sql.SQLException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** Leaves no stored keys behind: a LIVE row would make the next dev / test context refuse to start (DevLiveCredentialsGuard). */
+    @org.junit.jupiter.api.AfterEach
+    void cleanBillingTables() {
+        fake.reset();
+        resetBillingTables();
     }
 
     protected static void resetBillingTables() {

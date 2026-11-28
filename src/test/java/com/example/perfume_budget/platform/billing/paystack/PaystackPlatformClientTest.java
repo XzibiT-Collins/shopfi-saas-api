@@ -307,6 +307,42 @@ class PaystackPlatformClientTest {
     }
 
     @Test
+    void onlyA401OrAnInvalidKey403IsARejectedKey_aGeneric403IsAnOrdinaryRejection() {
+        com.sun.net.httpserver.HttpServer generic = rawServer(403, "{\"status\":false,\"message\":\"You do not have permission to perform this action\"}");
+        com.sun.net.httpserver.HttpServer badKey = rawServer(403, "{\"status\":false,\"message\":\"Invalid key\"}");
+        com.sun.net.httpserver.HttpServer noBody = rawServer(403, "");
+        com.sun.net.httpserver.HttpServer unauthorized = rawServer(401, "{\"status\":false,\"message\":\"anything\"}");
+        try {
+            PaystackPlatformClient g = newClient(props("http://127.0.0.1:" + generic.getAddress().getPort(), fake.checkoutPrefix(), 400, 2), Optional.of(SECRET));
+            assertThat(g.verify(BillingEnvironment.TEST, "sub-t-1-tc-0-1")).isEqualTo(new PaystackResult.Rejected<Transaction>(403));
+            assertThat(rejected).as("a generic 403 must NOT pause billing").isEmpty();
+            PaystackPlatformClient n = newClient(props("http://127.0.0.1:" + noBody.getAddress().getPort(), fake.checkoutPrefix(), 400, 2), Optional.of(SECRET));
+            assertThat(n.verify(BillingEnvironment.TEST, "sub-t-1-tc-0-1")).isEqualTo(new PaystackResult.Rejected<Transaction>(403));
+            assertThat(rejected).isEmpty();
+            PaystackPlatformClient b = newClient(props("http://127.0.0.1:" + badKey.getAddress().getPort(), fake.checkoutPrefix(), 400, 2), Optional.of(SECRET));
+            assertThat(b.verify(BillingEnvironment.TEST, "sub-t-1-tc-0-1")).isInstanceOf(PaystackResult.KeyRejected.class);
+            assertThat(rejected).containsExactly(BillingEnvironment.TEST);
+            PaystackPlatformClient u = newClient(props("http://127.0.0.1:" + unauthorized.getAddress().getPort(), fake.checkoutPrefix(), 400, 2), Optional.of(SECRET));
+            assertThat(u.verify(BillingEnvironment.LIVE, "sub-l-1-tc-0-1")).isInstanceOf(PaystackResult.KeyRejected.class);
+            assertThat(rejected).containsExactly(BillingEnvironment.LIVE);
+        } finally {
+            generic.stop(0);
+            badKey.stop(0);
+            noBody.stop(0);
+            unauthorized.stop(0);
+        }
+    }
+
+    @Test
+    void noPublicMethodOfTheClientIsTestOnly() {
+        for (java.lang.reflect.Method m : PaystackPlatformClient.class.getDeclaredMethods()) {
+            if (m.getName().toLowerCase().contains("fortest") || m.getName().toLowerCase().contains("test")) {
+                assertThat(java.lang.reflect.Modifier.isPublic(m.getModifiers())).as(m.getName() + " must not be reachable from production code").isFalse();
+            }
+        }
+    }
+
+    @Test
     void anUnparseableSuccessAnswerIsUnknownOutcomeNotAGuess() {
         com.sun.net.httpserver.HttpServer raw = rawServer(200, "<html>not json</html>");
         try {

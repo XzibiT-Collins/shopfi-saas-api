@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
+ * (prod wins: when {@code prod} is active together with dev or test the strict rules apply, QA L1.)
  * Startup refusals of the platform billing (BILL-01 AC5, billing.md 19.1, 21 items 2 and 17). Outside the {@code dev} and
  * {@code test} profiles (an UNSET profile counts as production) the application REFUSES TO START when
  * <ul>
@@ -25,7 +26,7 @@ public class BillingStartupGuard {
     public static final int MIN_KEY_LENGTH = 32;
 
     public BillingStartupGuard(Environment env, BillingProperties props) {
-        boolean lenient = env.acceptsProfiles(Profiles.of("dev", "test"));
+        boolean lenient = env.acceptsProfiles(Profiles.of("dev", "test")) && !env.acceptsProfiles(Profiles.of("prod"));
         List<String> problems = problems(lenient, env.getProperty("platform.encryption.key", ""),
                 env.getProperty("billing.encryption.key", ""), props);
         if (!problems.isEmpty()) {

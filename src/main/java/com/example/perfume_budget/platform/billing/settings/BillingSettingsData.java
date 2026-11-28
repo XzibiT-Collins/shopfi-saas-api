@@ -62,4 +62,10 @@ public record BillingSettingsData(
         int cardDeclineAlertThresholdPerHour,
         int cardSetupStopThresholdPerHour,
         long refundConfirmThresholdPesewas) {
+
+    /** The business identity (name, address, TIN, e-mail, phone) must not reach a log line through a record's default toString. */
+    @Override
+    public String toString() {
+        return "BillingSettingsData[billingEnabled=" + billingEnabled + ", activeEnvironment=" + activeEnvironment + "]";
+    }
 }

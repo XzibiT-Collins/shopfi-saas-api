@@ -246,7 +246,7 @@ class BillingDocContractTest extends AbstractBillingIntegrationTest {
         // base 2026-11-27T09:30:00Z + 1209540 s = 2026-12-11T09:29:00Z (the dev-clock example)
         Clock base = Clock.fixed(Instant.parse("2026-11-27T09:30:00Z"), ZoneOffset.UTC);
         BillingClock billing = new BillingClock(base);
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DevBillingController(billing, new IdleBillingRound()))
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DevBillingController(billing, new IdleBillingRound(), org.mockito.Mockito.mock(com.example.perfume_budget.platform.billing.credentials.BillingCredentialRepository.class)))
                 .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(
                         org.springframework.http.converter.json.Jackson2ObjectMapperBuilder.json()
                                 .featuresToDisable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).build()))

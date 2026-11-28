@@ -47,6 +47,11 @@ public class BillingSecretCipher {
         keyFor(currentVersion); // fail at startup when the current key is missing
     }
 
+    /** True when {@code billing.encryption.key} is set (not merely the fallback to the platform key); read at call time. */
+    public boolean hasDedicatedKey() {
+        return !env.getProperty("billing.encryption.key", "").isBlank();
+    }
+
     public int currentVersion() {
         return currentVersion;
     }

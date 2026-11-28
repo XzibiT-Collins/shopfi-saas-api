@@ -139,6 +139,7 @@ public final class FakePaystackServer implements AutoCloseable {
     private volatile long delayedSeconds = 2;
     private volatile long hangMillis = 30_000;
     private volatile int forcedStatus;
+    private volatile String forcedMessage = "outage";
 
     private FakePaystackServer(int port) throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
@@ -193,7 +194,13 @@ public final class FakePaystackServer implements AutoCloseable {
 
     /** Every API request answers this HTTP status (a Paystack outage); 0 ends the outage. The control API is unaffected. */
     public FakePaystackServer outage(int httpStatus) {
+        return outage(httpStatus, "outage");
+    }
+
+    /** As {@link #outage(int)} with the message of the Paystack error body (for example a 403 "Invalid key"). */
+    public FakePaystackServer outage(int httpStatus, String message) {
         this.forcedStatus = httpStatus;
+        this.forcedMessage = message;
         return this;
     }
 
@@ -243,6 +250,7 @@ public final class FakePaystackServer implements AutoCloseable {
         delayedSeconds = 2;
         hangMillis = 30_000;
         forcedStatus = 0;
+        forcedMessage = "outage";
     }
 
     /** Mints a reusable authorization for a card without going through the checkout (test setup). Returns the code. */
@@ -366,7 +374,7 @@ public final class FakePaystackServer implements AutoCloseable {
             Long amount = body.hasNonNull("amount") ? body.get("amount").asLong() : null;
             recordRequest(method, path, query, reference, amount, known);
             if (forcedStatus != 0) {
-                send(ex, forcedStatus, error("outage"));
+                send(ex, forcedStatus, error(forcedMessage));
                 return;
             }
             if (!known) {

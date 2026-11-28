@@ -45,6 +45,9 @@ import java.util.Map;
 @Service
 public class BillingSettingsService {
 
+    /** The error when LIVE would be activated or billing enabled on LIVE without a configured {@code billing.encryption.key}. */
+    public static final String LIVE_KEY_MESSAGE =
+            "LIVE needs its own billing.encryption.key (set it on the server; the platform key fallback is not allowed for LIVE)";
     static final int MAX_PAGE_SIZE = 100;
     static final int DEFAULT_PAGE_SIZE = 20;
     static final int MAX_PAGE = 1_000_000;
@@ -58,10 +61,13 @@ public class BillingSettingsService {
     private final BillingClock billingClock;
     private final Clock clock;
     private final EntityManager em;
+    private final com.example.perfume_budget.platform.billing.credentials.BillingSecretCipher cipher;
 
     public BillingSettingsService(BillingSettingsRepository repository, BillingCredentialRepository credentials,
                                   BillingSettingsAuditRepository auditRepository, NextNumberSource numbers,
-                                  BillingProperties props, BillingClock billingClock, Clock clock, EntityManager em) {
+                                  BillingProperties props, BillingClock billingClock, Clock clock, EntityManager em,
+                                  com.example.perfume_budget.platform.billing.credentials.BillingSecretCipher cipher) {
+        this.cipher = cipher;
         this.repository = repository;
         this.credentials = credentials;
         this.auditRepository = auditRepository;
@@ -126,6 +132,12 @@ public class BillingSettingsService {
         if (Boolean.TRUE.equals(parsed.billingEnabled()) && !row.isBillingEnabled() && target != null
                 && status.get(target) != CredentialStatus.VERIFIED) {
             errors.putIfAbsent("billingEnabled", "billing cannot be enabled until the active environment's credentials are verified");
+        }
+        // Security Low 1: LIVE money needs a key of its own, not the platform-key fallback
+        boolean liveActivated = target == BillingEnvironment.LIVE && row.getActiveEnvironment() != BillingEnvironment.LIVE;
+        boolean liveEnabled = target == BillingEnvironment.LIVE && Boolean.TRUE.equals(parsed.billingEnabled()) && !row.isBillingEnabled();
+        if ((liveActivated || liveEnabled) && !cipher.hasDedicatedKey()) {
+            errors.putIfAbsent(liveActivated ? "activeEnvironment" : "billingEnabled", LIVE_KEY_MESSAGE);
         }
     }
 

@@ -41,10 +41,10 @@ public class PlatformBillingCredentialController {
 
     @PutMapping(path = "/{environment}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CustomApiResponse<CredentialStatusView>> put(@PathVariable String environment,
-                                                                       @RequestBody JsonNode request,
+                                                                       @RequestBody RedactedBody body,
                                                                        @AuthenticationPrincipal PlatformPrincipal actor) {
         BillingEnvironment env = environment(environment);
-        PlatformBillingSettingsController.requireObject(request);
+        JsonNode request = RedactedBody.requireObject(body);
         throttle.write(actor);
         return ResponseEntity.ok(CustomApiResponse.success(credentials.put(env, request, actor)));
     }

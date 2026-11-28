@@ -21,7 +21,16 @@ public final class LogCapture implements AutoCloseable {
     private final Logger app = (Logger) LoggerFactory.getLogger("com.example.perfume_budget");
     private final Level previous;
 
+    private final Level previousRoot;
+
+    /** Frameworks too at {@code frameworkLevel} (TRACE: what an operator sees after switching on debugging). */
+    public LogCapture(Level frameworkLevel) {
+        this();
+        root.setLevel(frameworkLevel);
+    }
+
     public LogCapture() {
+        previousRoot = root.getLevel();
         // OUR code at every level (a debug line that leaks is a leak); the frameworks at the configured levels (a framework's
         // TRACE dump of a request is never on in production)
         previous = app.getLevel();
@@ -56,6 +65,7 @@ public final class LogCapture implements AutoCloseable {
     public void close() {
         root.detachAppender(appender);
         app.setLevel(previous);
+        root.setLevel(previousRoot);
         appender.stop();
     }
 }

@@ -43,17 +43,17 @@ public class PlatformBillingSettingsController {
     }
 
     @PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<CustomApiResponse<BillingSettingsView>> put(@RequestBody JsonNode request,
+    public ResponseEntity<CustomApiResponse<BillingSettingsView>> put(@RequestBody RedactedBody body,
                                                                       @AuthenticationPrincipal PlatformPrincipal actor) {
-        requireObject(request);
+        JsonNode request = RedactedBody.requireObject(body);
         throttle.write(actor);
         return ResponseEntity.ok(CustomApiResponse.success(settings.put(request, actor)));
     }
 
     /** No state change and no counter is consumed, so it is not a write for the throttle. */
     @PostMapping(path = "/number-preview", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<CustomApiResponse<Map<String, String>>> numberPreview(@RequestBody JsonNode request) {
-        requireObject(request);
+    public ResponseEntity<CustomApiResponse<Map<String, String>>> numberPreview(@RequestBody RedactedBody body) {
+        JsonNode request = RedactedBody.requireObject(body);
         return ResponseEntity.ok(CustomApiResponse.success(settings.numberPreview(request)));
     }
 
@@ -61,11 +61,5 @@ public class PlatformBillingSettingsController {
     public ResponseEntity<CustomApiResponse<SettingsAuditPageView>> audit(@RequestParam(required = false) Integer page,
                                                                           @RequestParam(required = false) Integer size) {
         return ResponseEntity.ok(CustomApiResponse.success(settings.audit(page, size)));
-    }
-
-    static void requireObject(JsonNode body) {
-        if (body == null || !body.isObject()) {
-            throw new BadRequestException("Request body is missing or malformed.");
-        }
     }
 }

@@ -107,8 +107,8 @@ public class PaystackPlatformClient {
         }
     }
 
-    /** Test support only: closes every circuit (the client is a singleton shared by cached test contexts). */
-    public void resetCircuitsForTests() {
+    /** Test support only, package-private (reached through a test helper in this package): closes every circuit. */
+    void resetCircuitsForTests() {
         for (BillingEnvironment e : BillingEnvironment.values()) {
             breakers.put(e, new CircuitBreaker(breakerThreshold, breakerOpenFor, breakerClock));
         }
@@ -269,7 +269,7 @@ public class PaystackPlatformClient {
             }
             int status = response.statusCode();
             JsonNode root = readJson(response);
-            if (status == 401 || status == 403) {
+            if (status == 401 || (status == 403 && messageSaysInvalidKey(root))) {
                 breaker.success();
                 if (recordRejection) {
                     credentials.keyRejected(env);
@@ -306,6 +306,19 @@ public class PaystackPlatformClient {
         } finally {
             bulkhead.release();
         }
+    }
+
+    /**
+     * Security Low 3: ONLY a 401, or a 403 whose message says the key is invalid, is a rejected key (a platform fault that
+     * marks the environment FAILED and pauses billing). Any other 403 (a refused single call, a permission on one resource) is
+     * an ordinary {@link PaystackResult.Rejected}: one odd answer must never pause billing for every tenant.
+     */
+    static boolean messageSaysInvalidKey(JsonNode root) {
+        if (root == null) {
+            return false;
+        }
+        String message = root.path("message").asText("").toLowerCase(java.util.Locale.ROOT);
+        return message.contains("invalid key");
     }
 
     private HttpRequest buildRequest(BillingEnvironment env, String method, String path, JsonNode payload, String secretKey) {
