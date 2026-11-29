@@ -44,10 +44,13 @@ public class PlatformBillingOpsController {
     private final BillingSettingsService settings;
     private final BillingAdminThrottle throttle;
     private final com.example.perfume_budget.platform.billing.audit.BillingAuditService audit;
+    private final com.example.perfume_budget.platform.billing.card.CardStepLimits cardLimits;
 
     public PlatformBillingOpsController(BillingOpsService ops, ReconciliationService reconciliation, ReconciliationRunner runner,
                                         BillingSettingsService settings, BillingAdminThrottle throttle,
-                                        com.example.perfume_budget.platform.billing.audit.BillingAuditService audit) {
+                                        com.example.perfume_budget.platform.billing.audit.BillingAuditService audit,
+                                        com.example.perfume_budget.platform.billing.card.CardStepLimits cardLimits) {
+        this.cardLimits = cardLimits;
         this.ops = ops;
         this.reconciliation = reconciliation;
         this.runner = runner;
@@ -136,5 +139,28 @@ public class PlatformBillingOpsController {
         } catch (ReconciliationService.InProgress ex) {
             throw new ApiCodeException(HttpStatus.CONFLICT, "RECONCILIATION_IN_PROGRESS", "A reconciliation run is already in progress.");
         }
+    }
+
+    /** The platform-wide card-step stop (billing.md 5.8): whether it is latched, since when, and the last resume. */
+    @GetMapping("/billing/card-setup")
+    public ResponseEntity<CustomApiResponse<Map<String, Object>>> cardSetup() {
+        Map<String, Object> raw = cardLimits.state();
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("paused", raw.get("paused"));
+        out.put("since", raw.get("since") == null ? null : ((java.sql.Timestamp) raw.get("since")).toInstant());
+        out.put("resumedAt", raw.get("resumed_at") == null ? null : ((java.sql.Timestamp) raw.get("resumed_at")).toInstant());
+        return ResponseEntity.ok(CustomApiResponse.success(out));
+    }
+
+    /** Resumes the card step after the platform stop. Audited (actor, reason); declines so far no longer count. */
+    @PostMapping(path = "/billing/card-setup/resume", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<CustomApiResponse<Map<String, Object>>> resumeCardSetup(@RequestBody RedactedBody body,
+                                                                                  @AuthenticationPrincipal PlatformPrincipal actor) {
+        JsonNode request = RedactedBody.requireObject(body);
+        throttle.action(actor);
+        JsonNode r = request.get("reason");
+        String reason = BillingOpsService.requireReason(r != null && r.isTextual() ? r.textValue() : null);
+        boolean was = cardLimits.resume(BillingActor.admin(actor), reason);
+        return ResponseEntity.ok(CustomApiResponse.success(Map.of("paused", false, "wasPaused", was)));
     }
 }

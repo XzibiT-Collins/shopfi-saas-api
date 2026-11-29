@@ -97,7 +97,7 @@ public class DynamicTenantCorsConfigurationSource implements CorsConfigurationSo
         }
         boolean ok = platformOrigins.contains(p.canonical())
                 || (tenantProps.isPlatformDomain(p.host()) && policy.schemeAndPortAllowed(p));
-        return ok ? allow(origin, List.of("GET", "POST", "OPTIONS"), List.of("Content-Type", "Accept"), false) : deny();
+        return ok ? allow(origin, List.of("GET", "POST", "OPTIONS"), List.of("Content-Type", "Accept", "X-Card-Setup-Token"), false) : deny();
     }
 
     private CorsConfiguration tenant(String origin, String client) {

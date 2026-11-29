@@ -1,11 +1,9 @@
 package com.example.perfume_budget.platform.billing;
 
-import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 
-/** The billing round of BILL-01: there is no subscription state yet, so a round does nothing. */
-@Component
+/** A round that does nothing: the BILL-01 placeholder, kept for tests that need a BillingRound without the real jobs (not a bean). */
 public class IdleBillingRound implements BillingRound {
 
     @Override

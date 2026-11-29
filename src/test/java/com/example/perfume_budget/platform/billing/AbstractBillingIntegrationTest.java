@@ -69,7 +69,8 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
     /** Test infrastructure only: empties the BILL-01b ledger (append-only triggers off in ONE transaction); the app has no such path. */
     protected static void clearLedger() {
         String[] tables = {"billing_documents", "billing_adjustments", "billing_refunds", "billing_payments", "billing_audit_log",
-                "billing_webhook_events", "billing_reconciliation_findings", "billing_reconciliation_runs", "billing_outbox"};
+                "billing_webhook_events", "billing_reconciliation_findings", "billing_reconciliation_runs", "billing_outbox",
+                "billing_card_setups", "billing_trial_marks", "billing_card_step_events", "billing_authorizations"};
         try (java.sql.Connection c = com.example.perfume_budget.support.PostgresTestDatabase.connect(); java.sql.Statement s = c.createStatement()) {
             c.setAutoCommit(false);
             for (String t : tables) {
@@ -83,6 +84,7 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
             }
             s.execute("DELETE FROM master.billing_document_counters");
             s.execute("UPDATE master.billing_health_state SET paused = FALSE, reason = NULL, since = NULL");
+            s.execute("UPDATE master.billing_card_step_state SET paused = FALSE, since = NULL, resumed_at = NULL");
             // subscription rows of the tenants the tests use: back to the pre-billing baseline (no row, MANUAL projection)
             s.execute("DELETE FROM master.tenant_subscriptions WHERE tenant_id IN (SELECT id FROM master.tenants WHERE slug LIKE 'bill%')");
             s.execute("UPDATE master.tenants SET access_state = 'FULL', billing_managed = FALSE, subscription_status = 'TRIALING' WHERE slug LIKE 'bill%'");

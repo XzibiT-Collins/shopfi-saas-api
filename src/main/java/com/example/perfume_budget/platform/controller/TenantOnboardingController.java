@@ -37,6 +37,7 @@ public class TenantOnboardingController {
     private final OnboardingRateLimiter limiter;
     private final StoreLookupService storeLookup;
     private final PublicPlanCache publicPlans;
+    private final com.example.perfume_budget.platform.billing.card.SignupBilling signupBilling;
 
     @Operation(summary = "Start onboarding: create a PENDING tenant and e-mail a 6-digit code")
     @ApiResponse(responseCode = "201", description = "Signup accepted, status PENDING")
@@ -91,7 +92,7 @@ public class TenantOnboardingController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.maxAge(Duration.ofSeconds(60)).cachePublic())
                 .header(HttpHeaders.VARY, HttpHeaders.ORIGIN)
-                .body(CustomApiResponse.success(publicPlans.get()));
+                .body(CustomApiResponse.success(publicPlans.get().withCardRequired(signupBilling.cardRequiredNow())));
     }
 
     /** Enumeration-safe: always 202 with the same body, whether or not a resendable signup exists. */

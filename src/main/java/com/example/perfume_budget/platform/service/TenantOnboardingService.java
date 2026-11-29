@@ -82,6 +82,9 @@ public class TenantOnboardingService {
     private final TransactionTemplate tx;
     private final com.example.perfume_budget.platform.plan.service.PlanService planService;
     private final SecureRandom random = new SecureRandom();
+    /** BILL-02 card step; absent in unit tests that build the service by hand (then no card step exists). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.perfume_budget.platform.billing.card.SignupBilling signupBilling;
 
     public TenantOnboardingService(TenantRepository tenantRepository, TenantSignupRepository signupRepository,
                                    TenantProvisioningService provisioningService, PasswordEncoder passwordEncoder,
@@ -159,9 +162,10 @@ public class TenantOnboardingService {
 
     /** {@code consumed} carries the pre-verify OTP state so it can be restored if the executor rejects the job. */
     private record VerifyResult(Outcome outcome, ProvisioningRequest request, Long tenantId, long retryAfter,
-                                String[] consumed, LocalDateTime consumedExpiry) {
+                                String[] consumed, LocalDateTime consumedExpiry,
+                                com.example.perfume_budget.platform.billing.card.SignupBilling.Opened card) {
         VerifyResult(Outcome outcome, ProvisioningRequest request, Long tenantId, long retryAfter) {
-            this(outcome, request, tenantId, retryAfter, null, null);
+            this(outcome, request, tenantId, retryAfter, null, null, null);
         }
     }
 
@@ -182,6 +186,10 @@ public class TenantOnboardingService {
                     org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, CODE_OTP_LOCKED,
                     "Too many incorrect codes. Try again later.", r.retryAfter());
         }
+        if (r.card() != null) { // billing.md 5.1: the card step comes first; provisioning is queued when the card is on file
+            return new OnboardingStatusResponse(slug, TenantStatus.PROVISIONING.name(), null, null, "AWAITING_CARD", true,
+                    r.card().plainToken(), r.card().expiresAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS), r.card().view());
+        }
         try {
             onboardingExecutor.execute(() -> runProvisioning(r.request(), r.tenantId()));
         } catch (RejectedExecutionException busy) {
@@ -198,7 +206,38 @@ public class TenantOnboardingService {
             throw new com.example.perfume_budget.exception.RetryAfterApiCodeException(
                     org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, CODE_BUSY, "Onboarding is busy, retry shortly", 30);
         }
-        return new OnboardingStatusResponse(slug, TenantStatus.PROVISIONING.name(), null, null);
+        OnboardingStatusResponse accepted = new OnboardingStatusResponse(slug, TenantStatus.PROVISIONING.name(), null, null);
+        return cardStepRow(r.tenantId()) ? accepted.withPhase("PROVISIONING", false) : accepted;
+    }
+
+    /** True when this signup went through the card step (a setup row exists): its responses carry the additive keys. */
+    private boolean cardStepRow(Long tenantId) {
+        return signupBilling != null && tenantId != null && signupBilling.setup(tenantId).isPresent();
+    }
+
+    /**
+     * Queues provisioning after the card is on file (billing.md 5.4): the same worker as {@link #verify}; the claim inside
+     * {@code provision} is atomic, so a repeated call can never provision twice. 429 ONBOARDING_BUSY when the executor is full
+     * (the callback is idempotent for 15 minutes: the retry queues it again).
+     */
+    public void startProvisioningAfterCard(long tenantId) {
+        ProvisioningRequest pr = tx.execute(s -> {
+            Tenant t = tenantRepository.findById(tenantId).orElse(null);
+            TenantSignup su = signupRepository.findByTenantId(tenantId).orElse(null);
+            if (t == null || su == null || (t.getStatus() != TenantStatus.PENDING && t.getStatus() != TenantStatus.FAILED)) {
+                return null;
+            }
+            return new ProvisioningRequest(t.getSlug(), t.getDisplayName(), t.getOwnerEmail(), su.getOwnerFullName(), su.getPasswordHash());
+        });
+        if (pr == null) {
+            return;
+        }
+        try {
+            onboardingExecutor.execute(() -> runProvisioning(pr, tenantId));
+        } catch (RejectedExecutionException busy) {
+            throw new com.example.perfume_budget.exception.RetryAfterApiCodeException(
+                    org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, CODE_BUSY, "Onboarding is busy, retry shortly", 30);
+        }
     }
 
     /** Runs in a master tx. Failed attempts are returned (not thrown) so the counter commits. */
@@ -234,6 +273,8 @@ public class TenantOnboardingService {
             signupRepository.saveAndFlush(signup);
             return new VerifyResult(Outcome.WRONG, null, null, 0);
         }
+        com.example.perfume_budget.platform.billing.card.SignupBilling.Opened card = signupBilling == null ? null
+                : signupBilling.open(tenant.getId(), tenant.getOwnerEmail()).orElse(null);
         // Single use: burn the code on success. Rotating the salt and replacing the hash with a digest of a random
         // value nobody ever sees, and expiring it, means a replay of the same OTP cannot verify again.
         String[] consumed = {signup.getOtpSalt(), signup.getOtpHash()};
@@ -247,7 +288,7 @@ public class TenantOnboardingService {
         signupRepository.saveAndFlush(signup);
         ProvisioningRequest pr = new ProvisioningRequest(tenant.getSlug(), tenant.getDisplayName(),
                 tenant.getOwnerEmail(), signup.getOwnerFullName(), signup.getPasswordHash());
-        return new VerifyResult(Outcome.OK, pr, tenant.getId(), 0, consumed, consumedExpiry);
+        return new VerifyResult(Outcome.OK, pr, tenant.getId(), 0, consumed, consumedExpiry, card);
     }
 
     /** Worker thread. Starts with no TenantContext (dedicated executor); provision() binds/restores its own. */
@@ -315,7 +356,8 @@ public class TenantOnboardingService {
         if (signup == null) {
             return null;
         }
-        if (tenant.getStatus() == TenantStatus.PENDING && signup.getVerifiedAt() != null) {
+        boolean awaitingCard = signupBilling != null && signupBilling.setup(tenant.getId()).map(c -> c.awaiting()).orElse(false);
+        if (tenant.getStatus() == TenantStatus.PENDING && signup.getVerifiedAt() != null && !awaitingCard) {
             return null; // already verified, provisioning in flight
         }
         if (signup.getLockedUntil() != null && signup.getLockedUntil().isAfter(now)) {
@@ -337,6 +379,9 @@ public class TenantOnboardingService {
         signup.setLastOtpSentAt(now);
         signup.setVerifiedAt(null); // a FAILED attempt may have left it set
         signupRepository.saveAndFlush(signup);
+        if (signupBilling != null) {
+            signupBilling.invalidateToken(tenant.getId()); // a fresh code gives a fresh card token; the old one dies (billing.md 5.5)
+        }
         return otp;
     }
 
@@ -356,6 +401,20 @@ public class TenantOnboardingService {
                 st = TenantStatus.PROVISIONING;
             }
         }
+        OnboardingStatusResponse base = statusBody(tenant, st);
+        var setup = signupBilling == null ? java.util.Optional.<com.example.perfume_budget.platform.billing.card.CardSetupRepository.Setup>empty()
+                : signupBilling.setup(tenant.getId());
+        if (setup.isPresent() && !(tenant.getStatus() == TenantStatus.PENDING && st == TenantStatus.PENDING)) {
+            if (st == TenantStatus.ACTIVE) {
+                return base.withPhase("READY", false);
+            }
+            boolean awaiting = setup.get().awaiting() && st == TenantStatus.PROVISIONING;
+            return base.withPhase(awaiting ? "AWAITING_CARD" : "PROVISIONING", awaiting);
+        }
+        return base;
+    }
+
+    private OnboardingStatusResponse statusBody(Tenant tenant, TenantStatus st) {
         if (st == TenantStatus.ACTIVE) {
             java.util.Optional<String> store = com.example.perfume_budget.tenancy.TenantLinkBuilder.subdomainOrigin(
                     props.getPublicScheme(), tenant.getSlug(), tenantProps.getBaseDomain());

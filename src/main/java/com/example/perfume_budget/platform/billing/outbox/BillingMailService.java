@@ -45,6 +45,11 @@ public class BillingMailService {
             case "PAYMENT_FAILED" -> "Payment failed";
             case "ACCESS_RESTRICTED" -> "Your plan is now read-only";
             case "ACCESS_RESTORED" -> "Access restored";
+            case "TRIAL_REMINDER" -> "Your free trial ends soon";
+            case "TRIAL_ENDS_TODAY" -> "Your free trial ends today";
+            case "TRIAL_ENDED" -> "Your free trial has ended";
+            case "TRIAL_NOT_GRANTED" -> "Your subscription has started";
+            case "GRACE_STARTED" -> "Action needed: add a payment card";
             default -> "Subscription update (" + kind.toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ")";
         };
         return shopName == null || shopName.isBlank() ? base : base + " - " + shopName;
