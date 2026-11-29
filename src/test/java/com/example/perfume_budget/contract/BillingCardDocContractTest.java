@@ -39,6 +39,10 @@ class BillingCardDocContractTest extends AbstractCardIntegrationTest {
         String raw = r.getContentAsString();
         assertThat(r.getStatus()).as(name + ": " + raw).isEqualTo(ex.status());
         JsonNode live = body(r);
+        if (live.at("/data/checkoutUrl").isTextual()) { // the fake's checkout lives on localhost; the contract pins the real host
+            ((com.fasterxml.jackson.databind.node.ObjectNode) live.get("data")).put("checkoutUrl",
+                    live.at("/data/checkoutUrl").asText().replaceFirst("^http://[^/]+", "https://checkout.paystack.com"));
+        }
         assertThat(docs.validate(ex.schema(), live)).as(name + " violates " + ex.schema() + ": " + raw).isEmpty();
         compare(name, "", ex.json(), live);
         exercised.add(name);
@@ -114,7 +118,7 @@ class BillingCardDocContractTest extends AbstractCardIntegrationTest {
         // the platform stop
         setting("cardDeclineAlertThresholdPerHour", 1);
         setting("cardSetupStopThresholdPerHour", 1);
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 1; i++) { // two declines already happened above
             Signup x = newSignup();
             String tx = signupAndVerify(x).get("cardSetupToken").asText();
             callback(checkout(x, tx, FakeCard.DECLINED), tx);

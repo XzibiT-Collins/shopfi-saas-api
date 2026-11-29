@@ -134,7 +134,8 @@ class AuthorizationMatrixStructureTest {
         expect(SUPER_ADMIN, "PlatformPlanController", "list", "create", "update", "matrix", "audit"); // PLAN-01
         expect(SUPER_ADMIN, "PlatformBillingSettingsController", "get", "put", "numberPreview", "audit"); // BILL-01
         expect(SUPER_ADMIN, "PlatformBillingCredentialController", "list", "put", "verify"); // BILL-01
-        expect(SUPER_ADMIN, "PlatformBillingOpsController", "audit", "tenantAudit", "events", "retry", "findings", "resolve", "runs", "run"); // BILL-01b
+        expect(SUPER_ADMIN, "PlatformBillingOpsController", "audit", "tenantAudit", "events", "retry", "findings", "resolve", "runs", "run",
+                "cardSetup", "resumeCardSetup"); // BILL-01b, BILL-02
         expect(SUPER_ADMIN, "PlatformAuthController", "me", "changePassword"); // API-RD-07 AC1
         expect(SUPER_ADMIN, "PlatformTenantDomainController", "getTenantCustomDomain", "verifyTenantCustomDomain",
                 "removeTenantCustomDomain"); // DOMAIN-02
@@ -173,14 +174,16 @@ class AuthorizationMatrixStructureTest {
             "DevBillingController#advance", "DevBillingController#run",
             "PlatformAuthController#login", "PlatformAuthController#refresh", "PlatformAuthController#logout",
             "TenantOnboardingController#signup", "TenantOnboardingController#verify", "TenantOnboardingController#resend",
-            "TenantOnboardingController#findStore", "ProductController#recordView");
+            "TenantOnboardingController#findStore", "ProductController#recordView",
+            "OnboardingCardController#initialize");
 
     /** Public reads. */
     static final Set<String> PUBLIC_READS = Set.of(
             "CategoryController#getCategories", "ProductController#getFeaturedProducts",
             "ProductController#getProductListings", "ProductController#searchProducts",
             "ProductController#getProductDetailsPage", "ProductController#getProductsByIds", "StoreThemeController#getTheme",
-            "TenantOnboardingController#status", "TenantOnboardingController#plans", "DevBillingController#clock");
+            "TenantOnboardingController#status", "TenantOnboardingController#plans", "DevBillingController#clock",
+            "OnboardingCardController#callbackVerify");
 
     // ---------------------------------------------------------------- handler model
 

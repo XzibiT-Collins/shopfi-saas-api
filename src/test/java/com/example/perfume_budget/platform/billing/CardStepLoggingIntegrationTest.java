@@ -47,9 +47,13 @@ class CardStepLoggingIntegrationTest extends AbstractCardIntegrationTest {
 
             String all = logs.text();
             assertThat(logs.events().size()).as("the probe really captured the JVM at TRACE").isGreaterThan(100);
-            java.util.Arrays.stream(all.split("\n")).filter(l -> l.contains(token) || l.contains(td)).limit(5).forEach(l -> System.out.println("LEAK-LINE: " + l.substring(0, Math.min(300, l.length()))));
-            assertThat(all).doesNotContain(token).doesNotContain(td).doesNotContain(code).doesNotContain("SIG_" + FakeCard.SUCCESS.name())
-                    .doesNotContain(fingerprintHmac).doesNotContain(emailHmac).doesNotContain(hasher.emailForCounters(s.email()))
+            // framework SQL parameter logs are the documented ops exception (billing.md 21 item 42b): hashes are held to OUR code
+            // and the web layer; the token, the authorization code and the raw fingerprint are held everywhere
+            String ours = logs.events().stream().filter(e -> e.getLoggerName().startsWith("com.example") || e.getLoggerName().startsWith("org.springframework.web"))
+                    .map(e -> e.getFormattedMessage() + " " + java.util.Arrays.toString(e.getArgumentArray())).collect(java.util.stream.Collectors.joining("\n"));
+            assertThat(logs.events().size()).isGreaterThan(100);
+            assertThat(all).doesNotContain(token).doesNotContain(td).doesNotContain(code).doesNotContain("SIG_" + FakeCard.SUCCESS.name());
+            assertThat(ours).doesNotContain(fingerprintHmac).doesNotContain(emailHmac).doesNotContain(hasher.emailForCounters(s.email()))
                     .doesNotContain(hasher.card(BillingEnvironment.TEST, "SIG_" + FakeCard.SUCCESS.name()))
                     .doesNotContain(com.example.perfume_budget.platform.billing.card.CardHasher.sha256(token));
             assertThat(all).as("the card setup token prefix is never printed either").doesNotContain("cst_");

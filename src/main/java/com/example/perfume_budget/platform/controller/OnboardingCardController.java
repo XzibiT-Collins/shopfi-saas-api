@@ -49,9 +49,11 @@ public class OnboardingCardController {
     @ApiResponse(responseCode = "503", description = "CARD_SETUP_PAUSED or PROVIDER_UNAVAILABLE", content = @Content)
     @PostMapping("/initialize")
     public ResponseEntity<CustomApiResponse<CardSetupService.Checkout>> initialize(
-            @RequestHeader(value = TOKEN_HEADER, required = false) String token, @Valid @RequestBody CardSetupInitRequest request,
+            @io.swagger.v3.oas.annotations.Parameter(description = "Single-use card setup token", schema = @io.swagger.v3.oas.annotations.media.Schema(type = "string"))
+            @RequestHeader(value = TOKEN_HEADER, required = false) com.example.perfume_budget.platform.billing.card.SetupToken setupToken, @Valid @RequestBody CardSetupInitRequest request,
             HttpServletRequest http) {
         rejectTokenInQuery(http);
+        String token = setupToken == null ? null : setupToken.value();
         limiter.checkCardInitIp(ClientIps.rateLimitKey(http));
         limiter.checkCardInitToken(digest(token));
         return noStore(CustomApiResponse.success(service.initialize(token, request.slug())));
@@ -66,9 +68,11 @@ public class OnboardingCardController {
     @ApiResponse(responseCode = "503", description = "PROVIDER_UNAVAILABLE", content = @Content)
     @GetMapping("/callback-verify")
     public ResponseEntity<CustomApiResponse<OnboardingCardService.VerifyView>> callbackVerify(
-            @RequestHeader(value = TOKEN_HEADER, required = false) String token, @RequestParam("reference") String reference,
+            @io.swagger.v3.oas.annotations.Parameter(description = "Single-use card setup token", schema = @io.swagger.v3.oas.annotations.media.Schema(type = "string"))
+            @RequestHeader(value = TOKEN_HEADER, required = false) com.example.perfume_budget.platform.billing.card.SetupToken setupToken, @RequestParam("reference") String reference,
             HttpServletRequest http) {
         rejectTokenInQuery(http);
+        String token = setupToken == null ? null : setupToken.value();
         limiter.checkCardVerifyIp(ClientIps.rateLimitKey(http));
         limiter.checkCardInitToken(digest(token));
         return noStore(CustomApiResponse.success(service.callbackVerify(token, reference)));

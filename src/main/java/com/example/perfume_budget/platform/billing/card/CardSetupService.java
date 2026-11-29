@@ -155,7 +155,8 @@ public class CardSetupService {
         PaystackResult<InitializeResult> res = paystack.initialize(env, cmd);
         if (res instanceof PaystackResult.Ok<InitializeResult> ok) {
             tx.executeWithoutResult(st -> setups.setReference(s.tenantId(), reference)); // abandons any earlier reference
-            return new Checkout(ok.value().authorizationUrl(), reference, cfg.cardVerificationAmountPesewas(), "GHS", s.tokenExpiresAt());
+            return new Checkout(ok.value().authorizationUrl(), reference, cfg.cardVerificationAmountPesewas(), "GHS",
+                    s.tokenExpiresAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
         }
         meters.counter("shopfi.billing.card.initialize.failed", "result", res.getClass().getSimpleName()).increment();
         if (res instanceof PaystackResult.NotConfigured<InitializeResult> || res instanceof PaystackResult.KeyRejected<InitializeResult>) {
