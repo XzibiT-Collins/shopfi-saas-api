@@ -34,7 +34,8 @@ public class WebhookConfigCache {
     private volatile Snapshot snapshot;
     private volatile long generation;
 
-    public WebhookConfigCache(CredentialAccess credentials, BillingSettingsService settings,
+    public WebhookConfigCache(@org.springframework.context.annotation.Lazy CredentialAccess credentials,
+                              @org.springframework.context.annotation.Lazy BillingSettingsService settings,
                               @Value("${billing.webhook.config-cache-seconds:30}") long lifetimeSeconds) {
         this.credentials = credentials;
         this.settings = settings;
@@ -42,11 +43,10 @@ public class WebhookConfigCache {
     }
 
     /**
-     * Every settings / credentials write publishes this inside its transaction. The cache is dropped at once AND again after the
+     * Every settings / credentials write calls this inside its transaction. The cache is dropped at once AND again after the
      * commit (a reload that raced the write could otherwise keep the pre-commit values until the lifetime ends).
      */
-    @org.springframework.context.event.EventListener
-    void onConfigChanged(com.example.perfume_budget.platform.billing.BillingConfigChanged e) {
+    public void invalidateNowAndAfterCommit() {
         invalidate();
         if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(

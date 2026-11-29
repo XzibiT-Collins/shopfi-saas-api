@@ -1,6 +1,5 @@
 package com.example.perfume_budget.platform.billing.webhook;
 
-import com.example.perfume_budget.platform.billing.BillingConfigChanged;
 import com.example.perfume_budget.platform.billing.BillingEnvironment;
 import com.example.perfume_budget.platform.billing.paystack.CredentialAccess;
 import com.example.perfume_budget.platform.billing.settings.BillingSettingsData;
@@ -53,7 +52,7 @@ class WebhookConfigCacheTest {
         }
         assertThat(secretReads.get()).as("one load: both environments once").isEqualTo(2);
         secret = "fake-secret-two";
-        c.onConfigChanged(new BillingConfigChanged());
+        c.invalidateNowAndAfterCommit();
         assertThat(c.secret(BillingEnvironment.TEST)).contains("fake-secret-two");
         assertThat(secretReads.get()).isEqualTo(4);
     }
