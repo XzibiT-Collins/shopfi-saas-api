@@ -707,7 +707,7 @@ public class PlatformTenantService {
                     .planId(after.getId()).planCode(after.getCode())
                     .tenantId(t.getId()).tenantSlug(t.getSlug()).changes(changes).build());
             audit(actor, t, TenantAction.CHANGE_PLAN, TenantAuditPhase.OUTCOME, t.getStatus(), t.getStatus());
-            events.publishEvent(new TenantSubscriptionChangedEvent(t.getId()));
+            // the state service published TenantSubscriptionChangedEvent in this transaction (BILL-01b)
             log.info("Platform admin {} changed the plan/subscription of tenant {}", actor.id(), t.getSlug());
             return summary(tenantRepository.findById(t.getId()).orElseThrow(PlatformTenantService::notFound));
         });

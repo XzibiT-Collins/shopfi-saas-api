@@ -14,6 +14,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 class BillingHealthIntegrationTest extends AbstractLedgerIntegrationTest {
 
+    private long pausedBase;
+    private long resumedBase;
+
     @BeforeEach
     void setUp() throws Exception {
         setUpTenantAndKeys("billhealth");
@@ -22,6 +25,8 @@ class BillingHealthIntegrationTest extends AbstractLedgerIntegrationTest {
         var on = settingsBody();
         on.put("billingEnabled", true);
         assertThat(putSettings(on).getStatus()).isEqualTo(200);   // billing is ON: the default state of a live platform
+        pausedBase = auditRows("BILLING_PAUSED");
+        resumedBase = auditRows("BILLING_RESUMED");
     }
 
     private JsonNode health() throws Exception {
@@ -35,26 +40,27 @@ class BillingHealthIntegrationTest extends AbstractLedgerIntegrationTest {
     @Test
     void rejectedKeys_pauseBilling_shopsKeepFullAccess_bannerAlertAuditAndAResumeAfterAGoodVerify() throws Exception {
         assertThat(health().get("paused").asBoolean()).isFalse();
-        fake.reset(); // the fake no longer knows our secret: Paystack answers 401 (a platform fault)
+        fake.reset();
+        fake.acceptSecret("fake-other-account-secret"); // the fake no longer knows OUR secret: Paystack answers 401
         assertThat(verifyCredentials("test").getStatus()).isEqualTo(200);
         JsonNode h = health();
         assertThat(h.get("paused").asBoolean()).isTrue();
         assertThat(h.get("reason").asText()).isEqualTo("KEY_REJECTED");
         assertThat(h.get("affectedSubscriptions").asInt()).isEqualTo(1);
         assertThat(h.get("since").isNull()).isFalse();
-        assertThat(auditRows("BILLING_PAUSED")).isEqualTo(1);
+        assertThat(auditRows("BILLING_PAUSED") - pausedBase).isEqualTo(1);
         // Option A: nobody is restricted, nothing changed for the shop
         assertThat(subscriptionField("access_state")).isEqualTo("FULL");
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
         assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("FULL");
         // a second rejected verify does not write a second audit row
         verifyCredentials("test");
-        assertThat(auditRows("BILLING_PAUSED")).isEqualTo(1);
+        assertThat(auditRows("BILLING_PAUSED") - pausedBase).isEqualTo(1);
         // a later successful verify clears it
         fake.acceptSecret(TEST_SK);
         assertThat(verifyCredentials("test").getStatus()).isEqualTo(200);
         assertThat(health().get("paused").asBoolean()).isFalse();
-        assertThat(auditRows("BILLING_RESUMED")).isEqualTo(1);
+        assertThat(auditRows("BILLING_RESUMED") - resumedBase).isEqualTo(1);
         assertThat(string("SELECT actor_email FROM master.billing_audit_log WHERE action = 'BILLING_RESUMED'")).isEqualTo(admin.getEmail());
     }
 
@@ -68,12 +74,12 @@ class BillingHealthIntegrationTest extends AbstractLedgerIntegrationTest {
         assertThat(h.get("paused").asBoolean()).isTrue();
         assertThat(h.get("reason").asText()).isEqualTo("BILLING_DISABLED");
         assertThat(h.get("affectedSubscriptions").asInt()).isEqualTo(1);
-        assertThat(auditRows("BILLING_PAUSED")).isEqualTo(1);
+        assertThat(auditRows("BILLING_PAUSED") - pausedBase).isEqualTo(1);
         var on = settingsBody();
         on.put("billingEnabled", true);
         assertThat(putSettings(on).getStatus()).isEqualTo(200);
         assertThat(health().get("paused").asBoolean()).isFalse();
-        assertThat(auditRows("BILLING_RESUMED")).isEqualTo(1);
+        assertThat(auditRows("BILLING_RESUMED") - resumedBase).isEqualTo(1);
     }
 
     @Test
@@ -85,6 +91,6 @@ class BillingHealthIntegrationTest extends AbstractLedgerIntegrationTest {
         JsonNode h = health();
         assertThat(h.get("paused").asBoolean()).isFalse();
         assertThat(h.get("affectedSubscriptions").asInt()).isZero();
-        assertThat(auditRows("BILLING_PAUSED")).isZero();
+        assertThat(auditRows("BILLING_PAUSED") - pausedBase).isZero();
     }
 }

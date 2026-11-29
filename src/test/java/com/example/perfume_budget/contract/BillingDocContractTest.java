@@ -322,6 +322,8 @@ class BillingDocContractTest extends AbstractBillingIntegrationTest {
         resetBillingTables();
         credentialsVerified_failed_notConfigured_andProviderUnavailable();
         devClockExamples();
+        resetBillingTables();
+        settingsHealthPaused_billingOffWhileBillingManagedSubscriptionsExist();
 
         Set<String> bill01 = new TreeSet<>();
         for (String name : docs.examples.keySet()) {

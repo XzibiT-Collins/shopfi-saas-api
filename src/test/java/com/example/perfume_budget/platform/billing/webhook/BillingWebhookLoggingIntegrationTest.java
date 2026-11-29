@@ -56,7 +56,7 @@ class BillingWebhookLoggingIntegrationTest extends AbstractLedgerIntegrationTest
             }
             // and no throwable message anywhere carries them either
             assertThat(all).doesNotContain(signature).doesNotContain(TEST_SK).doesNotContain(AUTH).doesNotContain(CARD_SIG);
-            assertThat(all).doesNotContain("\"event\":\"charge.success\"");
+            assertThat(all).doesNotContain("\"customer\"").doesNotContain("\"authorization\"");
         }
     }
 }
