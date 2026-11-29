@@ -41,11 +41,22 @@ public class WebhookConfigCache {
         this.lifetimeNanos = Duration.ofSeconds(Math.max(1, Math.min(lifetimeSeconds, 300))).toNanos();
     }
 
-    /** After the commit of any settings / credentials write (also when no transaction is active). */
-    @org.springframework.transaction.event.TransactionalEventListener(phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT,
-            fallbackExecution = true)
+    /**
+     * Every settings / credentials write publishes this inside its transaction. The cache is dropped at once AND again after the
+     * commit (a reload that raced the write could otherwise keep the pre-commit values until the lifetime ends).
+     */
+    @org.springframework.context.event.EventListener
     void onConfigChanged(com.example.perfume_budget.platform.billing.BillingConfigChanged e) {
         invalidate();
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            invalidate();
+                        }
+                    });
+        }
     }
 
     /** Drops the cached secrets and allow-list: every write that can change them ends here. */
