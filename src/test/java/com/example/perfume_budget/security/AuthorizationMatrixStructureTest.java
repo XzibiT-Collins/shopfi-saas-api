@@ -150,6 +150,7 @@ class AuthorizationMatrixStructureTest {
         expect(PUBLIC, "PlatformAuthController", "login", "refresh", "logout");
         expect(PUBLIC, "TenantOnboardingController", "signup", "verify", "resend", "status", "findStore", // API-RD-04
                 "plans"); // PLAN-01: public plan list (GET/HEAD, exact path)
+        expect(PUBLIC, "OnboardingCardController", "initialize", "callbackVerify"); // BILL-02: setup-token header, exact paths
         expect(PUBLIC, "CategoryController", "getCategories");
         expect(PUBLIC, "ProductController", "getFeaturedProducts", "getProductListings", "searchProducts", "getProductDetailsPage",
                 "getProductsByIds", "recordView"); // CAT-07 by-ids read; VIEW-01 view beacon (public mutation, a counter)
