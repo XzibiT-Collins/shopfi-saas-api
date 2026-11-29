@@ -1,0 +1,271 @@
+package com.example.perfume_budget.platform.billing.state;
+
+import com.example.perfume_budget.entitlement.AccessState;
+import com.example.perfume_budget.platform.billing.audit.BillingActor;
+import com.example.perfume_budget.platform.billing.audit.BillingAuditService;
+import com.example.perfume_budget.platform.enums.SubscriptionStatus;
+import com.example.perfume_budget.platform.plan.events.TenantSubscriptionChangedEvent;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * THE single writer of {@code master.tenant_subscriptions} and of the {@code tenants} projection columns
+ * {@code subscription_status}, {@code trial_ends_at}, {@code access_state}, {@code billing_managed} (billing.md 3.3; the
+ * {@code SoleWriterScanTest} enforces it). Callers (jobs, the webhook worker, member and admin API, the PLAN-01 bridge) submit
+ * events; in ONE transaction the service locks the subscription row ({@code FOR UPDATE}), validates the transition (the pure
+ * {@link SubscriptionTransitions}), writes the row and the projection, writes the audit row and publishes
+ * {@link TenantSubscriptionChangedEvent} (cache eviction after commit through the generation-guarded cache).
+ */
+@Service
+public class SubscriptionStateService {
+
+    private final SubscriptionRepository repository;
+    private final JdbcTemplate jdbc;
+    private final BillingAuditService audit;
+    private final ApplicationEventPublisher events;
+    @PersistenceContext
+    private EntityManager em;
+
+    public SubscriptionStateService(SubscriptionRepository repository, JdbcTemplate jdbc, BillingAuditService audit,
+                                    ApplicationEventPublisher events) {
+        this.repository = repository;
+        this.jdbc = jdbc;
+        this.audit = audit;
+        this.events = events;
+    }
+
+    /** The result of an accepted event. */
+    public record Applied(SubState before, SubState after, boolean changed) {
+    }
+
+    /**
+     * Applies {@code event} to the tenant's subscription. A tenant without a subscription row first gets its MANUAL row
+     * from the legacy projection (billing.md 3.1 item 6). Illegal transition: {@link IllegalBillingTransitionException},
+     * nothing written (the transaction rolls back).
+     */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public Applied submit(long tenantId, BillingEvent event, BillingActor actor, String reference, String reason) {
+        SubState before = lockOrCreateManual(tenantId);
+        SubState next = SubscriptionTransitions.apply(before, event);
+        List<String> broken = StateInvariants.violations(next);
+        if (!broken.isEmpty()) {
+            throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
+        }
+        return persist(before, next, event.type(), actor, reference, reason, auditAction(event.type()));
+    }
+
+    /** E1: creates the subscription of a tenant that has none (BILL-02 provisioning with a card). */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public Applied startTrial(long tenantId, BillingEvent event, BillingActor actor) {
+        if (repository.lock(tenantId).isPresent()) {
+            throw new IllegalBillingTransitionException(BillingEventType.TRIAL_STARTED, repository.find(tenantId).orElse(null));
+        }
+        SubState next = SubscriptionTransitions.trialStarted(tenantId, event);
+        repository.insert(next);
+        return persist(null, next, BillingEventType.TRIAL_STARTED, actor, null, null, "SUBSCRIPTION_CREATED");
+    }
+
+    /**
+     * The PLAN-01 bridge: plan, status and trial end of a MANUAL (or ended) subscription, ONE audited change. Refused with
+     * an ApiCodeException BILLING_MANAGED for a PAYSTACK subscription that is still live (409 BILLING_MANAGED).
+     */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public Applied applyBridge(long tenantId, long planId, SubscriptionStatus targetStatus, Instant trialEndsAt, Instant now,
+                               BillingActor actor, String reason) {
+        SubState before = lockOrCreateManual(tenantId);
+        if (before.mode() == BillingMode.PAYSTACK && before.lifecycle().live()) {
+            throw com.example.perfume_budget.platform.billing.BillingErrors.billingManaged();
+        }
+        SubState cur = before;
+        BillingEventType type = null;
+        if (targetStatus == SubscriptionStatus.ACTIVE && !(before.lifecycle() == LifecycleStatus.ACTIVE && !before.complimentary())) {
+            type = BillingEventType.BRIDGE_ACTIVATED;
+        } else if (targetStatus == SubscriptionStatus.CANCELED && before.lifecycle() != LifecycleStatus.CANCELED) {
+            type = BillingEventType.BRIDGE_CANCELED;
+        } else if (trialEndsAt != null && !Objects.equals(trialEndsAt, before.trialEndsAt())) {
+            type = BillingEventType.BRIDGE_TRIAL_SET;
+        }
+        if (type != null) {
+            cur = SubscriptionTransitions.apply(before, BillingEvent.of(type, now).withTrialEndsAt(trialEndsAt));
+        }
+        if (planId != cur.planId()) {
+            cur = cur.withPlan(planId, cur.interval(), cur.lockedPricePesewas());
+        }
+        if (trialEndsAt != null && type != BillingEventType.BRIDGE_TRIAL_SET && !Objects.equals(trialEndsAt, cur.trialEndsAt())) {
+            cur = cur.withDates(cur.periodStart(), cur.periodEnd(), trialEndsAt, cur.graceEndsAt(), cur.nextBillingAt());
+        }
+        return persist(before, cur, type == null ? BillingEventType.PLAN_CHANGED : type, actor, null, reason, "MANUAL_STATUS_BRIDGE");
+    }
+
+    /**
+     * PLAN-01 (plans.md 15, Security L5): the trial starts when provisioning FIRST completes: {@code trial_ends_at} = now + the
+     * plan's trial days, ONLY while it is null (a reprovision or re-approve never resets it). Same transaction as the caller's.
+     */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public void startTrialIfUnset(long tenantId) {
+        SubState before = lockOrCreateManual(tenantId);
+        List<java.sql.Timestamp> set = jdbc.query("UPDATE master.tenants t SET trial_ends_at = now() + make_interval(days => p.trial_days) "
+                + "FROM master.plans p WHERE t.id = ? AND p.id = t.plan_id AND t.trial_ends_at IS NULL RETURNING t.trial_ends_at",
+                (rs, i) -> rs.getTimestamp(1), tenantId);
+        if (set.isEmpty()) {
+            return;
+        }
+        SubState next = before.withDates(before.periodStart(), before.periodEnd(), set.get(0).toInstant(), before.graceEndsAt(),
+                before.nextBillingAt());
+        persist(before, next, BillingEventType.TRIAL_EXTENDED, BillingActor.SYSTEM, null, "trial clock started", "TRIAL_STARTED");
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.Optional<SubState> find(long tenantId) {
+        return repository.find(tenantId);
+    }
+
+    // ------------------------------------------------------------------------------------------------------ internals
+
+    private SubState lockOrCreateManual(long tenantId) {
+        var locked = repository.lock(tenantId);
+        if (locked.isPresent()) {
+            return locked.get();
+        }
+        // advisory lock so two first events of a legacy tenant cannot both insert the synthesized row
+        jdbc.query("SELECT pg_advisory_xact_lock(" + com.example.perfume_budget.service.AdvisoryLocks.BILLING + ", hashtext(?))",
+                rs -> null, "sub:" + tenantId);
+        locked = repository.lock(tenantId);
+        if (locked.isPresent()) {
+            return locked.get();
+        }
+        Map<String, Object> t = jdbc.queryForMap("SELECT plan_id, subscription_status, trial_ends_at FROM master.tenants WHERE id = ? FOR UPDATE", tenantId);
+        String status = String.valueOf(t.get("subscription_status"));
+        LifecycleStatus l = switch (status) {
+            case "CANCELED" -> LifecycleStatus.CANCELED;
+            case "ACTIVE", "PAST_DUE" -> LifecycleStatus.ACTIVE;
+            default -> LifecycleStatus.TRIALING;
+        };
+        Object trial = t.get("trial_ends_at");
+        SubState s = new SubState(tenantId, ((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY, l, false, false, null,
+                PaymentStatus.NONE, l == LifecycleStatus.CANCELED ? AccessState.READ_ONLY : AccessState.FULL, BillingMode.MANUAL, false,
+                null, null, null, null, trial == null ? null : ((java.sql.Timestamp) trial).toInstant(), null, null, null, null, 0,
+                null, null, null, 0);
+        repository.insert(s);
+        return s;
+    }
+
+    private Applied persist(SubState before, SubState next, BillingEventType type, BillingActor actor, String reference,
+                            String reason, String action) {
+        boolean changed = before == null || !comparable(before).equals(comparable(next));
+        if (!changed) {
+            return new Applied(before, before, false);
+        }
+        int version;
+        if (before == null) {
+            version = 0;
+        } else {
+            version = repository.update(next);
+        }
+        SubState saved = withVersion(next, version);
+        project(saved);
+        Map<String, Object> b = before == null ? null : diff(before, next, true);
+        Map<String, Object> a = diff(before, next, false);
+        String slug = jdbc.queryForObject("SELECT slug FROM master.tenants WHERE id = ?", String.class, next.tenantId());
+        audit.write(actor, next.tenantId(), slug, action, reference, reason, b, a);
+        events.publishEvent(new TenantSubscriptionChangedEvent(next.tenantId()));
+        return new Applied(before, saved, true);
+    }
+
+    private void project(SubState s) {
+        jdbc.update("UPDATE master.tenants SET subscription_status = ?, trial_ends_at = ?, access_state = ?, billing_managed = ?, "
+                        + "plan_id = ?, updated_at = now() WHERE id = ?", s.lifecycle().projection().name(),
+                s.trialEndsAt() == null ? null : java.sql.Timestamp.from(s.trialEndsAt()), s.access().name(),
+                s.mode() == BillingMode.PAYSTACK, s.planId(), s.tenantId());
+        if (em != null) {
+            em.clear(); // the JPA tenant entity would otherwise serve the pre-change row
+        }
+    }
+
+    private static SubState withVersion(SubState s, int version) {
+        return new SubState(s.tenantId(), s.planId(), s.interval(), s.lifecycle(), s.cancelAtPeriodEnd(), s.complimentary(),
+                s.complimentaryUntil(), s.payment(), s.access(), s.mode(), s.manualRestriction(), s.pastDueReason(), s.environment(),
+                s.periodStart(), s.periodEnd(), s.trialEndsAt(), s.lockedPricePesewas(), s.pendingPlanId(), s.pendingInterval(),
+                s.pendingEffectiveAt(), s.changeSequence(), s.graceEndsAt(), s.nextBillingAt(), s.authorizationReference(), version);
+    }
+
+    private static Map<String, Object> comparable(SubState s) {
+        return fields(s);
+    }
+
+    static Map<String, Object> fields(SubState s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("planId", s.planId());
+        m.put("interval", s.interval().name());
+        m.put("lifecycleStatus", s.lifecycle().name());
+        m.put("cancelAtPeriodEnd", s.cancelAtPeriodEnd());
+        m.put("complimentary", s.complimentary());
+        m.put("complimentaryUntil", str(s.complimentaryUntil()));
+        m.put("paymentStatus", s.payment().name());
+        m.put("accessState", s.access().name());
+        m.put("billingMode", s.mode().name());
+        m.put("manualRestriction", s.manualRestriction());
+        m.put("pastDueReason", s.pastDueReason());
+        m.put("periodStart", str(s.periodStart()));
+        m.put("periodEnd", str(s.periodEnd()));
+        m.put("trialEndsAt", str(s.trialEndsAt()));
+        m.put("graceEndsAt", str(s.graceEndsAt()));
+        m.put("nextBillingAt", str(s.nextBillingAt()));
+        return m;
+    }
+
+    private static String str(Instant i) {
+        return i == null ? null : i.toString();
+    }
+
+    /** Changed fields only (billing.md 17.5): before-side or after-side values. */
+    private static Map<String, Object> diff(SubState before, SubState after, boolean beforeSide) {
+        Map<String, Object> a = fields(after);
+        Map<String, Object> b = before == null ? Map.of() : fields(before);
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (var e : a.entrySet()) {
+            Object old = b.get(e.getKey());
+            if (before == null || !Objects.equals(old, e.getValue())) {
+                out.put(e.getKey(), beforeSide ? old : e.getValue());
+            }
+        }
+        return out;
+    }
+
+    static String auditAction(BillingEventType t) {
+        return switch (t) {
+            case TRIAL_STARTED -> "SUBSCRIPTION_CREATED";
+            case TRIAL_CHARGE_SUCCEEDED -> "TRIAL_CHARGE_SUCCEEDED";
+            case CHARGE_STARTED -> "PAYMENT_ATTEMPTED";
+            case RENEWAL_SUCCEEDED -> "PAYMENT_SUCCEEDED";
+            case CHARGE_FAILED -> "PAYMENT_FAILED";
+            case RETRY_FAILED -> "RETRY_SCHEDULED";
+            case GRACE_EXPIRED -> "ACCESS_RESTRICTED";
+            case PAYMENT_SETTLED -> "ACCESS_RESTORED";
+            case CANCEL_REQUESTED -> "CANCELLATION_REQUESTED";
+            case CANCEL_REVERSED -> "CANCELLATION_REVERSED";
+            case CANCEL_EFFECTIVE, TERM_ENDED -> "SUBSCRIPTION_ENDED";
+            case RESUBSCRIBED -> "RESUBSCRIBED";
+            case PLAN_CHANGED -> "ADMIN_PLAN_CHANGED";
+            case ACCESS_RESTRICTED_MANUAL -> "ADMIN_RESTRICTED";
+            case ACCESS_RESTORED_MANUAL -> "ADMIN_RESTORED";
+            case COMPLIMENTARY_GRANTED -> "COMPLIMENTARY_GRANTED";
+            case COMPLIMENTARY_ENDED -> "COMPLIMENTARY_ENDED";
+            case TRIAL_EXTENDED -> "TRIAL_EXTENDED";
+            case CARD_ATTACHED -> "CARD_AUTHORIZED";
+            case TRIAL_NO_CARD_REACHED -> "GRACE_STARTED";
+            case BRIDGE_ACTIVATED, BRIDGE_CANCELED, BRIDGE_TRIAL_SET -> "MANUAL_STATUS_BRIDGE";
+        };
+    }
+}

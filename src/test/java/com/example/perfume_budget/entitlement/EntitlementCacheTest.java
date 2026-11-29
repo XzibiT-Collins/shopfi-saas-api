@@ -39,10 +39,10 @@ class EntitlementCacheTest {
         store.mode = InMemoryEntitlementStore.Mode.ON;
         cache.tenant(7, () -> load(7, 2));
         cache.plan(2, () -> List.of(new EntitlementView("WALK_IN_POS", true, null)));
-        assertThat(store.values.keySet()).containsExactlyInAnyOrder("plans:v1:tenant:7", "plans:v1:entitlements:2");
-        assertThat(store.values.get("plans:v1:tenant:7"))
+        assertThat(store.values.keySet()).containsExactlyInAnyOrder("plans:v2:tenant:7", "plans:v2:entitlements:2");
+        assertThat(store.values.get("plans:v2:tenant:7"))
                 .isEqualTo("{\"tenantId\":7,\"planId\":2,\"status\":\"TRIALING\",\"trialEndsAt\":\"2030-01-01T00:00:00Z\",\"accessState\":\"FULL\",\"billingManaged\":false}");
-        assertThat(store.values.get("plans:v1:entitlements:2")).isEqualTo("[{\"featureKey\":\"WALK_IN_POS\",\"enabled\":true,\"limitValue\":null}]");
+        assertThat(store.values.get("plans:v2:entitlements:2")).isEqualTo("[{\"featureKey\":\"WALK_IN_POS\",\"enabled\":true,\"limitValue\":null}]");
         assertThat(store.ttls.values()).allSatisfy(ttl -> assertThat(ttl).isLessThanOrEqualTo(Duration.ofSeconds(60)).isPositive());
         assertThat(store.values.values()).noneMatch(v -> v.contains("@class") || v.contains("java."));
     }
@@ -55,7 +55,7 @@ class EntitlementCacheTest {
         assertThat(loads).hasValue(1);
         assertThat(cache.tenant(2, () -> load(2, 3)).orElseThrow().planId()).as("B has its own entry").isEqualTo(3);
         // an entry stored under B's key that names another tenant is never served for B
-        store.values.put("plans:v1:tenant:5", store.values.get("plans:v1:tenant:1"));
+        store.values.put("plans:v2:tenant:5", store.values.get("plans:v2:tenant:1"));
         assertThat(cache.tenant(5, () -> load(5, 2)).orElseThrow()).extracting(TenantPlanState::tenantId, TenantPlanState::planId)
                 .containsExactly(5L, 2L);
     }
@@ -73,9 +73,9 @@ class EntitlementCacheTest {
     @Test
     void anUnreadableEntryIsAMiss_andIsDropped() {
         store.mode = InMemoryEntitlementStore.Mode.ON;
-        store.values.put("plans:v1:entitlements:4", "¬í\u0000\u0005sr"); // e.g. a JDK-serialised value
+        store.values.put("plans:v2:entitlements:4", "¬í\u0000\u0005sr"); // e.g. a JDK-serialised value
         assertThat(cache.plan(4, () -> List.of(new EntitlementView("ACCOUNTING", false, null)))).hasSize(1);
-        assertThat(store.values.get("plans:v1:entitlements:4")).startsWith("[");
+        assertThat(store.values.get("plans:v2:entitlements:4")).startsWith("[");
     }
 
     @Test
@@ -85,9 +85,9 @@ class EntitlementCacheTest {
         cache.plan(2, List::of);
         cache.plan(3, List::of);
         cache.onPlansChanged(new PlansChangedEvent(Set.of(2L)));
-        assertThat(store.values.keySet()).containsExactlyInAnyOrder("plans:v1:tenant:3", "plans:v1:entitlements:3");
+        assertThat(store.values.keySet()).containsExactlyInAnyOrder("plans:v2:tenant:3", "plans:v2:entitlements:3");
         cache.onTenantSubscriptionChanged(new TenantSubscriptionChangedEvent(3L));
-        assertThat(store.values.keySet()).containsExactly("plans:v1:entitlements:3");
+        assertThat(store.values.keySet()).containsExactly("plans:v2:entitlements:3");
         for (String m : List.of("onPlansChanged", "onTenantSubscriptionChanged")) {
             var method = java.util.Arrays.stream(EntitlementCache.class.getMethods()).filter(x -> x.getName().equals(m)).findFirst().orElseThrow();
             TransactionalEventListener l = AnnotatedElementUtils.findMergedAnnotation(method, TransactionalEventListener.class);

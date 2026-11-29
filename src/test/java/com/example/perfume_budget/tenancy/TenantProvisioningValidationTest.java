@@ -19,7 +19,8 @@ class TenantProvisioningValidationTest {
     TenantSchemaMigrator migrator = mock(TenantSchemaMigrator.class);
     TenantSeeder seeder = mock(TenantSeeder.class);
     TenantProvisioningService service = new TenantProvisioningService(repo, migrator, seeder, mock(PlatformTransactionManager.class),
-            mock(com.example.perfume_budget.platform.plan.repository.PlanRepository.class));
+            mock(com.example.perfume_budget.platform.plan.repository.PlanRepository.class),
+            mock(com.example.perfume_budget.platform.billing.state.SubscriptionStateService.class));
 
     private void assertRejected(ProvisioningRequest r) {
         assertThatThrownBy(() -> service.provision(r)).isInstanceOf(InvalidProvisioningRequestException.class);

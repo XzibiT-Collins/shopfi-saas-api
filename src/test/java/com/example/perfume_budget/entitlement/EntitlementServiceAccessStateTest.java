@@ -21,18 +21,21 @@ class EntitlementServiceAccessStateTest {
 
     private final TenantRepository tenants = mock(TenantRepository.class);
 
-    @SuppressWarnings("unchecked")
     private EntitlementService service(TenantAccessStateSource source) {
-        ObjectProvider<TenantAccessStateSource> p = mock(ObjectProvider.class);
-        when(p.getIfAvailable(any(Supplier.class))).thenAnswer(i -> source != null ? source : ((Supplier<?>) i.getArgument(0)).get());
         when(tenants.findSubscriptionState(7L)).thenReturn(Collections.singletonList(
                 new Object[]{7L, 2L, SubscriptionStatus.TRIALING, null}));
-        return new EntitlementService(null, tenants, null, null, null, null, Clock.systemUTC(), p);
+        return new EntitlementService(null, tenants, null, null, null, null, Clock.systemUTC(), source);
     }
 
     @Test
-    void withoutABillingProjection_theTenantIsFullAndNotBillingManaged() {
-        TenantPlanState s = service(null).loadState(7).orElseThrow();
+    void aMissingSource_failsConstruction_neverSilentFull() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service(null)).isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void anUnmanagedProjection_isFullAndNotBillingManaged() {
+        TenantPlanState s = service(TenantAccessStateSource.PRE_BILLING_PROJECTION == null ? null : id -> TenantAccessStateSource.PRE_BILLING_PROJECTION)
+                .loadState(7).orElseThrow();
         assertThat(s).isEqualTo(new TenantPlanState(7, 2, SubscriptionStatus.TRIALING, null, AccessState.FULL, false));
     }
 

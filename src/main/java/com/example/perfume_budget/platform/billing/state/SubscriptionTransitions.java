@@ -1,0 +1,189 @@
+package com.example.perfume_budget.platform.billing.state;
+
+import com.example.perfume_budget.entitlement.AccessState;
+
+import java.time.Instant;
+import java.util.EnumSet;
+import java.util.Set;
+
+/**
+ * The legal transition table of billing.md 3.2 (E1..E20) as a PURE function: no I/O, no clock (the event carries
+ * {@code now}). An event whose source state is not listed throws {@link IllegalBillingTransitionException}.
+ *
+ * <p>A complimentary subscription accepts only E16 (re-grant), E17 (end) and E19 (card attached, payment stays NONE): every
+ * other event would break invariant 2 (billing.md 3.2 "Complimentary subscriptions").
+ */
+public final class SubscriptionTransitions {
+
+    private static final Set<LifecycleStatus> LIVE = EnumSet.of(LifecycleStatus.TRIALING, LifecycleStatus.ACTIVE, LifecycleStatus.PAST_DUE);
+
+    private SubscriptionTransitions() {
+    }
+
+    /** {@code from} is null for "none" (E1 only). */
+    public static SubState apply(SubState from, BillingEvent e) {
+        BillingEventType t = e.type();
+        if (from == null) {
+            if (t != BillingEventType.TRIAL_STARTED) {
+                throw new IllegalBillingTransitionException(t, null);
+            }
+            throw new IllegalStateException("TRIAL_STARTED needs the new row: use trialStarted(...)");
+        }
+        if (from.complimentary() && t != BillingEventType.COMPLIMENTARY_GRANTED && t != BillingEventType.COMPLIMENTARY_ENDED
+                && t != BillingEventType.CARD_ATTACHED) {
+            throw illegal(t, from);
+        }
+        LifecycleStatus l = from.lifecycle();
+        AccessState fullOrRestricted = from.manualRestriction() ? AccessState.READ_ONLY : AccessState.FULL;
+        switch (t) {
+            case TRIAL_STARTED:
+                throw illegal(t, from);
+            case TRIAL_CHARGE_SUCCEEDED: // E2
+                require(l == LifecycleStatus.TRIALING, t, from);
+                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted).withReason(null);
+            case CHARGE_STARTED: // E3
+                require(LIVE.contains(l), t, from);
+                return from.with(l, PaymentStatus.PENDING, from.access());
+            case RENEWAL_SUCCEEDED: // E4
+                require(l == LifecycleStatus.ACTIVE, t, from);
+                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted);
+            case CHARGE_FAILED: { // E5
+                require(l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE, t, from);
+                AccessState a = from.manualRestriction() ? AccessState.READ_ONLY : (e.graceEnabled() ? AccessState.GRACE : AccessState.READ_ONLY);
+                return from.with(LifecycleStatus.PAST_DUE, e.retryScheduled() ? PaymentStatus.RETRYING : PaymentStatus.FAILED, a)
+                        .withReason("CHARGE_FAILED").withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(),
+                                e.graceEndsAt() != null ? e.graceEndsAt() : from.graceEndsAt(), e.nextBillingAt() != null ? e.nextBillingAt() : from.nextBillingAt());
+            }
+            case RETRY_FAILED: // E6
+                require(l == LifecycleStatus.PAST_DUE && from.access() == AccessState.GRACE, t, from);
+                return from.with(LifecycleStatus.PAST_DUE, e.retryScheduled() ? PaymentStatus.RETRYING : PaymentStatus.FAILED, AccessState.GRACE)
+                        .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), from.graceEndsAt(),
+                                e.nextBillingAt() != null ? e.nextBillingAt() : from.nextBillingAt());
+            case GRACE_EXPIRED: // E7
+                require(l == LifecycleStatus.PAST_DUE && from.access() == AccessState.GRACE, t, from);
+                if (from.cancelAtPeriodEnd()) {
+                    return ended(from, LifecycleStatus.CANCELED);
+                }
+                return from.with(LifecycleStatus.PAST_DUE, PaymentStatus.FAILED, AccessState.READ_ONLY);
+            case PAYMENT_SETTLED: // E8
+                require(l == LifecycleStatus.PAST_DUE, t, from);
+                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted).withReason(null)
+                        .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), null, from.nextBillingAt());
+            case CANCEL_REQUESTED: // E9
+                require(LIVE.contains(l), t, from);
+                return from.withFlags(true, from.complimentary(), from.manualRestriction(), from.mode());
+            case CANCEL_REVERSED: // E10
+                require(LIVE.contains(l) && from.cancelAtPeriodEnd(), t, from);
+                return from.withFlags(false, from.complimentary(), from.manualRestriction(), from.mode());
+            case CANCEL_EFFECTIVE: // E11
+                require(LIVE.contains(l), t, from);
+                return ended(from, LifecycleStatus.CANCELED);
+            case TERM_ENDED: // E12
+                require(l == LifecycleStatus.ACTIVE && from.mode() == BillingMode.MANUAL, t, from);
+                return ended(from, LifecycleStatus.EXPIRED);
+            case RESUBSCRIBED: // E13
+                require(l.ended() || (l == LifecycleStatus.ACTIVE && from.mode() == BillingMode.MANUAL), t, from);
+                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL)
+                        .withFlags(false, false, false, BillingMode.PAYSTACK).withoutPendingChange().withReason(null)
+                        .withComplimentaryUntil(null)
+                        .withDates(e.periodStart(), e.periodEnd(), from.trialEndsAt(), null, e.nextBillingAt());
+            case PLAN_CHANGED: // E14
+                require(l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE || (l == LifecycleStatus.PAST_DUE && e.viaAdmin()), t, from);
+                return e.planId() == null ? from : from.withPlan(e.planId(), e.interval() == null ? from.interval() : e.interval(),
+                        e.lockedPricePesewas() != null ? e.lockedPricePesewas() : from.lockedPricePesewas());
+            case ACCESS_RESTRICTED_MANUAL: // E15
+                require(LIVE.contains(l), t, from);
+                return from.with(l, from.payment(), AccessState.READ_ONLY).withFlags(from.cancelAtPeriodEnd(), false, true, from.mode());
+            case ACCESS_RESTORED_MANUAL: { // E15
+                require(LIVE.contains(l), t, from);
+                return from.with(l, from.payment(), recompute(from, e.now())).withFlags(from.cancelAtPeriodEnd(), false, false, from.mode());
+            }
+            case COMPLIMENTARY_GRANTED: // E16
+                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.NONE, AccessState.FULL)
+                        .withFlags(false, true, false, from.mode()).withoutPendingChange().withReason(null)
+                        .withComplimentaryUntil(e.complimentaryUntil())
+                        .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), null, null);
+            case COMPLIMENTARY_ENDED: // E17
+                require(l == LifecycleStatus.ACTIVE && from.complimentary(), t, from);
+                if (e.hasCard()) {
+                    return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL)
+                            .withFlags(false, false, false, from.mode()).withComplimentaryUntil(null)
+                            .withDates(e.periodStart() != null ? e.periodStart() : e.now(), e.periodEnd(), from.trialEndsAt(), null,
+                                    e.nextBillingAt() != null ? e.nextBillingAt() : e.now());
+                }
+                return from.with(LifecycleStatus.PAST_DUE, PaymentStatus.FAILED, AccessState.GRACE)
+                        .withFlags(false, false, false, from.mode()).withComplimentaryUntil(null).withReason("NO_CARD")
+                        .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), e.graceEndsAt(), null);
+            case TRIAL_EXTENDED: // E18
+                require(l == LifecycleStatus.TRIALING, t, from);
+                return from.withDates(from.periodStart(), from.periodEnd(), e.trialEndsAt() != null ? e.trialEndsAt() : from.trialEndsAt(),
+                        from.graceEndsAt(), from.nextBillingAt());
+            case CARD_ATTACHED: { // E19
+                require((l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE) && from.mode() == BillingMode.MANUAL, t, from);
+                PaymentStatus p = from.payment() == PaymentStatus.NONE && !from.complimentary() ? PaymentStatus.CURRENT : from.payment();
+                return from.with(l, p, from.access()).withFlags(from.cancelAtPeriodEnd(), from.complimentary(), from.manualRestriction(), BillingMode.PAYSTACK);
+            }
+            case TRIAL_NO_CARD_REACHED: // E20
+                require(l == LifecycleStatus.TRIALING && from.mode() == BillingMode.MANUAL, t, from);
+                return from.with(LifecycleStatus.PAST_DUE, PaymentStatus.FAILED, AccessState.GRACE).withReason("NO_CARD")
+                        .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), e.graceEndsAt(), null);
+            case BRIDGE_ACTIVATED:
+                requireBridge(from, t);
+                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.NONE, AccessState.FULL)
+                        .withFlags(false, false, false, BillingMode.MANUAL).withoutPendingChange().withReason(null)
+                        .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), null, null);
+            case BRIDGE_CANCELED:
+                requireBridge(from, t);
+                return ended(from, LifecycleStatus.CANCELED).withFlags(false, false, false, BillingMode.MANUAL);
+            case BRIDGE_TRIAL_SET:
+                requireBridge(from, t);
+                require(l == LifecycleStatus.TRIALING || l == LifecycleStatus.CANCELED, t, from);
+                return from.with(LifecycleStatus.TRIALING, PaymentStatus.NONE, AccessState.FULL)
+                        .withFlags(false, false, false, BillingMode.MANUAL).withoutPendingChange().withReason(null)
+                        .withDates(from.periodStart(), from.periodEnd(), e.trialEndsAt() != null ? e.trialEndsAt() : from.trialEndsAt(), null, null);
+            default:
+                throw illegal(t, from);
+        }
+    }
+
+    /** E1: the first state of a new subscription (no source state). */
+    public static SubState trialStarted(long tenantId, BillingEvent e) {
+        if (e.type() != BillingEventType.TRIAL_STARTED || e.planId() == null) {
+            throw new IllegalBillingTransitionException(e.type(), null);
+        }
+        return new SubState(tenantId, e.planId(), e.interval() == null ? BillingInterval.MONTHLY : e.interval(), LifecycleStatus.TRIALING,
+                false, false, null, PaymentStatus.CURRENT, AccessState.FULL, BillingMode.PAYSTACK, false, null, e.environment(),
+                e.periodStart(), e.periodEnd(), e.trialEndsAt(), e.lockedPricePesewas(), null, null, null, 0, null,
+                e.nextBillingAt(), null, 0);
+    }
+
+    /** Access after E15 RESTORE: the lifecycle and grace rules decide (a billing restriction after grace stays). */
+    static AccessState recompute(SubState s, Instant now) {
+        if (s.lifecycle() == LifecycleStatus.PAST_DUE) {
+            return s.graceEndsAt() != null && now.isBefore(s.graceEndsAt()) ? AccessState.GRACE : AccessState.READ_ONLY;
+        }
+        return AccessState.FULL;
+    }
+
+    private static SubState ended(SubState from, LifecycleStatus to) {
+        return from.with(to, PaymentStatus.NONE, AccessState.READ_ONLY).withFlags(false, false, from.manualRestriction(), from.mode())
+                .withoutPendingChange().withReason(null).withComplimentaryUntil(null)
+                .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), null, null);
+    }
+
+    private static void requireBridge(SubState from, BillingEventType t) {
+        if (!(from.mode() == BillingMode.MANUAL || from.lifecycle().ended())) {
+            throw illegal(t, from);
+        }
+    }
+
+    private static void require(boolean ok, BillingEventType t, SubState from) {
+        if (!ok) {
+            throw illegal(t, from);
+        }
+    }
+
+    private static IllegalBillingTransitionException illegal(BillingEventType t, SubState from) {
+        return new IllegalBillingTransitionException(t, from);
+    }
+}

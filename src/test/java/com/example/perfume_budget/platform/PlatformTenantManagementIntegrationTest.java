@@ -711,7 +711,7 @@ class PlatformTenantManagementIntegrationTest extends AbstractPostgresIntegratio
     private PlatformTenantService noGraceService() {
         return new PlatformTenantService(tenantRepository, signupRepository, audits, provisioningService, originPolicy,
                 migrator, txManager, 1000, 15, 0, planRepository, planAuditRepository, eventPublisher,
-                java.time.Clock.systemUTC());
+                java.time.Clock.systemUTC(), org.mockito.Mockito.mock(com.example.perfume_budget.platform.billing.state.SubscriptionStateService.class));
     }
 
     private PlatformPrincipal principal() {

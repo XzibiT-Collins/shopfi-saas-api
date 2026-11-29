@@ -85,7 +85,7 @@ class EntitlementCacheGenerationGuardTest {
             return Optional.of(state(7, 1)); // the stale database read
         });
         assertThat(reader.orElseThrow().planId()).as("the racing request itself may answer with what it read").isEqualTo(1);
-        assertThat(store.values).as("the late write-back was REJECTED").doesNotContainKey("plans:v1:tenant:7");
+        assertThat(store.values).as("the late write-back was REJECTED").doesNotContainKey("plans:v2:tenant:7");
 
         AtomicInteger loads = new AtomicInteger();
         assertThat(cache.tenant(7, () -> {
@@ -93,7 +93,7 @@ class EntitlementCacheGenerationGuardTest {
             return Optional.of(state(7, 2));
         }).orElseThrow().planId()).as("the next read goes to the database and sees the new state").isEqualTo(2);
         assertThat(loads).hasValue(1);
-        assertThat(store.values.get("plans:v1:tenant:7")).contains("\"planId\":2");
+        assertThat(store.values.get("plans:v2:tenant:7")).contains("\"planId\":2");
     }
 
     @Test
@@ -103,9 +103,9 @@ class EntitlementCacheGenerationGuardTest {
             return ents(true); // old: the feature was still on
         });
         assertThat(reader).isEqualTo(ents(true));
-        assertThat(store.values).doesNotContainKey("plans:v1:entitlements:2");
+        assertThat(store.values).doesNotContainKey("plans:v2:entitlements:2");
         assertThat(cache.plan(2, () -> ents(false))).as("revoked feature is never served from the old write").isEqualTo(ents(false));
-        assertThat(store.values.get("plans:v1:entitlements:2")).contains("\"enabled\":false");
+        assertThat(store.values.get("plans:v2:entitlements:2")).contains("\"enabled\":false");
     }
 
     @Test
@@ -114,7 +114,7 @@ class EntitlementCacheGenerationGuardTest {
             cache.onTenantSubscriptionChanged(new TenantSubscriptionChangedEvent(8L));
             return Optional.of(state(7, 1));
         });
-        assertThat(store.values).containsKey("plans:v1:tenant:7");
+        assertThat(store.values).containsKey("plans:v2:tenant:7");
     }
 
     @Test
@@ -134,7 +134,7 @@ class EntitlementCacheGenerationGuardTest {
                 writerDone.countDown();
             }).get(5, TimeUnit.SECONDS);
             assertThat(reader.get(5, TimeUnit.SECONDS).orElseThrow().planId()).isEqualTo(1);
-            assertThat(store.values).doesNotContainKey("plans:v1:tenant:5");
+            assertThat(store.values).doesNotContainKey("plans:v2:tenant:5");
         } finally {
             pool.shutdownNow();
         }
@@ -150,12 +150,12 @@ class EntitlementCacheGenerationGuardTest {
 
     @Test
     void theGenerationOnlyEverGrows_andEveryEvictionBumpsIt() {
-        assertThat(store.generation("plans:v1:tenant:9")).isZero();
+        assertThat(store.generation("plans:v2:tenant:9")).isZero();
         cache.evictTenant(9);
         cache.evictTenant(9);
-        assertThat(store.generation("plans:v1:tenant:9")).isEqualTo(2);
-        assertThat(EntitlementStore.generationKey("plans:v1:tenant:9")).isEqualTo("plans:v1:gen:tenant:9");
-        assertThat(EntitlementStore.generationKey("plans:v1:entitlements:2")).isEqualTo("plans:v1:gen:entitlements:2");
+        assertThat(store.generation("plans:v2:tenant:9")).isEqualTo(2);
+        assertThat(EntitlementStore.generationKey("plans:v2:tenant:9")).isEqualTo("plans:v2:gen:tenant:9");
+        assertThat(EntitlementStore.generationKey("plans:v2:entitlements:2")).isEqualTo("plans:v2:gen:entitlements:2");
     }
 
     // ------------------------------------------------------------------------------------------ AC8 race x 200
@@ -185,7 +185,7 @@ class EntitlementCacheGenerationGuardTest {
                 r1.get(10, TimeUnit.SECONDS);
                 r2.get(10, TimeUnit.SECONDS);
                 w.get(10, TimeUnit.SECONDS);
-                String cached = store.values.get("plans:v1:tenant:" + tenant);
+                String cached = store.values.get("plans:v2:tenant:" + tenant);
                 assertThat(cached == null || cached.contains("\"planId\":2"))
                         .as("round %d: cached %s", round, cached).isTrue();
                 assertThat(cache.tenant(tenant, () -> Optional.of(state(tenant, db.get()))).orElseThrow().planId()).isEqualTo(2);
@@ -207,8 +207,8 @@ class EntitlementCacheGenerationGuardTest {
             for (Future<Boolean> f : all) {
                 assertThat(f.get(10, TimeUnit.SECONDS)).isTrue();
             }
-            assertThat(store.values.get("plans:v1:tenant:1")).contains("\"tenantId\":1").contains("\"planId\":11");
-            assertThat(store.values.get("plans:v1:tenant:2")).contains("\"tenantId\":2").contains("\"planId\":12");
+            assertThat(store.values.get("plans:v2:tenant:1")).contains("\"tenantId\":1").contains("\"planId\":11");
+            assertThat(store.values.get("plans:v2:tenant:2")).contains("\"tenantId\":2").contains("\"planId\":12");
         } finally {
             pool.shutdownNow();
         }
@@ -222,7 +222,7 @@ class EntitlementCacheGenerationGuardTest {
         store.failEvicts.set(2);
         cache.onTenantSubscriptionChanged(new TenantSubscriptionChangedEvent(4L));
         assertThat(store.evictAttempts).as("two failures, then the retry that works").hasValue(3);
-        assertThat(store.values).doesNotContainKey("plans:v1:tenant:4");
+        assertThat(store.values).doesNotContainKey("plans:v2:tenant:4");
         assertThat(meters.find(EntitlementCache.EVICTION_FAILED_METRIC).counter()).as("no final failure").isNull();
         assertThat(logs.list).noneMatch(e -> e.getLevel() == Level.ERROR);
         assertThat(cache.tenant(4, () -> Optional.of(state(4, 2))).orElseThrow().planId()).isEqualTo(2);
@@ -236,13 +236,13 @@ class EntitlementCacheGenerationGuardTest {
         assertThat(store.evictAttempts).as("bounded: 1 + 3 retries").hasValue(4);
         assertThat(meters.find(EntitlementCache.EVICTION_FAILED_METRIC).counter().count()).isEqualTo(1.0);
         assertThat(logs.list).anyMatch(e -> e.getLevel() == Level.ERROR && e.getFormattedMessage().contains("eviction FAILED"));
-        assertThat(store.values.get("plans:v1:tenant:4")).as("the stale entry was overwritten by the marker")
+        assertThat(store.values.get("plans:v2:tenant:4")).as("the stale entry was overwritten by the marker")
                 .isEqualTo(EntitlementCache.MARKER);
-        assertThat(store.ttls.get("plans:v1:tenant:4")).isEqualTo(Duration.ofSeconds(2));
-        assertThat(store.generation("plans:v1:tenant:4")).as("the marker also bumped the generation (QA L1)").isEqualTo(1);
+        assertThat(store.ttls.get("plans:v2:tenant:4")).isEqualTo(Duration.ofSeconds(2));
+        assertThat(store.generation("plans:v2:tenant:4")).as("the marker also bumped the generation (QA L1)").isEqualTo(1);
         // a read of the marker is a miss: the database answers, and its value replaces the marker
         assertThat(cache.tenant(4, () -> Optional.of(state(4, 2))).orElseThrow().planId()).isEqualTo(2);
-        assertThat(store.values.get("plans:v1:tenant:4")).contains("\"planId\":2");
+        assertThat(store.values.get("plans:v2:tenant:4")).contains("\"planId\":2");
         assertThat(meters.find(EntitlementCache.ERRORS_METRIC).tag("op", "get").counter())
                 .as("the marker is a plain miss, not an unreadable entry").isNull();
     }
@@ -253,7 +253,7 @@ class EntitlementCacheGenerationGuardTest {
         store.failEvicts.set(1);
         cache.onPlansChanged(new PlansChangedEvent(Set.of(2L)));
         assertThat(store.evictAttempts).hasValue(2);
-        assertThat(store.values).doesNotContainKey("plans:v1:entitlements:2");
+        assertThat(store.values).doesNotContainKey("plans:v2:entitlements:2");
     }
 
     @Test
@@ -294,7 +294,7 @@ class EntitlementCacheGenerationGuardTest {
             return Optional.of(state(6, 1)); // the stale read
         });
         assertThat(reader.orElseThrow().planId()).isEqualTo(1);
-        assertThat(store.values.get("plans:v1:tenant:6")).as("still the marker, the old state was NOT written back")
+        assertThat(store.values.get("plans:v2:tenant:6")).as("still the marker, the old state was NOT written back")
                 .isEqualTo(EntitlementCache.MARKER);
     }
 
