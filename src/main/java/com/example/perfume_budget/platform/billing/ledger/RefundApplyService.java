@@ -29,7 +29,7 @@ public class RefundApplyService {
 
     public enum Outcome { COMPLETED, FAILED, ALREADY_APPLIED, MISMATCH, ORPHAN, PAYMENT_NOT_SETTLED, STILL_PENDING }
 
-    private record RefundRow(long id, long tenantId, long paymentId, String environment, String key, long amount, String status, boolean flagged) {
+    private record RefundRow(long id, long tenantId, long paymentId, String environment, String refundKey, long amount, String status, boolean flagged) {
     }
 
     private final JdbcTemplate jdbc;
@@ -97,7 +97,7 @@ public class RefundApplyService {
             after.put("refundId", r.id());
             after.put("amountPesewas", r.amount());
             audit.write(actor, r.tenantId(), p.tenantSlug(), "REFUND_COMPLETED", p.reference(), null, null, after);
-            events.publishEvent(new PaymentRefunded(r.id(), adj == null ? -1 : adj, p.id(), r.tenantId(), r.key(), r.amount()));
+            events.publishEvent(new PaymentRefunded(r.id(), adj == null ? -1 : adj, p.id(), r.tenantId(), r.refundKey(), r.amount()));
             return Outcome.COMPLETED;
         }
         if (!remote.equals("failed")) {

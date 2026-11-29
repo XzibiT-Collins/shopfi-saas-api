@@ -35,7 +35,7 @@ class SecretHoldingClassesScanTest {
             Map.entry("ReconciliationService$Run", "run counters"),
             Map.entry("SettlementDecision$Result", "an event type and a flag reason code"));
     private static final Set<String> IDENTIFIER_COMPONENTS = Set.of("refundKey", "dedupeKey", "publicKey", "publicLast4", "secretLast4",
-            "keyVersion", "secretKeyVersion", "idempotencyKey", "findingKey", "authorizationUrl", "authorizationReference");
+            "keyVersion", "secretKeyVersion", "idempotencyKey", "findingKey", "authorizationUrl", "authorizationReference", "publicKeyLast4", "secretKeyLast4");
 
     private static List<Class<?>> classes() throws Exception {
         Path root = Path.of("target/classes");

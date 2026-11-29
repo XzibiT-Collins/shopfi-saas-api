@@ -95,9 +95,9 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
         String r = ref("tc", 0, 1);
         insertPayment(r, "TRIAL_CONVERSION", 100, "SUCCESS", 1);
         refused("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, customer_email) "
-                + "VALUES (?,?,?, 'TEST', ?, 'TRIAL_CONVERSION', 100, 'a@b.c')", tenantId, slug, "a@b.c", r);
+                + "VALUES (?,?,?, 'TEST', ?, 'MANUAL', 100, 'a@b.c')", tenantId, slug, "a@b.c", r);
         exec("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, customer_email) "
-                + "VALUES (?,?,?, 'LIVE', ?, 'TRIAL_CONVERSION', 100, 'a@b.c')", tenantId, slug, "a@b.c", r);
+                + "VALUES (?,?,?, 'LIVE', ?, 'MANUAL', 100, 'a@b.c')", tenantId, slug, "a@b.c", r);
     }
 
     @Test
@@ -116,13 +116,13 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
     void checkConstraints_currencyGhs_positiveAmount_prefix_environment_status() {
         for (String bad : new String[]{"currency = 'USD'", "amount_pesewas = 0", "amount_pesewas = -5"}) {
             String sql = "INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, customer_email, currency) "
-                    + "VALUES (?,?,?, 'TEST', 'sub-t-1-tc-0-7', 'TRIAL_CONVERSION', "
+                    + "VALUES (?,?,?, 'TEST', 'sub-t-1-tc-0-7', 'MANUAL', "
                     + (bad.startsWith("amount") ? bad.substring(bad.indexOf('=') + 1).trim() : "100") + ", 'a@b.c', "
                     + (bad.startsWith("currency") ? "'USD'" : "'GHS'") + ")";
             refused(sql, tenantId, slug, "a@b.c");
         }
         refused("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, customer_email) "
-                + "VALUES (?,?,?, 'TEST', 'order-1', 'TRIAL_CONVERSION', 100, 'a@b.c')", tenantId, slug, "a@b.c");
+                + "VALUES (?,?,?, 'TEST', 'order-1', 'MANUAL', 100, 'a@b.c')", tenantId, slug, "a@b.c");
     }
 
     @Test
@@ -284,8 +284,8 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
 
     @Test
     void aChargeKindAlwaysCarriesItsPeriod_boundsComeTogetherAndInOrder_flagReasonIffFlagged() {
-        String ins = "INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, customer_email, period_start, period_end) "
-                + "VALUES (?,?,?, 'TEST', ?, ?, 100, 'a@b.c', ?::timestamptz, ?::timestamptz)";
+        String ins = "INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, customer_email, period_start, period_end, status) "
+                + "VALUES (?,?,?, 'TEST', ?, ?, 100, 'a@b.c', ?::timestamptz, ?::timestamptz, 'FAILED')";
         for (String purpose : new String[]{"TRIAL_CONVERSION", "RENEWAL", "RETRY"}) {
             refused(ins, tenantId, slug, "a@b.c", ref("rn", 7, 1), purpose, null, null);                      // no period at all
         }
