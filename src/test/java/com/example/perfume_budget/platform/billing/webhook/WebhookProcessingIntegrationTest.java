@@ -1,0 +1,379 @@
+package com.example.perfume_budget.platform.billing.webhook;
+
+import com.example.perfume_budget.platform.billing.AbstractLedgerIntegrationTest;
+import com.example.perfume_budget.platform.billing.ledger.PaymentApplyService;
+import com.example.perfume_budget.platform.billing.state.BillingEvent;
+import com.example.perfume_budget.platform.billing.state.BillingEventType;
+import com.example.perfume_budget.platform.billing.state.SubscriptionStateService;
+import com.example.perfume_budget.platform.billing.audit.BillingActor;
+import com.example.perfume_budget.platform.plan.events.TenantSubscriptionChangedEvent;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * billing.md 12.5 / 12.6, AC6, AC4: the worker verifies with Paystack FIRST and applies only the verified result; mismatches flag
+ * and change nothing; duplicates, reorder, delay, retries and concurrency all end in one final state with one effect.
+ */
+class WebhookProcessingIntegrationTest extends AbstractLedgerIntegrationTest {
+
+    @Autowired PaymentApplyService apply;
+    @Autowired SubscriptionStateService state;
+    @Autowired org.springframework.transaction.PlatformTransactionManager txm;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        setUpTenantAndKeys("billproc");
+    }
+
+    private String reference() {
+        return ref("tc", 0, 1);
+    }
+
+    /** A trialing PAYSTACK tenant whose first charge is in flight, with the local payment row and the remote transaction. */
+    private String chargeInFlight(String remoteStatus) {
+        putSubscription("TRIALING", "PENDING", "FULL", "PAYSTACK");
+        insertPayment(reference(), "TRIAL_CONVERSION", 39900, "PENDING", 1);
+        fake.seedTransaction(reference(), 39900, ownerEmail(), remoteStatus);
+        return reference();
+    }
+
+    private void deliver(String event, long id, String reference, long payloadAmount, String payloadStatus) throws Exception {
+        assertThat(signedHook(chargeBody(event, id, reference, payloadAmount, payloadStatus)).getStatus()).isEqualTo(200);
+    }
+
+    // ------------------------------------------------------------------------------------------ success and failure
+
+    @Test
+    void chargeSuccess_isVerifiedThenApplied_paymentSuccess_subscriptionActive_projectionAuditAndEventInOneCommit() throws Exception {
+        String ref = chargeInFlight("success");
+        deliver("charge.success", 11, ref, 39900, "success");
+        drainWorker();
+        assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("payment_status")).isEqualTo("CURRENT");
+        assertThat(subscriptionField("access_state")).isEqualTo("FULL");
+        assertThat(string("SELECT subscription_status FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("ACTIVE");
+        assertThat(string("SELECT billing_managed::text FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("true");
+        assertThat(string("SELECT status FROM master.billing_webhook_events")).isEqualTo("PROCESSED");
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_SUCCEEDED' AND reference = ?", ref)).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'TRIAL_CHARGE_SUCCEEDED' AND actor_type = 'WEBHOOK'")).isEqualTo(1);
+        assertThat(EventCapture.COMMITTED).anyMatch(e -> e instanceof TenantSubscriptionChangedEvent t && t.tenantId() == tenantId);
+        assertThat(fake.requests("GET", "/transaction/verify/")).as("Paystack was asked").hasSize(1);
+    }
+
+    @Test
+    void thePayloadIsNeverTrusted_aLyingEventAmountOrStatusChangesNothing_theVerifiedResultDecides() throws Exception {
+        // the payload claims 100 pesewas and success; Paystack says the real 39900 charge FAILED
+        String ref = chargeInFlight("failed");
+        deliver("charge.success", 12, ref, 100, "success");
+        drainWorker();
+        assertThat(paymentStatus(ref)).isEqualTo("FAILED");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("PAST_DUE");
+    }
+
+    @Test
+    void chargeFailed_isVerifiedThenAppliedAsE5_graceAndRetriesFromTheSettings() throws Exception {
+        String ref = chargeInFlight("failed");
+        deliver("charge.failed", 13, ref, 39900, "failed");
+        drainWorker();
+        assertThat(paymentStatus(ref)).isEqualTo("FAILED");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("PAST_DUE");
+        assertThat(subscriptionField("payment_status")).isEqualTo("RETRYING");
+        assertThat(subscriptionField("access_state")).isEqualTo("GRACE");
+        assertThat(subscriptionField("grace_ends_at")).isNotNull();
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("GRACE");
+    }
+
+    @Test
+    void anUpgradeCharge_thatFails_startsNoGrace() throws Exception {
+        putSubscription("ACTIVE", "CURRENT", "FULL", "PAYSTACK");
+        String ref = ref("up", 1, 1);
+        insertPayment(ref, "UPGRADE", 5000, "PENDING", 1);
+        fake.seedTransaction(ref, 5000, ownerEmail(), "failed");
+        deliver("charge.failed", 14, ref, 5000, "failed");
+        drainWorker();
+        assertThat(paymentStatus(ref)).isEqualTo("FAILED");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("access_state")).isEqualTo("FULL");
+    }
+
+    // ------------------------------------------------------------------------------------------ verify mismatches
+
+    @Test
+    void amountMismatch_flagsThePayment_changesNoState_endsFailedVerifyMismatch_andAuditsIt() throws Exception {
+        putSubscription("TRIALING", "PENDING", "FULL", "PAYSTACK");
+        String ref = reference();
+        insertPayment(ref, "TRIAL_CONVERSION", 39900, "PENDING", 1);
+        fake.seedTransaction(ref, 3990, ownerEmail(), "success"); // Paystack really charged only 3990
+        deliver("charge.success", 15, ref, 39900, "success");
+        drainWorker();
+        assertThat(paymentStatus(ref)).isEqualTo("PENDING");
+        assertThat(string("SELECT flagged::text FROM master.billing_payments WHERE reference = ?", ref)).isEqualTo("true");
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE reference = ?", ref)).isEqualTo("AMOUNT_MISMATCH");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+        assertThat(string("SELECT status || '/' || failure_class FROM master.billing_webhook_events")).isEqualTo("FAILED/VERIFY_MISMATCH");
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_FLAGGED' AND reference = ?", ref)).isEqualTo(1);
+    }
+
+    @Test
+    void currencyAndCustomerMismatches_areFlagged_andGrantNothing() throws Exception {
+        putSubscription("TRIALING", "PENDING", "FULL", "PAYSTACK");
+        String ref = reference();
+        insertPayment(ref, "TRIAL_CONVERSION", 39900, "PENDING", 1);
+        fake.seedTransaction(ref, 39900, "someone-else@example.test", "success"); // a foreign customer e-mail
+        deliver("charge.success", 16, ref, 39900, "success");
+        drainWorker();
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE reference = ?", ref)).isEqualTo("CUSTOMER_MISMATCH");
+        assertThat(paymentStatus(ref)).isEqualTo("PENDING");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+    }
+
+    @Test
+    void aVerifiedTransactionInAnotherCurrency_isFlagged_viaTheSharedApplyPath() {
+        putSubscription("TRIALING", "PENDING", "FULL", "PAYSTACK");
+        String ref = reference();
+        insertPayment(ref, "TRIAL_CONVERSION", 39900, "PENDING", 1);
+        var tx = new com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction(9, ref, "success", 39900, "USD", "card",
+                Instant.now(), null, ownerEmail(), null);
+        var out = new TransactionTemplate(txm).execute(s -> apply.applyVerifiedCharge(
+                com.example.perfume_budget.platform.billing.BillingEnvironment.TEST, tx, BillingActor.WEBHOOK));
+        assertThat(out).isEqualTo(PaymentApplyService.Outcome.VERIFY_MISMATCH);
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE reference = ?", ref)).isEqualTo("CURRENCY_MISMATCH");
+        assertThat(paymentStatus(ref)).isEqualTo("PENDING");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+    }
+
+    @Test
+    void aReferenceOfTheOtherEnvironment_onThisPath_isRejected_liveDataOnATestUrl() throws Exception {
+        putSubscription("TRIALING", "PENDING", "FULL", "PAYSTACK");
+        String liveRef = "sub-l-" + tenantId + "-tc-0-1";
+        fake.seedTransaction(liveRef, 39900, ownerEmail(), "success");
+        deliver("charge.success", 17, liveRef, 39900, "success");
+        drainWorker();
+        assertThat(string("SELECT status || '/' || failure_class FROM master.billing_webhook_events")).isEqualTo("FAILED/VERIFY_MISMATCH");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments")).isZero();
+    }
+
+    @Test
+    void anUnknownBillingReference_isKeptFailed_andRaisesAMissingLocalFinding_neverAMoneyRow() throws Exception {
+        String ref = "sub-t-" + tenantId + "-rn-9-1";
+        fake.seedTransaction(ref, 14900, ownerEmail(), "success");
+        deliver("charge.success", 18, ref, 14900, "success");
+        drainWorker();
+        assertThat(string("SELECT status || '/' || failure_class FROM master.billing_webhook_events")).isEqualTo("FAILED/UNKNOWN_REFERENCE");
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE type = 'MISSING_LOCAL' AND reference = ?", ref)).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments")).isZero();
+    }
+
+    @Test
+    void aReferenceWithoutTheBillingPrefix_isIgnored_itBelongsToSomethingElse() throws Exception {
+        deliver("charge.success", 19, "order-12345", 1000, "success");
+        drainWorker();
+        assertThat(string("SELECT status FROM master.billing_webhook_events")).isEqualTo("IGNORED");
+        assertThat(fake.requests("GET", "/transaction/verify/")).isEmpty();
+    }
+
+    @Test
+    void aReferenceOfAnotherTenant_canNeverBeAppliedToThisOne_theLocalRowDecides() throws Exception {
+        tenants.ensureTenant("billproc2");
+        long other = scalar("SELECT id FROM master.tenants WHERE slug = 'billproc2'");
+        String foreign = "sub-t-" + other + "-tc-0-1";
+        // only tenant A has a row; the event names tenant B's reference
+        putSubscription("TRIALING", "PENDING", "FULL", "PAYSTACK");
+        insertPayment(reference(), "TRIAL_CONVERSION", 39900, "PENDING", 1);
+        fake.seedTransaction(foreign, 39900, ownerEmail(), "success");
+        deliver("charge.success", 20, foreign, 39900, "success");
+        drainWorker();
+        assertThat(string("SELECT failure_class FROM master.billing_webhook_events")).isEqualTo("UNKNOWN_REFERENCE");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+        assertThat(paymentStatus(reference())).isEqualTo("PENDING");
+    }
+
+    // ------------------------------------------------------------------------------------------ ordering
+
+    @Test
+    void successThenALateFailedEvent_neverRegresses_failedThenSuccess_endsSuccess() throws Exception {
+        String ref = chargeInFlight("success");
+        deliver("charge.failed", 21, ref, 39900, "failed");   // arrives first, but Paystack's truth is success
+        deliver("charge.success", 22, ref, 39900, "success");
+        drainWorker();
+        assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_SUCCEEDED'")).isEqualTo(1);
+        // a failed event for a payment that is already SUCCESS locally, even when the provider now says failed
+        fake.seedTransaction(ref, 39900, ownerEmail(), "failed");
+        deliver("charge.failed", 23, ref, 39900, "failed");
+        drainWorker();
+        assertThat(paymentStatus(ref)).as("SUCCESS is terminal").isEqualTo("SUCCESS");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void failedThenLaterSuccessOfTheSameReference_failedToSuccessThroughVerifiedData() throws Exception {
+        String ref = chargeInFlight("failed");
+        deliver("charge.failed", 24, ref, 39900, "failed");
+        drainWorker();
+        assertThat(paymentStatus(ref)).isEqualTo("FAILED");
+        fake.seedTransaction(ref, 39900, ownerEmail(), "success"); // a delayed confirmation: the card was charged after all
+        deliver("charge.success", 25, ref, 39900, "success");
+        drainWorker();
+        assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");
+        assertThat(subscriptionField("lifecycle_status")).as("PAST_DUE settled by the success").isEqualTo("ACTIVE");
+        assertThat(subscriptionField("access_state")).isEqualTo("FULL");
+    }
+
+    @Test
+    void aDelayedConfirmation_pendingAtPaystack_isRetriedLater_notFailed() throws Exception {
+        String ref = chargeInFlight("pending");
+        deliver("charge.success", 26, ref, 39900, "success");
+        worker.round();
+        assertThat(string("SELECT status || '/' || attempts FROM master.billing_webhook_events")).isEqualTo("RECEIVED/1");
+        assertThat(paymentStatus(ref)).isEqualTo("PENDING");
+        exec("UPDATE master.billing_webhook_events SET next_attempt_at = now()");
+        fake.seedTransaction(ref, 39900, ownerEmail(), "success");
+        worker.round();
+        assertThat(string("SELECT status FROM master.billing_webhook_events")).isEqualTo("PROCESSED");
+        assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");
+    }
+
+    // ------------------------------------------------------------------------------------------ failure and retry
+
+    @Test
+    void paystackDown_theEventIsRetriedWithBackoff_thenProcessedOnceItIsBack_andFiveFailuresArePoison() throws Exception {
+        String ref = chargeInFlight("success");
+        deliver("charge.success", 27, ref, 39900, "success");
+        fake.outage(503);
+        worker.round();
+        assertThat(string("SELECT status || '/' || failure_class || '/' || attempts FROM master.billing_webhook_events"))
+                .isEqualTo("RECEIVED/PROVIDER_UNAVAILABLE/1");
+        assertThat(scalar("SELECT count(*) FROM master.billing_webhook_events WHERE next_attempt_at > now()")).as("backoff").isEqualTo(1);
+        worker.round();
+        assertThat(string("SELECT attempts::text FROM master.billing_webhook_events")).as("not due yet: not retried").isEqualTo("1");
+        fake.outage(0);
+        exec("UPDATE master.billing_webhook_events SET next_attempt_at = now()");
+        worker.round();
+        assertThat(string("SELECT status FROM master.billing_webhook_events")).isEqualTo("PROCESSED");
+        assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");
+
+        // a different event that keeps failing ends FAILED / POISON after 5 attempts and never blocks the next one
+        String ref2 = ref("rn", 1, 1);
+        putSubscription("ACTIVE", "PENDING", "FULL", "PAYSTACK");
+        insertPayment(ref2, "RENEWAL", 100, "PENDING", 1);
+        deliver("charge.success", 28, ref2, 100, "success");
+        fake.outage(503);
+        for (int i = 0; i < 5; i++) {
+            exec("UPDATE master.billing_webhook_events SET next_attempt_at = now() WHERE status = 'RECEIVED'");
+            worker.round();
+        }
+        assertThat(string("SELECT status || '/' || failure_class || '/' || attempts FROM master.billing_webhook_events WHERE reference = ?", ref2))
+                .isEqualTo("FAILED/POISON/5");
+        fake.outage(0);
+    }
+
+    @Test
+    void aHandlerThatFailsHalfway_leavesNoPartialState_andIsRetried() throws Exception {
+        String ref = chargeInFlight("success");
+        deliver("charge.success", 29, ref, 39900, "success");
+        // make the apply transaction fail AFTER the payment row was written: the audit insert violates a check
+        exec("ALTER TABLE master.billing_audit_log ADD CONSTRAINT ck_test_boom CHECK (action <> 'PAYMENT_SUCCEEDED') NOT VALID");
+        try {
+            worker.round();
+            assertThat(paymentStatus(ref)).as("the whole apply rolled back").isEqualTo("PENDING");
+            assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+            assertThat(string("SELECT status || '/' || failure_class FROM master.billing_webhook_events")).isEqualTo("RECEIVED/INTERNAL");
+        } finally {
+            exec("ALTER TABLE master.billing_audit_log DROP CONSTRAINT ck_test_boom");
+        }
+        exec("UPDATE master.billing_webhook_events SET next_attempt_at = now()");
+        worker.round();
+        assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void anEventClaimedByACrashedWorker_isReclaimedAfterItsLease() throws Exception {
+        String ref = chargeInFlight("success");
+        deliver("charge.success", 30, ref, 39900, "success");
+        exec("UPDATE master.billing_webhook_events SET status = 'PROCESSING', attempts = 1, next_attempt_at = now() + interval '1 minute'");
+        assertThat(worker.round()).as("lease still valid: not taken twice").isZero();
+        exec("UPDATE master.billing_webhook_events SET next_attempt_at = now() - interval '1 second'");
+        drainWorker();
+        assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");
+    }
+
+    // ------------------------------------------------------------------------------------------ concurrency
+
+    @Test
+    void concurrentDuplicatesAndAUserAction_endInOneConsistentState_withOneEffectPerReference() throws Exception {
+        String ref = chargeInFlight("success");
+        var verified = paystackClient.verify(com.example.perfume_budget.platform.billing.BillingEnvironment.TEST, ref);
+        var tx = ((com.example.perfume_budget.platform.billing.paystack.PaystackResult.Ok<com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction>) verified).value();
+        TransactionTemplate tt = new TransactionTemplate(txm);
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        List<Callable<Object>> jobs = new ArrayList<>();
+        for (int i = 0; i < 4; i++) { // webhooks and reconciliation racing on the same reference
+            jobs.add(() -> tt.execute(s -> apply.applyVerifiedCharge(com.example.perfume_budget.platform.billing.BillingEnvironment.TEST, tx, BillingActor.WEBHOOK)));
+        }
+        jobs.add(() -> state.submitIfLegal(tenantId, BillingEvent.of(BillingEventType.CANCEL_REQUESTED, Instant.now()), BillingActor.SYSTEM, null, "user cancel"));
+        jobs.add(() -> state.submitIfLegal(tenantId, BillingEvent.of(BillingEventType.ACCESS_RESTRICTED_MANUAL, Instant.now()), BillingActor.SYSTEM, null, "admin"));
+        jobs.add(() -> state.submitIfLegal(tenantId, BillingEvent.of(BillingEventType.ACCESS_RESTORED_MANUAL, Instant.now()), BillingActor.SYSTEM, null, "admin"));
+        jobs.add(() -> state.submitIfLegal(tenantId, BillingEvent.of(BillingEventType.CANCEL_REVERSED, Instant.now()), BillingActor.SYSTEM, null, "user"));
+        List<Future<Object>> futures = pool.invokeAll(jobs, 60, TimeUnit.SECONDS);
+        for (Future<Object> f : futures) {
+            f.get(); // no deadlock, no exception
+        }
+        pool.shutdown();
+        assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_SUCCEEDED' AND reference = ?", ref)).as("ONE success effect").isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'TRIAL_CHARGE_SUCCEEDED'")).isEqualTo(1);
+        String lifecycle = subscriptionField("lifecycle_status");
+        assertThat(lifecycle).isEqualTo("ACTIVE");
+        // the final access state agrees with the projection and the invariants of the table (the CHECK constraints would have refused otherwise)
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo(subscriptionField("access_state"));
+        assertThat(subscriptionField("version")).isNotNull();
+    }
+
+    @Test
+    void twoWorkersOnTheSameEvents_processEachOnce_skipLockedKeepsThemApart() throws Exception {
+        String ref = chargeInFlight("success");
+        deliver("charge.success", 31, ref, 39900, "success");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<Future<Integer>> f = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            f.add(pool.submit(() -> worker.round()));
+        }
+        int claimed = f.get(0).get(30, TimeUnit.SECONDS) + f.get(1).get(30, TimeUnit.SECONDS);
+        pool.shutdown();
+        assertThat(claimed).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_SUCCEEDED'")).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------------------------------ dispute
+
+    @Test
+    void aDispute_isAnAlertOnly_noStateAccessOrMoneyChange() throws Exception {
+        String ref = chargeInFlight("success");
+        String body = "{\"event\":\"charge.dispute.create\",\"data\":{\"id\":4411,\"refund_amount\":39900,\"currency\":\"GHS\","
+                + "\"transaction\":{\"reference\":\"" + ref + "\",\"amount\":39900},\"status\":\"awaiting-merchant-response\"}}";
+        assertThat(signedHook(body).getStatus()).isEqualTo(200);
+        drainWorker();
+        assertThat(string("SELECT status FROM master.billing_webhook_events")).isEqualTo("PROCESSED");
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'DISPUTE_RECEIVED'")).isEqualTo(1);
+        assertThat(paymentStatus(ref)).isEqualTo("PENDING");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+    }
+}

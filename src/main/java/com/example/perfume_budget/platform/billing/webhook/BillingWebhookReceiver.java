@@ -68,11 +68,24 @@ public class BillingWebhookReceiver {
         boolean handled = HANDLED.contains(event);
         meters.counter("shopfi.billing.webhook.received", "env", env.name(), "event", handled ? event : "other").increment();
         try {
-            List<Long> inserted = jdbc.query("INSERT INTO master.billing_webhook_events (environment, dedupe_key, event_type, reference, "
-                            + "body_hash, payload, status, processed_at) VALUES (?,?,?,?,?,?,?, CASE WHEN ? THEN NULL ELSE now() END) "
-                            + "ON CONFLICT (environment, dedupe_key) DO NOTHING RETURNING id", (rs, i) -> rs.getLong(1),
-                    env.name(), dedupe, event, reference, DedupeKey.sha256Hex(rawBody), new String(rawBody, StandardCharsets.UTF_8),
-                    handled ? "RECEIVED" : "IGNORED", handled);
+            String payload = new String(rawBody, StandardCharsets.UTF_8);
+            String bodyHash = DedupeKey.sha256Hex(rawBody);
+            // a PreparedStatementCreator, not argument binding: Spring's StatementCreatorUtils prints every bound value at TRACE
+            // and the payload carries the customer e-mail and the authorization data (billing.md 12.1: never log a body)
+            List<Long> inserted = jdbc.query(con -> {
+                java.sql.PreparedStatement ps = con.prepareStatement("INSERT INTO master.billing_webhook_events (environment, dedupe_key, "
+                        + "event_type, reference, body_hash, payload, status, processed_at) VALUES (?,?,?,?,?,?,?, CASE WHEN ? THEN NULL ELSE now() END) "
+                        + "ON CONFLICT (environment, dedupe_key) DO NOTHING RETURNING id");
+                ps.setString(1, env.name());
+                ps.setString(2, dedupe);
+                ps.setString(3, event);
+                ps.setString(4, reference);
+                ps.setString(5, bodyHash);
+                ps.setString(6, payload);
+                ps.setString(7, handled ? "RECEIVED" : "IGNORED");
+                ps.setBoolean(8, handled);
+                return ps;
+            }, (rs, i) -> rs.getLong(1));
             jdbc.update("UPDATE master.billing_paystack_credentials SET last_webhook_at = now() WHERE environment = ?", env.name());
             if (inserted.isEmpty()) {
                 meters.counter("shopfi.billing.webhook.duplicate", "env", env.name()).increment();
