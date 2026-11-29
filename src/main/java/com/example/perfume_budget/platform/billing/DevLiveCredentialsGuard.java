@@ -1,5 +1,6 @@
 package com.example.perfume_budget.platform.billing;
 
+import com.example.perfume_budget.entitlement.NotPlanGated;
 import com.example.perfume_budget.platform.billing.credentials.BillingCredentialRepository;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Component;
  * {@code test} profile is active (and {@code prod} is not: prod wins) the application REFUSES TO START while the LIVE
  * credentials row has keys stored. The message names the rule, never a value.
  */
+@NotPlanGated(reason = "dev/test startup guard on the platform billing credentials; platform code, never plan-gated")
 @Component
 @Profile("(dev | test) & !prod")
 public class DevLiveCredentialsGuard implements ApplicationRunner {
