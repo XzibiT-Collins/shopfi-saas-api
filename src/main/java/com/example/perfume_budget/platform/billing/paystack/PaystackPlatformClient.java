@@ -184,6 +184,50 @@ public class PaystackPlatformClient {
                 d.path("amount").asLong(), text(d, "currency"), text(d.path("transaction"), "reference"), text(d, "merchant_note")), false);
     }
 
+    /**
+     * {@code GET /refund/{id or reference}}: the refund as Paystack holds it. A refund event is NEVER trusted from its
+     * payload (billing.md 12.5, Security M3): the receiver fetches the refund and matches it against our own request.
+     */
+    public PaystackResult<RefundResult> fetchRefund(BillingEnvironment env, String refundIdentifier) {
+        requireReference(refundIdentifier);
+        return call(env, "refund-fetch", true, "GET", "/refund/" + enc(refundIdentifier), null, PaystackPlatformClient::refundOf, false);
+    }
+
+    /** {@code GET /refund}: one page of refunds created in the window (reconciliation, ORPHAN_REFUND). */
+    public PaystackResult<List<RefundResult>> listRefunds(BillingEnvironment env, Instant from, Instant to, int perPage, int page) {
+        List<String> params = new ArrayList<>();
+        params.add("perPage=" + Math.min(Math.max(perPage, 1), 100));
+        params.add("page=" + Math.max(page, 1));
+        if (from != null) {
+            params.add("from=" + enc(DateTimeFormatter.ISO_INSTANT.format(from.truncatedTo(ChronoUnit.SECONDS))));
+        }
+        if (to != null) {
+            params.add("to=" + enc(DateTimeFormatter.ISO_INSTANT.format(to.truncatedTo(ChronoUnit.SECONDS))));
+        }
+        return callRaw(env, "refund-list", true, "GET", "/refund?" + String.join("&", params), null, root -> {
+            List<RefundResult> items = new ArrayList<>();
+            for (JsonNode n : root.path("data")) {
+                RefundResult r = refundOf(n);
+                if (r != null) {
+                    items.add(r);
+                }
+            }
+            return items;
+        }, false);
+    }
+
+    private static RefundResult refundOf(JsonNode d) {
+        if (d == null || !d.isObject() || !d.has("id")) {
+            return null;
+        }
+        String txRef = text(d.path("transaction"), "reference");
+        if (txRef == null) {
+            txRef = text(d, "transaction_reference");
+        }
+        return new RefundResult(d.path("id").asLong(), text(d, "status"), d.path("amount").asLong(), text(d, "currency"), txRef,
+                text(d, "merchant_note"));
+    }
+
     /** {@code GET /transaction}: one page of transactions (reconciliation). */
     public PaystackResult<TransactionPage> listTransactions(BillingEnvironment env, TransactionQuery q) {
         return list(env, q, true, "list");
@@ -313,12 +357,14 @@ public class PaystackPlatformClient {
      * marks the environment FAILED and pauses billing). Any other 403 (a refused single call, a permission on one resource) is
      * an ordinary {@link PaystackResult.Rejected}: one odd answer must never pause billing for every tenant.
      */
+    static final String INVALID_KEY_MESSAGE = "Invalid key";
+
     static boolean messageSaysInvalidKey(JsonNode root) {
         if (root == null) {
             return false;
         }
-        String message = root.path("message").asText("").toLowerCase(java.util.Locale.ROOT);
-        return message.contains("invalid key");
+        // Security Low (BILL-01 review): Paystack's EXACT message, trimmed and case-insensitive, never "contains"
+        return INVALID_KEY_MESSAGE.equalsIgnoreCase(root.path("message").asText("").trim());
     }
 
     private HttpRequest buildRequest(BillingEnvironment env, String method, String path, JsonNode payload, String secretKey) {

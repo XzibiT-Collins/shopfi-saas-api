@@ -125,6 +125,7 @@ public final class FakePaystackServer implements AutoCloseable {
     });
     private final HttpClient webhookClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private final Map<String, Tx> byReference = new ConcurrentHashMap<>();
+    private final Map<Long, ObjectNode> refunds = new java.util.concurrent.ConcurrentSkipListMap<>();
     private final Map<String, Tx> byAccessCode = new ConcurrentHashMap<>();
     private final Map<String, Auth> auths = new ConcurrentHashMap<>();
     private final Map<String, Map<String, String>> customers = new ConcurrentHashMap<>();
@@ -237,6 +238,7 @@ public final class FakePaystackServer implements AutoCloseable {
 
     public void reset() {
         byReference.clear();
+        refunds.clear();
         byAccessCode.clear();
         auths.clear();
         customers.clear();
@@ -282,6 +284,47 @@ public final class FakePaystackServer implements AutoCloseable {
         envelope.put("event", event);
         envelope.set("data", transactionJson(tx, false));
         return emit(JSON.valueToTree(envelope).toString(), options);
+    }
+
+    /** Test setup: a refund that exists at Paystack (for example made from the dashboard). Returns its id. */
+    public long createRefundAtPaystack(String transactionReference, long amountPesewas, String merchantNote, String status) {
+        Tx tx = byReference.get(transactionReference);
+        if (tx == null) {
+            throw new IllegalArgumentException("unknown reference");
+        }
+        ObjectNode data = JSON.createObjectNode();
+        data.set("transaction", transactionJson(tx, false));
+        long id = ids.incrementAndGet();
+        data.put("id", id);
+        data.put("domain", "test");
+        data.put("amount", amountPesewas);
+        data.put("currency", tx.currency);
+        data.put("status", status);
+        if (merchantNote != null) {
+            data.put("merchant_note", merchantNote);
+        }
+        data.put("createdAt", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
+        refunds.put(id, data);
+        return id;
+    }
+
+    /** Moves a refund held by the fake to another status ({@code processed}, {@code failed}). */
+    public void setRefundStatus(long refundId, String status) {
+        refunds.get(refundId).put("status", status);
+    }
+
+    /** Test setup: the remote transaction exists with the given amount (no card, no checkout), as {@code status}. */
+    public void seedTransaction(String reference, long amountPesewas, String email, String status) {
+        Tx tx = new Tx();
+        tx.id = ids.incrementAndGet();
+        tx.reference = reference;
+        tx.amount = amountPesewas;
+        tx.email = email;
+        tx.status = status;
+        tx.gateway = status.equals("success") ? "Approved" : "Declined";
+        tx.createdAt = Instant.now();
+        tx.paidAt = status.equals("success") ? Instant.now() : null;
+        byReference.put(reference, tx);
     }
 
     /** Sends several webhooks in REVERSE order of the given list (reordering). */
@@ -396,6 +439,21 @@ public final class FakePaystackServer implements AutoCloseable {
             charge(ex, body);
         } else if (method.equals("POST") && path.equals("/refund")) {
             refund(ex, body);
+        } else if (method.equals("GET") && path.startsWith("/refund/")) {
+            ObjectNode r = refunds.get(Long.parseLong(path.substring("/refund/".length())));
+            if (r == null) {
+                send(ex, 404, error("Refund not found"));
+            } else {
+                send(ex, 200, ok("Refund retrieved", r.deepCopy()));
+            }
+        } else if (method.equals("GET") && path.equals("/refund")) {
+            var arr = JSON.createArrayNode();
+            refunds.values().forEach(r -> arr.add(r.deepCopy()));
+            ObjectNode envelope = JSON.createObjectNode();
+            envelope.put("status", true);
+            envelope.put("message", "Refunds retrieved");
+            envelope.set("data", arr);
+            send(ex, 200, envelope);
         } else if (method.equals("GET") && path.equals("/transaction")) {
             list(ex, query);
         } else if (method.equals("POST") && path.equals("/customer")) {
@@ -561,6 +619,7 @@ public final class FakePaystackServer implements AutoCloseable {
             data.put("merchant_note", body.get("merchant_note").asText());
         }
         data.put("createdAt", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
+        refunds.put(data.get("id").asLong(), data.deepCopy());
         send(ex, 200, ok("Refund has been queued for processing", data));
     }
 

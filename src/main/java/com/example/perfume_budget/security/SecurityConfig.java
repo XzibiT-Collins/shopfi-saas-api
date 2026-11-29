@@ -140,6 +140,9 @@ public class SecurityConfig {
                         // PLAN-01: the public plan list, exact path (never /onboarding/**): GET and HEAD only
                         .requestMatchers(HttpMethod.GET, "/api/v1/platform/onboarding/plans").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/api/v1/platform/onboarding/plans").permitAll()
+                        // BILL-01b: the Paystack billing webhook, exact path and POST only, authenticated by the HMAC of the raw body
+                        // (billing.md 12.1). It MUST stay before the SUPER_ADMIN rule below; other methods fall to that rule (401).
+                        .requestMatchers(HttpMethod.POST, "/api/v1/platform/billing/webhooks/paystack/*").permitAll()
                         .requestMatchers("/api/v1/platform/**").hasRole("SUPER_ADMIN")
                         // Actuator (SEC-03b F3/F6): only the bare health probe is public (details are never shown to anonymous callers).
                         // Prometheus needs the dedicated scrape token (shopfi.metrics.scrape-token, Authorization: Bearer ...); with no

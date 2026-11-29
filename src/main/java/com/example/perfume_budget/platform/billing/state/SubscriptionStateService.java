@@ -65,6 +65,22 @@ public class SubscriptionStateService {
         return persist(before, next, event.type(), actor, reference, reason, auditAction(event.type()));
     }
 
+    /**
+     * As {@link #submit} but an event that is illegal for the current state is NOT thrown through the transactional proxy (that
+     * would mark the caller's transaction rollback-only): it is reported as an empty result and nothing is written. Used by
+     * the webhook worker and reconciliation, where an out-of-order event is a normal case that must never regress state.
+     */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public java.util.Optional<Applied> submitIfLegal(long tenantId, BillingEvent event, BillingActor actor, String reference, String reason) {
+        SubState before = lockOrCreateManual(tenantId);
+        try {
+            SubscriptionTransitions.apply(before, event);
+        } catch (IllegalBillingTransitionException e) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(submit(tenantId, event, actor, reference, reason));
+    }
+
     /** E1: creates the subscription of a tenant that has none (BILL-02 provisioning with a card). */
     @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
     public Applied startTrial(long tenantId, BillingEvent event, BillingActor actor) {
