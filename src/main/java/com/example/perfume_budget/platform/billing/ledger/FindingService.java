@@ -34,9 +34,9 @@ public class FindingService {
     @Transactional(propagation = Propagation.REQUIRED)
     public boolean raise(BillingEnvironment env, String type, String reference, String fingerprint, Long tenantId, String tenantSlug,
                          String localStatus, Long localAmount, String remoteStatus, Long remoteAmount, Long runId) {
-        List<Long> created = jdbc.query("INSERT INTO master.billing_reconciliation_findings (type, environment, reference, fingerprint, "
+        List<Long> created = jdbc.query("INSERT INTO master.billing_reconciliation_findings (type, environment, reference, finding_key, "
                         + "tenant_id, tenant_slug, local_status, local_amount, remote_status, remote_amount, run_id) "
-                        + "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (environment, type, reference, fingerprint) DO NOTHING RETURNING id",
+                        + "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (environment, type, reference, finding_key) DO NOTHING RETURNING id",
                 (rs, i) -> rs.getLong(1), type, env.name(), reference, fingerprint, tenantId, tenantSlug, localStatus, localAmount,
                 remoteStatus, remoteAmount, runId);
         if (created.isEmpty()) {

@@ -405,7 +405,7 @@ CREATE TABLE billing_reconciliation_findings
     status        VARCHAR(8)                              NOT NULL DEFAULT 'OPEN',
     environment   VARCHAR(4)                              NOT NULL,
     reference     VARCHAR(100)                            NOT NULL,
-    fingerprint   VARCHAR(120)                            NOT NULL,
+    finding_key   VARCHAR(120)                            NOT NULL,
     tenant_id     BIGINT,
     tenant_slug   VARCHAR(40),
     local_status  VARCHAR(12),
@@ -422,7 +422,7 @@ CREATE TABLE billing_reconciliation_findings
     CONSTRAINT ck_brf_status CHECK (status IN ('OPEN', 'RESOLVED')),
     CONSTRAINT ck_brf_env CHECK (environment IN ('TEST', 'LIVE')),
     -- a resolved finding is not raised again for the same reference and state
-    CONSTRAINT uq_brf_fingerprint UNIQUE (environment, type, reference, fingerprint)
+    CONSTRAINT uq_brf_finding_key UNIQUE (environment, type, reference, finding_key)
 );
 
 CREATE INDEX idx_brf_list ON billing_reconciliation_findings (id DESC);
