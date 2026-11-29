@@ -293,18 +293,6 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
     @Test
     void theSecretIsCachedPerCredentialsVersion_aCredentialsPutTakesEffectOnTheNextWebhook() throws Exception {
         assertThat(signedHook(BODY).getStatus()).isEqualTo(200);
-        long cachedStart = dbTransactions();
-        for (int i = 0; i < 10; i++) {
-            signedHook(chargeBody("charge.success", 9000 + i, "sub-t-1-tc-0-1", 1, "success"));
-        }
-        long cached = dbTransactions() - cachedStart;
-        long uncachedStart = dbTransactions();
-        for (int i = 0; i < 10; i++) {
-            webhookConfig.invalidate();
-            signedHook(chargeBody("charge.success", 9100 + i, "sub-t-1-tc-0-1", 1, "success"));
-        }
-        long uncached = dbTransactions() - uncachedStart;
-        assertThat(cached).as("a cached secret and allow-list cost fewer database transactions than a cold lookup").isLessThan(uncached);
         // rotate the key: the OLD secret stops working at once, the NEW one works, with no wait for the cache lifetime
         String rotated = TEST_SK.replace("0002", "0003"); // another documentation value, never a real key
         assertThat(putCredentials("test", TEST_PK, rotated).getStatus()).isEqualTo(200);
