@@ -8,7 +8,7 @@ import com.example.perfume_budget.platform.billing.ledger.BillingReferences;
 import com.example.perfume_budget.platform.billing.ledger.FindingService;
 import com.example.perfume_budget.platform.billing.ledger.Payment;
 import com.example.perfume_budget.platform.billing.ledger.PaymentApplyService;
-import com.example.perfume_budget.platform.billing.ledger.PaymentRepository;
+import com.example.perfume_budget.platform.billing.ledger.BillingPaymentRepository;
 import com.example.perfume_budget.platform.billing.ledger.RefundApplyService;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction;
@@ -53,17 +53,20 @@ public class ReconciliationService {
 
     private final JdbcTemplate jdbc;
     private final PaystackPlatformClient paystack;
-    private final PaymentRepository payments;
+    private final BillingPaymentRepository payments;
     private final PaymentApplyService paymentApply;
     private final RefundApplyService refundApply;
     private final FindingService findings;
     private final BillingSettingsService settings;
     private final BillingClock clock;
     private final TransactionTemplate tx;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
 
-    public ReconciliationService(JdbcTemplate jdbc, PaystackPlatformClient paystack, PaymentRepository payments,
+    public ReconciliationService(JdbcTemplate jdbc, PaystackPlatformClient paystack, BillingPaymentRepository payments,
                                  PaymentApplyService paymentApply, RefundApplyService refundApply, FindingService findings,
-                                 BillingSettingsService settings, BillingClock clock, PlatformTransactionManager txManager) {
+                                 BillingSettingsService settings, BillingClock clock, PlatformTransactionManager txManager,
+                                 io.micrometer.core.instrument.MeterRegistry meters) {
+        this.meters = meters;
         this.jdbc = jdbc;
         this.paystack = paystack;
         this.payments = payments;
@@ -119,6 +122,7 @@ public class ReconciliationService {
         } catch (RuntimeException e) {
             log.error("Reconciliation run {} failed ({})", run.id(), e.getClass().getSimpleName());
             status = "FAILED";
+            meters.counter("shopfi.billing.job.failures", "job", "reconcile-run").increment();
         }
         jdbc.update("UPDATE master.billing_reconciliation_runs SET status = ?, finished_at = now(), checked = ?, healed = ?, findings = ? "
                 + "WHERE id = ?", status, counts[0], counts[1], counts[2], run.id());

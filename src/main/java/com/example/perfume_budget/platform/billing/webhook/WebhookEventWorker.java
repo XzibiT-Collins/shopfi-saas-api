@@ -25,17 +25,19 @@ public class WebhookEventWorker implements SmartLifecycle {
     static final String THREAD_PREFIX = "billing-webhook-worker-";
 
     private final WebhookEventProcessor processor;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
     private final long intervalMs;
     private final int batchSize;
     private final boolean enabled;
     private final AtomicInteger threads = new AtomicInteger();
     private volatile ScheduledExecutorService executor;
 
-    public WebhookEventWorker(WebhookEventProcessor processor,
+    public WebhookEventWorker(WebhookEventProcessor processor, io.micrometer.core.instrument.MeterRegistry meters,
                               @Value("${billing.webhook.worker-interval-ms:1000}") long intervalMs,
                               @Value("${billing.webhook.worker-batch-size:20}") int batchSize,
                               @Value("${billing.webhook.worker-enabled:true}") boolean enabled) {
         this.processor = processor;
+        this.meters = meters;
         this.intervalMs = Math.max(50, intervalMs);
         this.batchSize = Math.max(1, Math.min(batchSize, 100));
         this.enabled = enabled;
@@ -60,6 +62,7 @@ public class WebhookEventWorker implements SmartLifecycle {
         try {
             return processor.processBatch(batchSize);
         } catch (RuntimeException | Error e) {
+            meters.counter("shopfi.billing.job.failures", "job", "webhook-worker").increment();
             log.error("Billing webhook worker round failed ({}); the next round runs as scheduled", e.getClass().getSimpleName());
             return 0;
         } finally {

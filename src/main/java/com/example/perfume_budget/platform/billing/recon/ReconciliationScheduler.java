@@ -37,6 +37,7 @@ public class ReconciliationScheduler implements SmartLifecycle {
     static final String THREAD_PREFIX = "billing-reconcile-";
 
     private final ReconciliationService service;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
     private final BillingSettingsService settings;
     private final CredentialAccess credentials;
     private final JdbcTemplate jdbc;
@@ -47,10 +48,11 @@ public class ReconciliationScheduler implements SmartLifecycle {
     private volatile ScheduledExecutorService executor;
 
     public ReconciliationScheduler(ReconciliationService service, BillingSettingsService settings, CredentialAccess credentials,
-                                   JdbcTemplate jdbc, PlatformTransactionManager txManager,
+                                   JdbcTemplate jdbc, PlatformTransactionManager txManager, io.micrometer.core.instrument.MeterRegistry meters,
                                    @Value("${billing.reconcile.tick-ms:60000}") long tickMs,
                                    @Value("${billing.reconcile.scheduler-enabled:true}") boolean enabled) {
         this.service = service;
+        this.meters = meters;
         this.settings = settings;
         this.credentials = credentials;
         this.jdbc = jdbc;
@@ -89,10 +91,12 @@ public class ReconciliationScheduler implements SmartLifecycle {
                         executed++;
                     }
                 } catch (RuntimeException e) {
+                    meters.counter("shopfi.billing.job.failures", "job", "reconcile").increment();
                     log.error("Reconciliation scheduling failed for {} ({})", env, e.getClass().getSimpleName());
                 }
             }
         } catch (RuntimeException | Error e) {
+            meters.counter("shopfi.billing.job.failures", "job", "reconcile").increment();
             log.error("Reconciliation round failed ({}); the next round runs as scheduled", e.getClass().getSimpleName());
         } finally {
             TenantContext.clear();

@@ -34,11 +34,14 @@ public class SubscriptionStateService {
     private final JdbcTemplate jdbc;
     private final BillingAuditService audit;
     private final ApplicationEventPublisher events;
+    private final com.example.perfume_budget.platform.billing.settings.BillingHealthService health;
     @PersistenceContext
     private EntityManager em;
 
     public SubscriptionStateService(SubscriptionRepository repository, JdbcTemplate jdbc, BillingAuditService audit,
-                                    ApplicationEventPublisher events) {
+                                    ApplicationEventPublisher events,
+                                    com.example.perfume_budget.platform.billing.settings.BillingHealthService health) {
+        this.health = health;
         this.repository = repository;
         this.jdbc = jdbc;
         this.audit = audit;
@@ -212,6 +215,9 @@ public class SubscriptionStateService {
         Map<String, Object> a = diff(before, next, false);
         String slug = jdbc.queryForObject("SELECT slug FROM master.tenants WHERE id = ?", String.class, next.tenantId());
         audit.write(actor, next.tenantId(), slug, action, reference, reason, b, a);
+        if (before == null || before.mode() != next.mode()) {
+            health.refresh(actor); // a subscription entering or leaving PAYSTACK mode can start or end a BILLING_DISABLED pause
+        }
         events.publishEvent(new TenantSubscriptionChangedEvent(next.tenantId()));
         return new Applied(before, saved, true);
     }

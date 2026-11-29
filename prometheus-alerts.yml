@@ -20,3 +20,70 @@ groups:
         annotations:
           summary: "Cache {{ $labels.cache }} {{ $labels.op }} is failing"
           description: "Failed cache {{ $labels.op }} on {{ $labels.cache }}; an evict or clear failure can serve stale data until the TTL."
+  # BILL-01b (billing.md 12.8, AC11): subscription billing. Metric names are the contract's shopfi.billing.* (dots become underscores).
+  - name: perfume-budget-billing
+    rules:
+      - alert: BillingWebhookInvalidSignatureBurst
+        # a burst of bad signatures: a wrong secret in the Paystack dashboard, or someone probing the public endpoint
+        expr: sum by (env) (increase(shopfi_billing_webhook_invalid_total[10m])) > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Billing webhook: invalid signatures on {{ $labels.env }}"
+          description: "More than 20 webhook calls with an invalid signature in 10 minutes: check the secret key pasted in the Paystack dashboard, or probing."
+      - alert: BillingWebhookEventsFailed
+        expr: sum by (class) (increase(shopfi_billing_webhook_failed_total[15m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Billing webhook events ended FAILED ({{ $labels.class }})"
+          description: "Webhook events ended FAILED (VERIFY_MISMATCH, UNKNOWN_REFERENCE or POISON): open the console, list the failed events and retry or resolve."
+      - alert: BillingPaymentFlagged
+        expr: sum by (reason) (increase(shopfi_billing_payment_flagged_total[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "A billing payment was flagged ({{ $labels.reason }})"
+          description: "A verified charge disagreed with our ledger (amount, currency, customer or environment). No entitlement changed; investigate the payment."
+      - alert: BillingPaused
+        # Option A (owner decision 2026-11-28): shops keep full access while OUR keys are rejected, so this must be loud
+        expr: shopfi_billing_paused == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Billing is paused (platform fault)"
+          description: "Our Paystack keys are rejected or billing is off while billing-managed subscriptions exist: nobody is charged and nobody is restricted. See the settings health block."
+      - alert: BillingJobLag
+        expr: max(shopfi_billing_job_lag_seconds) > 600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A billing-managed trial or charge is overdue"
+          description: "The billing round has not converted a due trial or charged a due renewal for more than 10 minutes (BILL-02 / BILL-04 publish the lag gauge)."
+      - alert: BillingJobFailures
+        expr: sum(increase(shopfi_billing_job_failures_total[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Billing job rounds are failing"
+          description: "A billing round failed in the last 15 minutes; the scheduler keeps running, but the work of the round was not done."
+      - alert: BillingReconciliationFindings
+        expr: sum by (type) (increase(shopfi_billing_reconcile_findings_total[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reconciliation raised {{ $labels.type }} findings"
+          description: "Reconciliation found a difference between our ledger and Paystack; review the open findings in the console."
+      - alert: BillingOutboxBacklog
+        expr: max(shopfi_billing_outbox_depth) > 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The billing notification outbox is backing up"
+          description: "More than 100 billing e-mails are waiting for 15 minutes: check the mail transport."

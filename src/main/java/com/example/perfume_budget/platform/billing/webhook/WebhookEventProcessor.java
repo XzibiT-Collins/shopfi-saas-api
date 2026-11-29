@@ -7,7 +7,7 @@ import com.example.perfume_budget.platform.billing.audit.BillingAuditService;
 import com.example.perfume_budget.platform.billing.ledger.BillingReferences;
 import com.example.perfume_budget.platform.billing.ledger.FindingService;
 import com.example.perfume_budget.platform.billing.ledger.PaymentApplyService;
-import com.example.perfume_budget.platform.billing.ledger.PaymentRepository;
+import com.example.perfume_budget.platform.billing.ledger.BillingPaymentRepository;
 import com.example.perfume_budget.platform.billing.ledger.RefundApplyService;
 import com.example.perfume_budget.platform.billing.paystack.PaystackPlatformClient;
 import com.example.perfume_budget.platform.billing.paystack.PaystackResult;
@@ -47,14 +47,14 @@ public class WebhookEventProcessor {
     private final PaystackPlatformClient paystack;
     private final PaymentApplyService paymentApply;
     private final RefundApplyService refundApply;
-    private final PaymentRepository payments;
+    private final BillingPaymentRepository payments;
     private final BillingAuditService audit;
     private final FindingService findings;
     private final MeterRegistry meters;
     private final TransactionTemplate tx;
 
     public WebhookEventProcessor(JdbcTemplate jdbc, PaystackPlatformClient paystack, PaymentApplyService paymentApply,
-                                 RefundApplyService refundApply, PaymentRepository payments, BillingAuditService audit,
+                                 RefundApplyService refundApply, BillingPaymentRepository payments, BillingAuditService audit,
                                  FindingService findings, MeterRegistry meters,
                                  org.springframework.transaction.PlatformTransactionManager txManager) {
         this.jdbc = jdbc;

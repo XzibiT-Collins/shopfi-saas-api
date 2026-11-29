@@ -33,14 +33,14 @@ public class RefundApplyService {
     }
 
     private final JdbcTemplate jdbc;
-    private final PaymentRepository payments;
+    private final BillingPaymentRepository payments;
     private final SubscriptionRepository subscriptions;
     private final BillingAuditService audit;
     private final BillingClock clock;
     private final ApplicationEventPublisher events;
     private final MeterRegistry meters;
 
-    public RefundApplyService(JdbcTemplate jdbc, PaymentRepository payments, SubscriptionRepository subscriptions,
+    public RefundApplyService(JdbcTemplate jdbc, BillingPaymentRepository payments, SubscriptionRepository subscriptions,
                               BillingAuditService audit, BillingClock clock, ApplicationEventPublisher events, MeterRegistry meters) {
         this.jdbc = jdbc;
         this.payments = payments;

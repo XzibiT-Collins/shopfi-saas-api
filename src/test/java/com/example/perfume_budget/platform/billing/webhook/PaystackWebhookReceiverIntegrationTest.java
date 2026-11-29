@@ -54,11 +54,14 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
         assertThat(r.getStatus()).isEqualTo(200);
         assertThat(r.getHeader("Set-Cookie")).isNull();
         assertThat(r.getHeader("Access-Control-Allow-Origin")).isNull();
-        // an Origin that is not allowed must not be what decides a server-to-server POST either: still only the signature
+        // a BROWSER request (it carries an Origin that is not the console) is refused by the platform Origin guard: the guard
+        // never rejects a header-less server POST, and Paystack sends no Origin
+        long rows = scalar("SELECT count(*) FROM master.billing_webhook_events");
         MockHttpServletResponse withOrigin = call(post(HOOK_TEST).contentType("application/json").header("Origin", "https://evil.example")
                 .header("x-paystack-signature", sign(TEST_SK, BODY)).content(BODY));
-        assertThat(withOrigin.getStatus()).isEqualTo(200);
+        assertThat(withOrigin.getStatus()).isEqualTo(403);
         assertThat(withOrigin.getHeader("Access-Control-Allow-Origin")).isNull();
+        assertThat(scalar("SELECT count(*) FROM master.billing_webhook_events")).isEqualTo(rows);
     }
 
     @Test
@@ -100,7 +103,7 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
     void anUnknownEnvironmentSegment_is404() throws Exception {
         for (String env : List.of("staging", "TEST", "Live", "prod", "test%20")) {
             MockHttpServletResponse r = hook("/api/v1/platform/billing/webhooks/paystack/" + env, BODY, sign(TEST_SK, BODY));
-            assertThat(r.getStatus()).as(env).isEqualTo(404);
+            assertThat(r.getStatus()).as(env).isIn(404, 400); // "test%20" is refused by the container before routing
         }
         assertThat(scalar("SELECT count(*) FROM master.billing_webhook_events")).isZero();
     }

@@ -167,6 +167,8 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
             s = s.replace("WHERE t.subscription_status IN", "WHERE t.id = " + tenantId + " AND t.subscription_status IN")
                     .replace("WHERE t.subscription_status = 'PAST_DUE'", "WHERE t.id = " + tenantId + " AND t.subscription_status = 'PAST_DUE'")
                     .replace("WHERE s.tenant_id = t.id AND", "WHERE s.tenant_id = t.id AND t.id = " + tenantId + " AND");
+            s = s.replace("INTO tenant_subscriptions", "INTO master.tenant_subscriptions").replace("FROM tenants t", "FROM master.tenants t")
+                    .replace("UPDATE tenants t", "UPDATE master.tenants t").replace("FROM tenant_subscriptions s", "FROM master.tenant_subscriptions s");
             exec(s);
         }
         assertThat(subscriptionField("billing_mode")).isEqualTo("MANUAL");

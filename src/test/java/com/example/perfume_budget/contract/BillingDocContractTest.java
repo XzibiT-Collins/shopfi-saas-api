@@ -39,7 +39,7 @@ class BillingDocContractTest extends AbstractBillingIntegrationTest {
 
     static final String DOC_ADMIN = "admin@shopfi.test";
     /** Examples whose scenario needs BILL-01b / BILL-02 state (billing-managed subscriptions, billing rounds). */
-    static final Set<String> LATER_TICKETS = Set.of("settings-health-paused", "dev-billing-run-result");
+    static final Set<String> LATER_TICKETS = Set.of("dev-billing-run-result");
     static final ObjectMapper MAPPER = new ObjectMapper();
     static final String QX_PK = "pk_test_DOCSEXAMPLEONLYNOTAKEYQx7Z";
     static final String QX_SK = "sk_test_DOCSEXAMPLEONLYNOTAKEYk3Pd";
@@ -126,6 +126,26 @@ class BillingDocContractTest extends AbstractBillingIntegrationTest {
         exercised.add("settings-update-request");
         // the same version again: another admin got there first
         assertMatches("settings-version-conflict", asAdmin(put(SETTINGS).contentType("application/json"), req("settings-update-request")));
+    }
+
+    /** BILL-01b: 12 billing-managed subscriptions exist while billing is switched off (health BILLING_DISABLED, Option A). */
+    @Test
+    void settingsHealthPaused_billingOffWhileBillingManagedSubscriptionsExist() throws Exception {
+        in2026();
+        verifiedTestCredentials();
+        exec("UPDATE master.billing_settings SET version = 6, billing_enabled = FALSE, grace_days = 10, "
+                + "retry_offsets_days = '[1,3,5,8]'::jsonb, updated_at = now(), updated_by_email = ?", admin.getEmail());
+        exec("UPDATE master.billing_paystack_credentials SET last_webhook_at = now(), last_webhook_ok_at = now() WHERE environment = 'TEST'");
+        for (int i = 0; i < 12; i++) { // subscription rows need no tenant row (the ledger has no foreign key to tenants)
+            exec("INSERT INTO master.tenant_subscriptions (tenant_id, plan_id, lifecycle_status, payment_status, access_state, billing_mode) "
+                    + "VALUES (?, 1, 'ACTIVE', 'CURRENT', 'FULL', 'PAYSTACK')", 900_000L + i);
+        }
+        exec("UPDATE master.billing_health_state SET paused = TRUE, reason = 'BILLING_DISABLED', since = now()");
+        try {
+            assertMatches("settings-health-paused", asAdmin(get(SETTINGS), null));
+        } finally {
+            exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id >= 900000");
+        }
     }
 
     @Test

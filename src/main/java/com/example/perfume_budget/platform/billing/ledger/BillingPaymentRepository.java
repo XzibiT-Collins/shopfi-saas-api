@@ -12,7 +12,7 @@ import java.util.Optional;
 
 /** JDBC access to the immutable payment ledger ({@code master.billing_payments}); the database triggers are the second line. */
 @Repository
-public class PaymentRepository {
+public class BillingPaymentRepository {
 
     private static final String COLS = "id, tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, "
             + "status, attempt_no, customer_email, flagged, created_at, period_start, period_end";
@@ -25,7 +25,7 @@ public class PaymentRepository {
 
     private final JdbcTemplate jdbc;
 
-    public PaymentRepository(JdbcTemplate jdbc) {
+    public BillingPaymentRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 

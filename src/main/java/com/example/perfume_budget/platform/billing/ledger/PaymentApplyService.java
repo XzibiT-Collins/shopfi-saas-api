@@ -39,7 +39,7 @@ public class PaymentApplyService {
 
     public enum Outcome { SUCCEEDED, FAILED, ALREADY_APPLIED, STILL_PENDING, VERIFY_MISMATCH, UNKNOWN_REFERENCE, FOREIGN_REFERENCE }
 
-    private final PaymentRepository payments;
+    private final BillingPaymentRepository payments;
     private final SubscriptionRepository subscriptions;
     private final SubscriptionStateService state;
     private final BillingAuditService audit;
@@ -48,7 +48,7 @@ public class PaymentApplyService {
     private final ApplicationEventPublisher events;
     private final MeterRegistry meters;
 
-    public PaymentApplyService(PaymentRepository payments, SubscriptionRepository subscriptions, SubscriptionStateService state,
+    public PaymentApplyService(BillingPaymentRepository payments, SubscriptionRepository subscriptions, SubscriptionStateService state,
                                BillingAuditService audit, BillingSettingsService settings, BillingClock clock,
                                ApplicationEventPublisher events, MeterRegistry meters) {
         this.payments = payments;
@@ -139,18 +139,17 @@ public class PaymentApplyService {
         SubState s = sub.get();
         BillingEventType type = null;
         String kind = BillingReferences.parse(p.reference()).map(BillingReferences.Parsed::kind).orElse("");
-        switch (p.purpose()) {
-            case "TRIAL_CONVERSION" -> type = s.lifecycle() == LifecycleStatus.TRIALING ? BillingEventType.TRIAL_CHARGE_SUCCEEDED : null;
-            case "RENEWAL", "RETRY" -> {
-                if (kind.equals("sb") && (s.lifecycle().ended() || s.mode() == com.example.perfume_budget.platform.billing.state.BillingMode.MANUAL)) {
-                    type = BillingEventType.RESUBSCRIBED;
-                } else if (s.lifecycle() == LifecycleStatus.PAST_DUE) {
-                    type = BillingEventType.PAYMENT_SETTLED;
-                } else if (s.lifecycle() == LifecycleStatus.ACTIVE && s.payment() == PaymentStatus.PENDING) {
-                    type = BillingEventType.RENEWAL_SUCCEEDED; // a stale success of an old period must not move the period back
-                }
+        boolean charge = p.purpose().equals("TRIAL_CONVERSION") || p.purpose().equals("RENEWAL") || p.purpose().equals("RETRY");
+        if (charge) { // UPGRADE (BILL-03), CARD_VERIFY and MANUAL carry no lifecycle event here
+            if (kind.equals("sb") && (s.lifecycle().ended() || s.mode() == com.example.perfume_budget.platform.billing.state.BillingMode.MANUAL)) {
+                type = BillingEventType.RESUBSCRIBED;
+            } else if (s.lifecycle() == LifecycleStatus.PAST_DUE) {
+                type = BillingEventType.PAYMENT_SETTLED; // a retry, a member retry, or a delayed confirmation of the failed charge
+            } else if (s.lifecycle() == LifecycleStatus.TRIALING && p.purpose().equals("TRIAL_CONVERSION")) {
+                type = BillingEventType.TRIAL_CHARGE_SUCCEEDED;
+            } else if (s.lifecycle() == LifecycleStatus.ACTIVE && s.payment() == PaymentStatus.PENDING) {
+                type = BillingEventType.RENEWAL_SUCCEEDED; // a stale success of an old period must not move the period back
             }
-            default -> type = null; // UPGRADE (BILL-03), CARD_VERIFY and MANUAL carry no lifecycle event here
         }
         if (type == null) {
             return;
