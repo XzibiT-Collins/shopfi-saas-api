@@ -29,6 +29,7 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
 
     @Autowired protected BillingAdminThrottle throttle;
     @Autowired protected BillingClock billingClock;
+    @Autowired protected com.example.perfume_budget.platform.billing.webhook.WebhookConfigCache webhookConfig;
     @Autowired protected com.example.perfume_budget.platform.billing.paystack.PaystackPlatformClient paystackClient;
     @Autowired protected com.example.perfume_budget.platform.billing.credentials.BillingSecretCipher cipher;
 
@@ -41,6 +42,7 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
         billingClock.reset();
         com.example.perfume_budget.platform.billing.paystack.CircuitTestAccess.reset(paystackClient);
         resetBillingTables();
+        webhookConfig.invalidate(); // tests edit the settings and credentials tables directly
     }
 
     /** Test infrastructure only: empties the append-only audit (triggers off in ONE transaction); the app has no such path. */
@@ -61,6 +63,7 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
     void cleanBillingTables() {
         fake.reset();
         resetBillingTables();
+        webhookConfig.invalidate();
     }
 
     /** Test infrastructure only: empties the BILL-01b ledger (append-only triggers off in ONE transaction); the app has no such path. */

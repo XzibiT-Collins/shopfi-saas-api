@@ -154,6 +154,22 @@ public class PaymentApplyService {
         if (type == null) {
             return;
         }
+        if (type == BillingEventType.PAYMENT_SETTLED || type == BillingEventType.RENEWAL_SUCCEEDED) {
+            // Security Low: a payment may only settle the subscription it belongs to: same environment, same billing period.
+            // Otherwise the money is recorded (it was taken) but the payment is flagged and NO state changes.
+            String why = null;
+            if (s.environment() != null && !s.environment().equals(p.environment().name())) {
+                why = "ENVIRONMENT_MISMATCH";
+            } else if (!java.util.Objects.equals(s.periodStart(), p.periodStart()) || !java.util.Objects.equals(s.periodEnd(), p.periodEnd())) {
+                why = "PERIOD_MISMATCH";
+            }
+            if (why != null) {
+                payments.flag(p.id(), why);
+                audit.write(actor, p.tenantId(), p.tenantSlug(), "PAYMENT_FLAGGED", p.reference(), why, null, Map.of("flagReason", why));
+                meters.counter("shopfi.billing.payment.flagged", "reason", why).increment();
+                return;
+            }
+        }
         BillingEvent e = BillingEvent.of(type, now).withPeriod(p.periodStart(), p.periodEnd()).withNextBillingAt(p.periodEnd());
         state.submitIfLegal(p.tenantId(), e, actor, p.reference(), null);
     }

@@ -62,12 +62,14 @@ public class BillingSettingsService {
     private final EntityManager em;
     private final com.example.perfume_budget.platform.billing.credentials.BillingSecretCipher cipher;
     private final BillingHealthService health;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public BillingSettingsService(BillingSettingsRepository repository, BillingCredentialRepository credentials,
                                   BillingSettingsAuditRepository auditRepository, NextNumberSource numbers,
                                   BillingProperties props, BillingClock billingClock, Clock clock, EntityManager em,
                                   com.example.perfume_budget.platform.billing.credentials.BillingSecretCipher cipher,
-                                  BillingHealthService health) {
+                                  BillingHealthService health, org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.health = health;
         this.cipher = cipher;
         this.repository = repository;
@@ -118,6 +120,7 @@ public class BillingSettingsService {
         auditRepository.saveAndFlush(BillingSettingsAuditLog.builder().actorAdminId(actor.id()).actorEmail(actor.email())
                 .settingsVersion(row.getVersion()).changes(changes).build());
         health.refresh(com.example.perfume_budget.platform.billing.audit.BillingActor.admin(actor));
+        events.publishEvent(new com.example.perfume_budget.platform.billing.BillingConfigChanged());
         return buildView(row);
     }
 

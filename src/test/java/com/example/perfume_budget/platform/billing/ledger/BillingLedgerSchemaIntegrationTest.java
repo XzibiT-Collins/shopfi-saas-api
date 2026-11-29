@@ -177,4 +177,54 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
         assertThat(string("SELECT billing_managed::text FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("false");
         assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("READ_ONLY");
     }
+
+    @Test
+    void refunds_keyAmountPaymentEnvironmentTenantNeverChange_statusMovesOnlyFromPending_noDeleteOrTruncate() {
+        long p = insertPayment(ref("tc", 0, 1), "TRIAL_CONVERSION", 39900, "SUCCESS", 1);
+        long other = insertPayment(ref("rn", 1, 1), "RENEWAL", 39900, "SUCCESS", 1);
+        long r = scalar("INSERT INTO master.billing_refunds (tenant_id, payment_id, environment, refund_key, amount_pesewas) VALUES (?,?,'TEST','sub-rf-t-50',100) RETURNING id", tenantId, p);
+        refused("UPDATE master.billing_refunds SET refund_key = 'sub-rf-t-51' WHERE id = ?", r);
+        refused("UPDATE master.billing_refunds SET amount_pesewas = 101 WHERE id = ?", r);
+        refused("UPDATE master.billing_refunds SET payment_id = ? WHERE id = ?", other, r);
+        refused("UPDATE master.billing_refunds SET environment = 'LIVE' WHERE id = ?", r);
+        refused("UPDATE master.billing_refunds SET tenant_id = tenant_id + 1 WHERE id = ?", r);
+        refused("DELETE FROM master.billing_refunds WHERE id = ?", r);
+        refused("TRUNCATE master.billing_refunds CASCADE");
+        exec("UPDATE master.billing_refunds SET flagged = TRUE WHERE id = ?", r);              // flagging is allowed
+        exec("UPDATE master.billing_refunds SET status = 'COMPLETED' WHERE id = ?", r);        // PENDING -> COMPLETED
+        for (String to : new String[]{"PENDING", "FAILED"}) {
+            refused("UPDATE master.billing_refunds SET status = '" + to + "' WHERE id = ?", r);  // a terminal state never moves
+        }
+        long f = scalar("INSERT INTO master.billing_refunds (tenant_id, payment_id, environment, refund_key, amount_pesewas) VALUES (?,?,'TEST','sub-rf-t-52',100) RETURNING id", tenantId, p);
+        exec("UPDATE master.billing_refunds SET status = 'FAILED' WHERE id = ?", f);
+        refused("UPDATE master.billing_refunds SET status = 'COMPLETED' WHERE id = ?", f);
+    }
+
+    @Test
+    void authorizations_storeOnlyAKeyedHashOfTheCardSignature_andADeactivatedRowHoldsNoSecret() {
+        String ins = "INSERT INTO master.billing_authorizations (tenant_id, environment, reusable, channel, signature_hmac, status, authorization_code_encrypted) VALUES (?, 'TEST', TRUE, 'card', ?, ?, ?)";
+        exec(ins, tenantId, "a".repeat(64), "ACTIVE", "ciphertext");
+        refused(ins, tenantId, "ABC", "ACTIVE", "ciphertext");                 // not a 64 hex digest
+        refused(ins, tenantId, "A".repeat(64), "ACTIVE", "ciphertext");        // upper case: not the canonical form
+        refused(ins, tenantId, "a".repeat(64), "DEACTIVATED", "ciphertext");   // deactivation must clear the code
+        refused(ins, tenantId, "a".repeat(64), "DEACTIVATED", null);           // ... and the hash
+        exec(ins, tenantId, null, "DEACTIVATED", null);
+        assertThat(scalar("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'master' AND table_name = 'billing_authorizations' "
+                + "AND column_name IN ('signature', 'fingerprint', 'card_signature')")).as("no plaintext fingerprint column").isZero();
+    }
+
+    @Test
+    void noMigrationEverCreatesAPlaintextCardFingerprintColumn() throws Exception {
+        try (var files = Files.walk(Path.of("src/main/resources/db/migrations"))) {
+            for (Path f : (Iterable<Path>) files.filter(x -> x.toString().endsWith(".sql"))::iterator) {
+                for (String line : Files.readAllLines(f)) {
+                    String l = line.trim().toLowerCase(java.util.Locale.ROOT);
+                    if (l.startsWith("--")) {
+                        continue;
+                    }
+                    assertThat(l).as(f + ": " + line).doesNotMatch("^(signature|fingerprint|card_signature|card_fingerprint)\\s+(varchar|text|char).*");
+                }
+            }
+        }
+    }
 }

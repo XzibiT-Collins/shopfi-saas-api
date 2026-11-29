@@ -389,6 +389,43 @@ class WebhookProcessingIntegrationTest extends AbstractLedgerIntegrationTest {
         assertThat(subscriptionField("access_state")).isEqualTo("READ_ONLY");
     }
 
+    @Test
+    void aPaymentOfAnotherPeriodOrEnvironment_cannotSettleThisSubscription_itIsFlagged_noStateChange() throws Exception {
+        putSubscription("PAST_DUE", "FAILED", "READ_ONLY", "PAYSTACK");
+        exec("UPDATE master.tenant_subscriptions SET period_start = '2027-01-01T00:00:00Z', period_end = '2027-02-01T00:00:00Z' WHERE tenant_id = ?", tenantId);
+        String old = ref("rn", 1, 2); // a retry payment of the PREVIOUS period
+        long id = insertPayment(old, "RETRY", 39900, "PENDING", 2);
+        exec("UPDATE master.billing_payments SET period_start = '2026-12-01T00:00:00Z', period_end = '2027-01-01T00:00:00Z' WHERE id = ?", id);
+        fake.seedTransaction(old, 39900, ownerEmail(), "success");
+        deliver("charge.success", 50, old, 39900, "success");
+        drainWorker();
+        assertThat(paymentStatus(old)).as("the money was taken: recorded").isEqualTo("SUCCESS");
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE id = ?", id)).isEqualTo("PERIOD_MISMATCH");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("PAST_DUE");
+        assertThat(subscriptionField("access_state")).isEqualTo("READ_ONLY");
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_FLAGGED' AND reason = 'PERIOD_MISMATCH'")).isEqualTo(1);
+        String current = ref("rn", 2, 2); // the SAME period settles
+        long cid = insertPayment(current, "RETRY", 39900, "PENDING", 2);
+        exec("UPDATE master.billing_payments SET period_start = '2027-01-01T00:00:00Z', period_end = '2027-02-01T00:00:00Z' WHERE id = ?", cid);
+        fake.seedTransaction(current, 39900, ownerEmail(), "success");
+        deliver("charge.success", 51, current, 39900, "success");
+        drainWorker();
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void aPaymentOfAnotherEnvironment_cannotSettleASubscriptionOfThisOne() throws Exception {
+        putSubscription("PAST_DUE", "FAILED", "READ_ONLY", "PAYSTACK");
+        exec("UPDATE master.tenant_subscriptions SET environment = 'LIVE' WHERE tenant_id = ?", tenantId);
+        String r = ref("rn", 1, 2);
+        long id = insertPayment(r, "RETRY", 100, "PENDING", 2);
+        fake.seedTransaction(r, 100, ownerEmail(), "success");
+        deliver("charge.success", 52, r, 100, "success");
+        drainWorker();
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE id = ?", id)).isEqualTo("ENVIRONMENT_MISMATCH");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("PAST_DUE");
+    }
+
     // ------------------------------------------------------------------------------------------ dispute
 
     @Test

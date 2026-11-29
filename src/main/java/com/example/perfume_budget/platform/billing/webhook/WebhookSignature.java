@@ -14,6 +14,20 @@ public final class WebhookSignature {
     private WebhookSignature() {
     }
 
+    /** Exactly 128 hexadecimal characters: the only shape worth a secret lookup (checked before any settings or key read). */
+    public static boolean wellFormed(String header) {
+        if (header == null || header.length() != HEX_LENGTH) {
+            return false;
+        }
+        for (int i = 0; i < header.length(); i++) {
+            char c = header.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static byte[] hmac(String secretKey, byte[] rawBody) {
         try {
             Mac mac = Mac.getInstance("HmacSHA512");

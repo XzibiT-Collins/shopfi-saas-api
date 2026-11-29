@@ -1,7 +1,6 @@
 package com.example.perfume_budget.platform.billing.webhook;
 
 import com.example.perfume_budget.platform.billing.BillingEnvironment;
-import com.example.perfume_budget.platform.billing.paystack.CredentialAccess;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -32,21 +31,20 @@ public class BillingWebhookReceiver {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private final CredentialAccess credentials;
+    private final WebhookConfigCache config;
     private final JdbcTemplate jdbc;
     private final MeterRegistry meters;
 
-    public BillingWebhookReceiver(CredentialAccess credentials, JdbcTemplate jdbc, MeterRegistry meters) {
-        this.credentials = credentials;
+    public BillingWebhookReceiver(WebhookConfigCache config, JdbcTemplate jdbc, MeterRegistry meters) {
+        this.config = config;
         this.jdbc = jdbc;
         this.meters = meters;
     }
 
     public Result receive(BillingEnvironment env, byte[] rawBody, String signatureHeader) {
-        Optional<String> secret = credentials.secretKey(env);
+        Optional<String> secret = config.secret(env);
         if (secret.isEmpty() || !WebhookSignature.valid(secret.get(), rawBody, signatureHeader)) {
-            meters.counter("shopfi.billing.webhook.invalid", "env", env.name()).increment(); // the ONLY effect
-            return Result.INVALID_SIGNATURE;
+            return invalid(env);
         }
         JsonNode root;
         try {
@@ -119,6 +117,12 @@ public class BillingWebhookReceiver {
             d.putObject("transaction").put("reference", clip(tx.get("reference").asText()));
         }
         return out.toString();
+    }
+
+    /** The uniform rejection: ONLY a counter is incremented (no event row, no DB write, no body logged). */
+    public Result invalid(BillingEnvironment env) {
+        meters.counter("shopfi.billing.webhook.invalid", "env", env.name()).increment();
+        return Result.INVALID_SIGNATURE;
     }
 
     /** data.reference, else data.transaction_reference, else data.transaction.reference (never null-throws). */

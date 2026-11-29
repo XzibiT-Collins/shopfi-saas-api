@@ -2,8 +2,6 @@ package com.example.perfume_budget.platform.billing.webhook;
 
 import com.example.perfume_budget.dto.CustomApiResponse;
 import com.example.perfume_budget.platform.billing.BillingEnvironment;
-import com.example.perfume_budget.platform.billing.settings.BillingSettingsData;
-import com.example.perfume_budget.platform.billing.settings.BillingSettingsService;
 import com.example.perfume_budget.security.ClientIps;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
@@ -33,11 +31,11 @@ public class PaystackWebhookController {
     private static final String SIGNATURE_HEADER = "x-paystack-signature";
 
     private final BillingWebhookReceiver receiver;
-    private final BillingSettingsService settings;
+    private final WebhookConfigCache config;
 
-    public PaystackWebhookController(BillingWebhookReceiver receiver, BillingSettingsService settings) {
+    public PaystackWebhookController(BillingWebhookReceiver receiver, WebhookConfigCache config) {
         this.receiver = receiver;
-        this.settings = settings;
+        this.config = config;
     }
 
     @PostMapping(path = "/{environment}")
@@ -46,6 +44,12 @@ public class PaystackWebhookController {
         if (env.isEmpty()) {
             return text(HttpStatus.NOT_FOUND, "Not found");
         }
+        String signature = request.getHeader(SIGNATURE_HEADER);
+        if (!WebhookSignature.wellFormed(signature)) {
+            // a missing or malformed header is rejected before ANY settings or credentials read or decrypt (flood protection)
+            receiver.invalid(env.get());
+            return text(HttpStatus.UNAUTHORIZED, "Invalid signature");
+        }
         if (!ipAllowed(request)) {
             return text(HttpStatus.NOT_FOUND, "Not found"); // checked before the body is read
         }
@@ -53,7 +57,7 @@ public class PaystackWebhookController {
         if (raw == null) {
             return text(HttpStatus.PAYLOAD_TOO_LARGE, "Payload too large");
         }
-        BillingWebhookReceiver.Result result = receiver.receive(env.get(), raw, request.getHeader(SIGNATURE_HEADER));
+        BillingWebhookReceiver.Result result = receiver.receive(env.get(), raw, signature);
         return switch (result) {
             case INVALID_SIGNATURE -> text(HttpStatus.UNAUTHORIZED, "Invalid signature");
             case MALFORMED -> text(HttpStatus.BAD_REQUEST, "Invalid payload");
@@ -66,8 +70,11 @@ public class PaystackWebhookController {
     }
 
     private boolean ipAllowed(HttpServletRequest request) {
-        BillingSettingsData cfg = settings.current();
-        return !cfg.webhookIpAllowlistEnabled() || cfg.webhookIpAllowlist().contains(ClientIps.clientIp(request));
+        try {
+            return config.ipAllowed(ClientIps.clientIp(request));
+        } catch (RuntimeException e) {
+            return true; // the settings are unreadable: the HMAC stays the primary control; the insert answers 503 if the DB is down
+        }
     }
 
     /** Reads at most {@link #MAX_BODY_BYTES}; null when the stream holds more (the stream is not read further). */

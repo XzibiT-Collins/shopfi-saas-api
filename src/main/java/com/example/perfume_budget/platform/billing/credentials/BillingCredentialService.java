@@ -61,13 +61,16 @@ public class BillingCredentialService implements CredentialAccess {
     private final EntityManager em;
     private final TransactionTemplate tx;
     private final TransactionTemplate requiresNew;
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final com.example.perfume_budget.platform.billing.settings.BillingHealthService health;
 
     public BillingCredentialService(BillingCredentialRepository credentials, BillingSettingsRepository settingsRepository,
                                     BillingSettingsAuditRepository audit, BillingSecretCipher cipher, BillingProperties props,
                                     PaystackPlatformClient client, Clock clock, EntityManager em,
                                     PlatformTransactionManager txm,
-                                    com.example.perfume_budget.platform.billing.settings.BillingHealthService health) {
+                                    com.example.perfume_budget.platform.billing.settings.BillingHealthService health,
+                                    org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.health = health;
         this.credentials = credentials;
         this.settingsRepository = settingsRepository;
@@ -164,6 +167,7 @@ public class BillingCredentialService implements CredentialAccess {
             change(changes, prefix + "secretKeyLast4", beforeSecretLast4, row.getSecretLast4());
             audit(actor.id(), actor.email(), changes);
             health.refresh(com.example.perfume_budget.platform.billing.audit.BillingActor.admin(actor));
+            events.publishEvent(new com.example.perfume_budget.platform.billing.BillingConfigChanged());
             return view(row);
         });
     }
@@ -233,6 +237,7 @@ public class BillingCredentialService implements CredentialAccess {
         ArrayNode changes = JSON.createArrayNode();
         change(changes, "credentials." + row.getEnvironment().name() + ".status", before.name(), status.name());
         audit(actorId, actorEmail, changes);
+        events.publishEvent(new com.example.perfume_budget.platform.billing.BillingConfigChanged());
         health.refresh(actorId == 0L ? com.example.perfume_budget.platform.billing.audit.BillingActor.SYSTEM
                 : new com.example.perfume_budget.platform.billing.audit.BillingActor("PLATFORM_ADMIN", actorId, actorEmail));
     }

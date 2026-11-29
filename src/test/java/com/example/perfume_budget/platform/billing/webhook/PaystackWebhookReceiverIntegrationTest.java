@@ -236,17 +236,21 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
     @Test
     void theOptionalIpAllowList_answers404ForAnotherAddress_beforeTheBodyIsRead_andAllowsTheListedOne() throws Exception {
         exec("UPDATE master.billing_settings SET webhook_ip_allowlist_enabled = TRUE, webhook_ip_allowlist = '[\"10.9.9.9\"]'::jsonb");
+        webhookConfig.invalidate();
         try {
             assertThat(signedHook(BODY).getStatus()).as("MockMvc comes from 127.0.0.1").isEqualTo(404);
             assertThat(scalar("SELECT count(*) FROM master.billing_webhook_events")).isZero();
             exec("UPDATE master.billing_settings SET webhook_ip_allowlist = '[\"127.0.0.1\"]'::jsonb");
+            webhookConfig.invalidate();
             assertThat(signedHook(BODY).getStatus()).isEqualTo(200);
             // a forged X-Forwarded-For never counts (the trusted-proxy client IP rule)
             exec("UPDATE master.billing_settings SET webhook_ip_allowlist = '[\"10.9.9.9\"]'::jsonb");
+            webhookConfig.invalidate();
             assertThat(call(post(HOOK_TEST).contentType("application/json").header("X-Forwarded-For", "10.9.9.9")
                     .header("x-paystack-signature", sign(TEST_SK, BODY)).content(BODY)).getStatus()).isEqualTo(404);
         } finally {
             exec("UPDATE master.billing_settings SET webhook_ip_allowlist_enabled = FALSE, webhook_ip_allowlist = '[]'::jsonb");
+            webhookConfig.invalidate();
         }
     }
 
@@ -260,5 +264,45 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
             exec("ALTER TABLE master.billing_webhook_events_off RENAME TO billing_webhook_events");
         }
         assertThat(signedHook(BODY).getStatus()).as("the redelivery is accepted").isEqualTo(200);
+    }
+
+    private static long dbTransactions() {
+        return scalar("SELECT xact_commit + xact_rollback FROM pg_stat_database WHERE datname = current_database()");
+    }
+
+    @Test
+    void aFloodOfMalformedSignatureHeaders_doesNoDatabaseReadAndNoDecrypt() throws Exception {
+        signedHook(BODY); // warm everything else up
+        long before = dbTransactions();
+        double invalidBefore = invalidCount();
+        for (int i = 0; i < 150; i++) {
+            String header = switch (i % 5) {
+                case 0 -> null;
+                case 1 -> "";
+                case 2 -> "zz".repeat(64);
+                case 3 -> "ab".repeat(63);
+                default -> "ab".repeat(65);
+            };
+            assertThat(hook(HOOK_TEST, BODY, header).getStatus()).isEqualTo(401);
+        }
+        long used = dbTransactions() - before;
+        assertThat(invalidCount() - invalidBefore).isEqualTo(150);
+        assertThat(used).as("150 bad-header requests must cost (almost) no database transactions").isLessThan(5);
+    }
+
+    @Test
+    void theSecretIsCachedPerCredentialsVersion_aCredentialsPutTakesEffectOnTheNextWebhook() throws Exception {
+        assertThat(signedHook(BODY).getStatus()).isEqualTo(200);
+        long before = dbTransactions();
+        for (int i = 0; i < 20; i++) {
+            signedHook(chargeBody("charge.success", 9000 + i, "sub-t-1-tc-0-1", 1, "success"));
+        }
+        assertThat(dbTransactions() - before).as("valid events read neither the credentials nor the settings again").isLessThan(20 * 3 + 5);
+        // rotate the key: the OLD secret stops working at once, the NEW one works, with no wait for the cache lifetime
+        String rotated = TEST_SK.replace("0002", "0003"); // another documentation value, never a real key
+        assertThat(putCredentials("test", TEST_PK, rotated).getStatus()).isEqualTo(200);
+        String other = chargeBody("charge.success", 777, "sub-t-1-tc-0-2", 5, "success");
+        assertThat(hook(HOOK_TEST, other, sign(TEST_SK, other)).getStatus()).isEqualTo(401);
+        assertThat(hook(HOOK_TEST, other, sign(rotated, other)).getStatus()).isEqualTo(200);
     }
 }

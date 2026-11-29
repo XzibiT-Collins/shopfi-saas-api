@@ -80,14 +80,19 @@ CREATE TABLE billing_authorizations
     exp_month                    VARCHAR(2),
     exp_year                     VARCHAR(4),
     bank                         VARCHAR(80),
-    signature                    VARCHAR(80),
+    -- ONLY a keyed hash (HMAC-SHA256, hex) of Paystack's card signature may be stored, never the plaintext fingerprint
+    -- (it identifies a physical card across tenants). The HMAC key is its own secret (startup refuses the dev default) and
+    -- the column is set to NULL when the authorization is deactivated (billing.md 9.5.1, 21 item 35).
+    signature_hmac               VARCHAR(64),
     is_default                   BOOLEAN                                 NOT NULL DEFAULT FALSE,
     status                       VARCHAR(12)                             NOT NULL DEFAULT 'ACTIVE',
     created_at                   TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
     updated_at                   TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
     CONSTRAINT pk_billing_authorizations PRIMARY KEY (id),
     CONSTRAINT ck_bauth_env CHECK (environment IN ('TEST', 'LIVE')),
-    CONSTRAINT ck_bauth_status CHECK (status IN ('ACTIVE', 'REPLACED', 'EXPIRED', 'DEACTIVATED'))
+    CONSTRAINT ck_bauth_status CHECK (status IN ('ACTIVE', 'REPLACED', 'EXPIRED', 'DEACTIVATED')),
+    CONSTRAINT ck_bauth_sig_hmac CHECK (signature_hmac IS NULL OR signature_hmac ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT ck_bauth_deactivated_clears CHECK (status <> 'DEACTIVATED' OR (authorization_code_encrypted IS NULL AND signature_hmac IS NULL))
 );
 
 CREATE UNIQUE INDEX uq_bauth_default ON billing_authorizations (tenant_id, environment) WHERE is_default AND status = 'ACTIVE';
@@ -218,6 +223,28 @@ CREATE TABLE billing_refunds
 ALTER TABLE billing_adjustments
     ADD CONSTRAINT fk_badj_refund FOREIGN KEY (refund_id) REFERENCES billing_refunds (id);
 
+-- a refund request: key, amount, payment, environment and tenant never change; PENDING moves to COMPLETED or FAILED only
+CREATE FUNCTION billing_refunds_guard() RETURNS trigger AS
+$$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'billing_refunds rows are never deleted';
+    END IF;
+    IF NEW.refund_key <> OLD.refund_key OR NEW.amount_pesewas <> OLD.amount_pesewas OR NEW.payment_id <> OLD.payment_id
+        OR NEW.environment <> OLD.environment OR NEW.tenant_id <> OLD.tenant_id THEN
+        RAISE EXCEPTION 'billing_refunds: key, amount, payment, environment and tenant never change';
+    END IF;
+    IF NEW.status <> OLD.status AND NOT (OLD.status = 'PENDING' AND NEW.status IN ('COMPLETED', 'FAILED')) THEN
+        RAISE EXCEPTION 'billing_refunds: status moves only PENDING -> COMPLETED or FAILED (% -> % refused)', OLD.status, NEW.status;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_billing_refunds_guard
+    BEFORE UPDATE OR DELETE ON billing_refunds
+    FOR EACH ROW EXECUTE FUNCTION billing_refunds_guard();
+
 -- ------------------------------------------------------------------------------------------------ immutability triggers
 CREATE FUNCTION billing_append_only() RETURNS trigger AS
 $$
@@ -229,6 +256,9 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_billing_adjustments_append_only
     BEFORE UPDATE OR DELETE ON billing_adjustments
     FOR EACH ROW EXECUTE FUNCTION billing_append_only();
+CREATE TRIGGER trg_billing_refunds_no_truncate
+    BEFORE TRUNCATE ON billing_refunds
+    FOR EACH STATEMENT EXECUTE FUNCTION billing_append_only();
 CREATE TRIGGER trg_billing_adjustments_no_truncate
     BEFORE TRUNCATE ON billing_adjustments
     FOR EACH STATEMENT EXECUTE FUNCTION billing_append_only();
