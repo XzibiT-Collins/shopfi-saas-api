@@ -323,6 +323,7 @@ class BillingDocContractTest extends AbstractBillingIntegrationTest {
         credentialsVerified_failed_notConfigured_andProviderUnavailable();
         devClockExamples();
         resetBillingTables();
+        throttle.reset();
         settingsHealthPaused_billingOffWhileBillingManagedSubscriptionsExist();
 
         Set<String> bill01 = new TreeSet<>();
