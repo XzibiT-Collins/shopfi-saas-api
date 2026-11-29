@@ -74,4 +74,10 @@ public record SubState(long tenantId, long planId, BillingInterval interval, Lif
                 access, mode, manualRestriction, pastDueReason, environment, periodStart, periodEnd, trialEndsAt,
                 lockedPricePesewas, null, null, null, changeSequence, graceEndsAt, nextBillingAt, authorizationReference, version);
     }
+
+    public SubState withPending(Long planId, BillingInterval interval, Instant effectiveAt) {
+        return new SubState(tenantId, this.planId, this.interval, lifecycle, cancelAtPeriodEnd, complimentary, complimentaryUntil, payment,
+                access, mode, manualRestriction, pastDueReason, environment, periodStart, periodEnd, trialEndsAt, lockedPricePesewas,
+                planId, interval, effectiveAt, changeSequence, graceEndsAt, nextBillingAt, authorizationReference, version);
+    }
 }

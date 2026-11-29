@@ -79,6 +79,7 @@ class SubscriptionTransitionsExhaustiveTest {
                                     SubState s = SubState.of(l, p, a, m, cancel, comp, restriction);
                                     if (StateInvariants.valid(s)) {
                                         out.add(s);
+                                        out.add(s.withPending(5L, BillingInterval.ANNUAL, P1));
                                         if (l == LifecycleStatus.PAST_DUE) {
                                             out.add(s.withDates(null, null, null, NOW.plusSeconds(3600), null));
                                             out.add(s.withDates(null, null, null, NOW.minusSeconds(3600), null));
@@ -106,6 +107,8 @@ class SubscriptionTransitionsExhaustiveTest {
                         // the same event carrying every date input: the contract says which of them each transition adopts
                         out.add(plain.withGraceEndsAt(NOW.plusSeconds(86400)).withPeriod(P1, P2).withNextBillingAt(NEXT).withTrialEndsAt(TRIAL)
                                 .withComplimentaryUntil(UNTIL));
+                        // ... and a plan change input: only E14 may act on it
+                        out.add(plain.withPlan(99L, BillingInterval.ANNUAL).withLockedPrice(5000L).withPeriod(P1, P2).withNextBillingAt(NEXT));
                     }
                 }
             }
@@ -462,17 +465,49 @@ class SubscriptionTransitionsExhaustiveTest {
         assertThat(r.graceEndsAt()).as(ctx + " graceEndsAt").isEqualTo(expGrace);
         assertThat(r.complimentaryUntil()).as(ctx + " complimentaryUntil").isEqualTo(expUntil);
         // columns no transition may touch
-        assertThat(r.planId()).as(ctx + " planId").isEqualTo(s.planId());
-        assertThat(r.interval()).isEqualTo(s.interval());
+        boolean e14 = t == BillingEventType.PLAN_CHANGED && e.planId() != null;
+        assertThat(r.planId()).as(ctx + " planId (only E14 moves it)").isEqualTo(e14 ? e.planId() : s.planId());
+        assertThat(r.interval()).as(ctx + " interval").isEqualTo(e14 && e.interval() != null ? e.interval() : s.interval());
+        assertThat(r.lockedPricePesewas()).as(ctx + " locked price").isEqualTo(e14 && e.lockedPricePesewas() != null ? e.lockedPricePesewas() : s.lockedPricePesewas());
         assertThat(r.environment()).isEqualTo(s.environment());
-        assertThat(r.lockedPricePesewas()).isEqualTo(s.lockedPricePesewas());
         assertThat(r.authorizationReference()).isEqualTo(s.authorizationReference());
         assertThat(r.changeSequence()).isEqualTo(s.changeSequence());
-        if (t != BillingEventType.COMPLIMENTARY_GRANTED && t != BillingEventType.CANCEL_EFFECTIVE && t != BillingEventType.RESUBSCRIBED
-                && t != BillingEventType.GRACE_EXPIRED && t != BillingEventType.TERM_ENDED && t != BillingEventType.BRIDGE_ACTIVATED
-                && t != BillingEventType.BRIDGE_CANCELED && t != BillingEventType.BRIDGE_TRIAL_SET) {
+        boolean clears = (t == BillingEventType.COMPLIMENTARY_GRANTED || t == BillingEventType.CANCEL_EFFECTIVE || t == BillingEventType.RESUBSCRIBED
+                || t == BillingEventType.GRACE_EXPIRED || t == BillingEventType.TERM_ENDED || t == BillingEventType.BRIDGE_ACTIVATED
+                || t == BillingEventType.BRIDGE_CANCELED || t == BillingEventType.BRIDGE_TRIAL_SET)
+                && !(t == BillingEventType.GRACE_EXPIRED && r.lifecycle() == LifecycleStatus.PAST_DUE);
+        if (!clears) {
             assertThat(r.pendingPlanId()).as(ctx + " pendingPlanId").isEqualTo(s.pendingPlanId());
+            assertThat(r.pendingInterval()).as(ctx + " pendingInterval").isEqualTo(s.pendingInterval());
+            assertThat(r.pendingEffectiveAt()).as(ctx + " pendingEffectiveAt").isEqualTo(s.pendingEffectiveAt());
+        } else {
+            assertThat(r.pendingPlanId()).as(ctx + " a clearing transition clears the pending change").isNull();
+            assertThat(r.pendingInterval()).isNull();
+            assertThat(r.pendingEffectiveAt()).isNull();
         }
+    }
+
+    /** The covered transitions: every contract row has an entry here and a date branch in {@link #assertDates}. */
+    private static final java.util.Set<String> COVERED_IDS = java.util.Set.of("E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11",
+            "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20");
+    /** SHA-256 of the 20 contract rows (E1..E20) the oracle was written against: a change of the table changes this and fails the test. */
+    private static final String CONTRACT_TABLE_DIGEST = "61ecf8d1fc32725343f623847d8ed8a380da20c22555f447c28ac99af6b298ee";
+
+    @Test
+    void theOracleCoversTheContractTable_aNewOrChangedTransitionFailsHere() throws Exception {
+        java.util.List<String> rows = new ArrayList<>();
+        for (String line : Files.readAllLines(Path.of("docs/api/billing.md"))) {
+            if (line.matches("^\\| E\\d+ \\| `.*")) {
+                rows.add(line.trim());
+            }
+        }
+        java.util.Set<String> ids = new java.util.TreeSet<>();
+        rows.forEach(r -> ids.add(r.substring(2, r.indexOf(' ', 2))));
+        assertThat(ids).as("transition ids of the contract table vs the oracle").containsExactlyInAnyOrderElementsOf(COVERED_IDS);
+        String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(String.join("\n", rows).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertThat(digest).as("the contract transition table changed: review the oracle (legality, targets, dates) and then update the digest")
+                .isEqualTo(CONTRACT_TABLE_DIGEST);
     }
 
     @Test

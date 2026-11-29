@@ -76,8 +76,9 @@ public class BillingPaymentRepository {
                 + "WHERE id = ? AND status IN ('INITIATED','PENDING','ABANDONED')", failureCode, Timestamp.from(verifiedAt), id);
     }
 
-    public void flag(long id, String reason) {
-        jdbc.update("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = ? WHERE id = ? AND flagged = FALSE", reason, id);
+    /** @return 1 when the flag was set now, 0 when the row was already flagged (a flag is set once and never changed) */
+    public int flag(long id, String reason) {
+        return jdbc.update("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = ? WHERE id = ? AND flagged = FALSE", reason, id);
     }
 
     /** Payments stuck INITIATED / PENDING for longer than the threshold (reconciliation 13.1a). */

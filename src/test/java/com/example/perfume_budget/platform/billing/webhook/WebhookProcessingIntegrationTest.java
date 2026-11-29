@@ -451,6 +451,86 @@ class WebhookProcessingIntegrationTest extends AbstractLedgerIntegrationTest {
         assertThat(subscriptionField("payment_status")).isEqualTo("PENDING");
     }
 
+    /** Trial conversion [T0,T1), renewal [T1,T2), renewal [T2,T3) failed then paid by its retry: ACTIVE/CURRENT, period [T2,T3). */
+    private void chainToPaidThirdPeriod() throws Exception {
+        putSubscription("TRIALING", "PENDING", "FULL", "PAYSTACK");
+        exec("UPDATE master.tenant_subscriptions SET trial_ends_at = ?::timestamptz WHERE tenant_id = ?", T0, tenantId);
+        insertPayment(ref("tc", 0, 1), "TRIAL_CONVERSION", 39900, "PENDING", 1, T0, T1);
+        success(ref("tc", 0, 1), 70, 39900);
+        exec("UPDATE master.tenant_subscriptions SET payment_status = 'PENDING' WHERE tenant_id = ?", tenantId);
+        insertPayment(ref("rn", 1, 1), "RENEWAL", 39900, "PENDING", 1, T1, T2);
+        success(ref("rn", 1, 1), 71, 39900);
+        exec("UPDATE master.tenant_subscriptions SET payment_status = 'PENDING' WHERE tenant_id = ?", tenantId);
+        insertPayment(ref("rn", 2, 1), "RENEWAL", 39900, "PENDING", 1, T2, T3);
+        fake.seedTransaction(ref("rn", 2, 1), 39900, ownerEmail(), "failed");
+        deliver("charge.failed", 72, ref("rn", 2, 1), 39900, "failed");
+        drainWorker();
+        insertPayment(ref("rn", 2, 2), "RETRY", 39900, "PENDING", 2, T2, T3);
+        success(ref("rn", 2, 2), 73, 39900);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("period_end")).startsWith("2027-04-01");
+    }
+
+    @Test
+    void aStalePaymentOfAnOldPeriod_whileNothingIsInFlight_isFlaggedStalePeriod_withAFindingAndTheRealReasonInTheAudit() throws Exception {
+        chainToPaidThirdPeriod();
+        String old = ref("rn", 1, 3);
+        long id = insertPayment(old, "RETRY", 39900, "PENDING", 3, T0, T1);
+        success(old, 74, 39900);
+        assertThat(paymentStatus(old)).isEqualTo("SUCCESS");
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE id = ?", id)).isEqualTo("STALE_PERIOD");
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_FLAGGED' AND reason = 'STALE_PERIOD' AND reference = ?", old)).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE type = 'STATUS_MISMATCH' AND reference = ?", old)).as("refund review").isEqualTo(1);
+        assertThat(subscriptionField("period_end")).startsWith("2027-04-01");
+        assertThat(subscriptionField("payment_status")).isEqualTo("CURRENT");
+        // replay-safe: the same event again, and a re-queued one, change and flag nothing more
+        deliver("charge.success", 74, old, 39900, "success");
+        exec("UPDATE master.billing_webhook_events SET status = 'RECEIVED', next_attempt_at = now()");
+        drainWorker();
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_FLAGGED' AND reference = ?", old)).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE reference = ?", old)).isEqualTo(1);
+    }
+
+    @Test
+    void aFailedChargeConfirmedLateAfterItsRetryPaid_isADoubleCharge_flaggedDuplicatePeriod() throws Exception {
+        chainToPaidThirdPeriod();
+        String failed = ref("rn", 2, 1); // FAILED locally; Paystack now says it succeeded after all
+        fake.seedTransaction(failed, 39900, ownerEmail(), "success");
+        deliver("charge.success", 75, failed, 39900, "success");
+        drainWorker();
+        assertThat(paymentStatus(failed)).isEqualTo("SUCCESS");
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE reference = ?", failed)).isEqualTo("DUPLICATE_PERIOD");
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE reference = ?", failed)).isEqualTo(1);
+        assertThat(subscriptionField("period_end")).startsWith("2027-04-01");
+    }
+
+    @Test
+    void aPastDueSubscriptionWithoutAPeriod_compares_theRetryWithTheTrialEnd_notWithAnything() throws Exception {
+        putSubscription("PAST_DUE", "FAILED", "GRACE", "PAYSTACK");
+        exec("UPDATE master.tenant_subscriptions SET trial_ends_at = ?::timestamptz WHERE tenant_id = ?", T0, tenantId);
+        String wrong = ref("rn", 5, 2);
+        long wid = insertPayment(wrong, "RETRY", 100, "PENDING", 2, "2030-05-01T00:00:00Z", "2030-06-01T00:00:00Z");
+        success(wrong, 76, 100);
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE id = ?", wid)).isEqualTo("PERIOD_MISMATCH");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("PAST_DUE");
+        String right = ref("tc", 0, 2);
+        insertPayment(right, "RETRY", 100, "PENDING", 2, T0, T1);
+        success(right, 77, 100);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("period_end")).startsWith("2027-02-01");
+    }
+
+    @Test
+    void whenTheFlagWasAlreadySet_theAuditNeverClaimsAnotherReason() throws Exception {
+        chainToPaidThirdPeriod();
+        String old = ref("rn", 1, 3);
+        long id = insertPayment(old, "RETRY", 39900, "PENDING", 3, T0, T1);
+        exec("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = 'AMOUNT_MISMATCH' WHERE id = ?", id);
+        success(old, 78, 39900);
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE id = ?", id)).isEqualTo("AMOUNT_MISMATCH");
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_FLAGGED' AND reference = ?", old)).isZero();
+    }
+
     @Test
     void aTrialConversionPaymentOfAnotherPeriodStart_isFlagged_andTheTrialStays() throws Exception {
         putSubscription("TRIALING", "PENDING", "FULL", "PAYSTACK");

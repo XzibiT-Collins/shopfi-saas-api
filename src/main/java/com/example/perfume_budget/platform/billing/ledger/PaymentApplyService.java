@@ -47,10 +47,12 @@ public class PaymentApplyService {
     private final BillingClock clock;
     private final ApplicationEventPublisher events;
     private final MeterRegistry meters;
+    private final FindingService findings;
 
     public PaymentApplyService(BillingPaymentRepository payments, SubscriptionRepository subscriptions, SubscriptionStateService state,
                                BillingAuditService audit, BillingSettingsService settings, BillingClock clock,
-                               ApplicationEventPublisher events, MeterRegistry meters) {
+                               ApplicationEventPublisher events, MeterRegistry meters, FindingService findings) {
+        this.findings = findings;
         this.payments = payments;
         this.subscriptions = subscriptions;
         this.state = state;
@@ -137,47 +139,31 @@ public class PaymentApplyService {
             return;
         }
         SubState s = sub.get();
-        BillingEventType type = null;
         String kind = BillingReferences.parse(p.reference()).map(BillingReferences.Parsed::kind).orElse("");
-        boolean charge = p.purpose().equals("TRIAL_CONVERSION") || p.purpose().equals("RENEWAL") || p.purpose().equals("RETRY");
-        if (charge) { // UPGRADE (BILL-03), CARD_VERIFY and MANUAL carry no lifecycle event here
-            if (kind.equals("sb") && (s.lifecycle().ended() || s.mode() == com.example.perfume_budget.platform.billing.state.BillingMode.MANUAL)) {
-                type = BillingEventType.RESUBSCRIBED;
-            } else if (s.lifecycle() == LifecycleStatus.PAST_DUE) {
-                type = BillingEventType.PAYMENT_SETTLED; // a retry, a member retry, or a delayed confirmation of the failed charge
-            } else if (s.lifecycle() == LifecycleStatus.TRIALING && p.purpose().equals("TRIAL_CONVERSION")) {
-                type = BillingEventType.TRIAL_CHARGE_SUCCEEDED;
-            } else if (s.lifecycle() == LifecycleStatus.ACTIVE && s.payment() == PaymentStatus.PENDING) {
-                type = BillingEventType.RENEWAL_SUCCEEDED; // a stale success of an old period must not move the period back
-            }
-        }
-        if (type == null) {
+        SettlementDecision.Result d = SettlementDecision.decide(s, p.purpose(), kind, p.environment().name(), p.periodStart());
+        if (d.flagReason() != null) {
+            flagSettled(p, d.flagReason(), actor);
             return;
         }
-        if (type == BillingEventType.TRIAL_CHARGE_SUCCEEDED || type == BillingEventType.PAYMENT_SETTLED
-                || type == BillingEventType.RENEWAL_SUCCEEDED) {
-            // A payment may only settle the subscription it belongs to: same environment, and the period BEING BILLED: the first
-            // period starts at the trial end, a renewal / retry starts where the current period ends. Otherwise the money is
-            // recorded (it was taken) but the payment is flagged and NO state changes.
-            String why = null;
-            if (s.environment() != null && !s.environment().equals(p.environment().name())) {
-                why = "ENVIRONMENT_MISMATCH";
-            } else if (type == BillingEventType.TRIAL_CHARGE_SUCCEEDED) {
-                if (s.trialEndsAt() != null && p.periodStart() != null && !s.trialEndsAt().equals(p.periodStart())) {
-                    why = "PERIOD_MISMATCH";
-                }
-            } else if (s.periodEnd() != null && !s.periodEnd().equals(p.periodStart())) {
-                why = "PERIOD_MISMATCH";
-            }
-            if (why != null) {
-                payments.flag(p.id(), why);
-                audit.write(actor, p.tenantId(), p.tenantSlug(), "PAYMENT_FLAGGED", p.reference(), why, null, Map.of("flagReason", why));
-                meters.counter("shopfi.billing.payment.flagged", "reason", why).increment();
-                return;
-            }
+        if (d.event() == null) {
+            return;
         }
-        BillingEvent e = BillingEvent.of(type, now).withPeriod(p.periodStart(), p.periodEnd()).withNextBillingAt(p.periodEnd());
-        state.submitIfLegal(p.tenantId(), e, actor, p.reference(), null);
+        BillingEvent e = BillingEvent.of(d.event(), now).withPeriod(p.periodStart(), p.periodEnd()).withNextBillingAt(p.periodEnd());
+        if (state.submitIfLegal(p.tenantId(), e, actor, p.reference(), null).isEmpty()) {
+            flagSettled(p, SettlementDecision.STATE_MISMATCH, actor); // the table refused the event: still never silent
+        }
+    }
+
+    /** The money was taken but nothing may change: flag (once), audit with the REAL reason, meter, and a finding for refund review. */
+    private void flagSettled(Payment p, String why, BillingActor actor) {
+        int changed = payments.flag(p.id(), why);
+        meters.counter("shopfi.billing.payment.flagged", "reason", why).increment();
+        if (changed == 0) {
+            return; // already flagged (with its own reason): the audit must not claim another one
+        }
+        audit.write(actor, p.tenantId(), p.tenantSlug(), "PAYMENT_FLAGGED", p.reference(), why, null, Map.of("flagReason", why));
+        findings.raise(p.environment(), "STATUS_MISMATCH", p.reference(), "settled-nothing:" + why, p.tenantId(), p.tenantSlug(),
+                "SUCCESS", p.amountPesewas(), "success", p.amountPesewas(), null);
     }
 
     private void advanceOnFailure(Payment p, BillingActor actor, Instant now) {

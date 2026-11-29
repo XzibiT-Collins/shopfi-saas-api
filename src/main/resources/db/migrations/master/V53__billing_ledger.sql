@@ -144,7 +144,12 @@ CREATE TABLE billing_payments
     CONSTRAINT ck_bpay_currency CHECK (currency = 'GHS'),
     CONSTRAINT ck_bpay_status CHECK (status IN ('INITIATED', 'PENDING', 'SUCCESS', 'FAILED', 'ABANDONED')),
     CONSTRAINT ck_bpay_attempt CHECK (attempt_no >= 1),
-    CONSTRAINT ck_bpay_prefix CHECK (reference LIKE 'sub-%')
+    CONSTRAINT ck_bpay_prefix CHECK (reference LIKE 'sub-%'),
+    -- the period a charge pays is fixed when the row is inserted (before the Paystack call): both bounds, always together
+    CONSTRAINT ck_bpay_period_pair CHECK ((period_start IS NULL) = (period_end IS NULL)),
+    CONSTRAINT ck_bpay_period_order CHECK (period_start IS NULL OR period_end > period_start),
+    CONSTRAINT ck_bpay_charge_period CHECK (purpose NOT IN ('TRIAL_CONVERSION', 'RENEWAL', 'RETRY') OR period_start IS NOT NULL),
+    CONSTRAINT ck_bpay_flag_pair CHECK (flagged = (flag_reason IS NOT NULL))
 );
 
 -- reference unique PER ENVIRONMENT (test and live data never mix)
@@ -176,6 +181,10 @@ BEGIN
         OR (OLD.period_end IS NOT NULL AND NEW.period_end IS DISTINCT FROM OLD.period_end)
         OR NEW.attempt_no <> OLD.attempt_no THEN
         RAISE EXCEPTION 'billing_payments: the billing period (once set) and the attempt number never change';
+    END IF;
+    IF OLD.status NOT IN ('INITIATED', 'PENDING')
+        AND ((OLD.period_start IS NULL AND NEW.period_start IS NOT NULL) OR (OLD.period_end IS NULL AND NEW.period_end IS NOT NULL)) THEN
+        RAISE EXCEPTION 'billing_payments: a period can only be set while the payment is in flight';
     END IF;
     IF OLD.flagged AND (NOT NEW.flagged OR NEW.flag_reason IS DISTINCT FROM OLD.flag_reason) THEN
         RAISE EXCEPTION 'billing_payments: a flag is set once and never cleared or changed';

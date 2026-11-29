@@ -59,10 +59,10 @@ public abstract class AbstractLedgerIntegrationTest extends AbstractBillingInteg
         return string("SELECT " + column + "::text FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
     }
 
+    /** A charge kind always carries the period it pays (a CHECK); the default is one month starting 2027-01-01. */
     protected long insertPayment(String reference, String purpose, long amount, String status, int attemptNo) {
-        return scalar("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, "
-                + "amount_pesewas, status, attempt_no, customer_email) VALUES (?,?,?, 'TEST', ?,?,?,?,?,?) RETURNING id",
-                tenantId, slug, ownerEmail(), reference, purpose, amount, status, attemptNo, ownerEmail());
+        boolean charge = purpose.equals("TRIAL_CONVERSION") || purpose.equals("RENEWAL") || purpose.equals("RETRY");
+        return insertPayment(reference, purpose, amount, status, attemptNo, charge ? "2027-01-01T00:00:00Z" : null, charge ? "2027-02-01T00:00:00Z" : null);
     }
 
     protected long insertPayment(String reference, String purpose, long amount, String status, int attemptNo, String periodStart, String periodEnd) {

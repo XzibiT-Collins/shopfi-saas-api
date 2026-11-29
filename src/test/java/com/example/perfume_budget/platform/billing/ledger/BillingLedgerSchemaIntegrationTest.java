@@ -240,9 +240,10 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
         refused("UPDATE master.billing_payments SET flag_reason = 'PERIOD_MISMATCH' WHERE id = ?", id);
         exec("UPDATE master.billing_payments SET status = 'SUCCESS' WHERE id = ?", id);
         refused("UPDATE master.billing_payments SET period_end = NULL WHERE id = ?", id);
-        // a period that was NULL may be set once
-        long n = insertPayment(ref("rn", 2, 1), "RENEWAL", 100, "PENDING", 1);
-        exec("UPDATE master.billing_payments SET period_start = '2027-02-01T00:00:00Z' WHERE id = ?", n);
+        // a period that was NULL (a kind that carries none) may be set once, both bounds together, while in flight
+        long n = insertPayment(ref("mn", 2, 1), "MANUAL", 100, "PENDING", 1);
+        refused("UPDATE master.billing_payments SET period_start = '2027-02-01T00:00:00Z' WHERE id = ?", n);   // one bound alone
+        exec("UPDATE master.billing_payments SET period_start = '2027-02-01T00:00:00Z', period_end = '2027-03-01T00:00:00Z' WHERE id = ?", n);
         refused("UPDATE master.billing_payments SET period_start = '2027-02-02T00:00:00Z' WHERE id = ?", n);
     }
 
@@ -279,5 +280,31 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
         }
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
         assertThat(string("SELECT subscription_status FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void aChargeKindAlwaysCarriesItsPeriod_boundsComeTogetherAndInOrder_flagReasonIffFlagged() {
+        String ins = "INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, customer_email, period_start, period_end) "
+                + "VALUES (?,?,?, 'TEST', ?, ?, 100, 'a@b.c', ?::timestamptz, ?::timestamptz)";
+        for (String purpose : new String[]{"TRIAL_CONVERSION", "RENEWAL", "RETRY"}) {
+            refused(ins, tenantId, slug, "a@b.c", ref("rn", 7, 1), purpose, null, null);                      // no period at all
+        }
+        refused(ins, tenantId, slug, "a@b.c", ref("rn", 7, 2), "RENEWAL", "2027-01-01T00:00:00Z", null);       // one bound
+        refused(ins, tenantId, slug, "a@b.c", ref("rn", 7, 3), "MANUAL", null, "2027-01-01T00:00:00Z");
+        refused(ins, tenantId, slug, "a@b.c", ref("rn", 7, 4), "RENEWAL", "2027-02-01T00:00:00Z", "2027-01-01T00:00:00Z"); // end before start
+        exec(ins, tenantId, slug, "a@b.c", ref("rn", 7, 5), "UPGRADE", null, null);                           // a kind without a period is fine
+        long id = insertPayment(ref("rn", 8, 1), "RENEWAL", 100, "PENDING", 1);
+        refused("UPDATE master.billing_payments SET flag_reason = 'AMOUNT_MISMATCH' WHERE id = ?", id);          // a reason without the flag
+        refused("UPDATE master.billing_payments SET flagged = TRUE WHERE id = ?", id);                         // a flag without a reason
+        exec("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = 'AMOUNT_MISMATCH' WHERE id = ?", id);
+    }
+
+    @Test
+    void afterSuccess_aNullPeriodCanNeverBeSet() {
+        long id = insertPayment(ref("mn", 9, 1), "MANUAL", 100, "PENDING", 1);
+        exec("UPDATE master.billing_payments SET status = 'SUCCESS' WHERE id = ?", id);
+        refused("UPDATE master.billing_payments SET period_start = '2027-02-01T00:00:00Z', period_end = '2027-03-01T00:00:00Z' WHERE id = ?", id);
+        long f = insertPayment(ref("mn", 9, 2), "MANUAL", 100, "FAILED", 1);
+        refused("UPDATE master.billing_payments SET period_start = '2027-02-01T00:00:00Z', period_end = '2027-03-01T00:00:00Z' WHERE id = ?", f);
     }
 }
