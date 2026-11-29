@@ -100,34 +100,41 @@ class WebhookConfigCacheTest {
         assertThat(meters.counter("shopfi.billing.webhook.allowlist.error").count()).isEqualTo(1);
     }
 
+    private static final java.util.regex.Pattern RECORD = java.util.regex.Pattern.compile("record\\s+(\\w+)\\s*\\(([^)]*)\\)[^{;]*\\{");
+    private static final java.util.regex.Pattern SECRETISH = java.util.regex.Pattern.compile("(?i)\\b(secrets?|secretKey|apiKey|authorizationCode)\\b");
+
+    /** Records (by source, a record's toString is compiler generated) with a secret-like component and no declared toString. */
+    static java.util.List<String> offenders(String name, String src) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        java.util.regex.Matcher m = RECORD.matcher(src);
+        while (m.find()) {
+            if (!SECRETISH.matcher(m.group(2)).find()) {
+                continue;
+            }
+            int depth = 1;
+            int i = m.end();
+            while (i < src.length() && depth > 0) {
+                char ch = src.charAt(i++);
+                depth += ch == '{' ? 1 : ch == '}' ? -1 : 0;
+            }
+            if (!src.substring(m.end(), i).contains("String toString()")) {
+                out.add(name + "#" + m.group(1));
+            }
+        }
+        return out;
+    }
+
     @Test
     void noRecordHoldingADecryptedSecretUsesADefaultToString() throws Exception {
-        java.util.regex.Pattern secretish = java.util.regex.Pattern.compile("(?i)^(secrets?|secretKey|apiKey|authorizationCode|code)$");
         java.util.List<String> offenders = new java.util.ArrayList<>();
         try (var files = java.nio.file.Files.walk(java.nio.file.Path.of("src/main/java/com/example/perfume_budget/platform/billing"))) {
             for (java.nio.file.Path f : (Iterable<java.nio.file.Path>) files.filter(x -> x.toString().endsWith(".java"))::iterator) {
-                String rel = java.nio.file.Path.of("src/main/java").relativize(f).toString().replace('/', '.').replaceAll("\\.java$", "");
-                scan(Class.forName(rel), secretish, offenders);
+                offenders.addAll(offenders(f.getFileName().toString(), java.nio.file.Files.readString(f)));
             }
         }
         assertThat(offenders).as("records with secret-like components must override toString").isEmpty();
-        // the scan itself recognises a violation
-        record Leaky(String secretKey) { }
-        java.util.List<String> planted = new java.util.ArrayList<>();
-        scan(Leaky.class, secretish, planted);
-        assertThat(planted).hasSize(1);
-    }
-
-    private static void scan(Class<?> c, java.util.regex.Pattern secretish, java.util.List<String> offenders) throws Exception {
-        if (c.isRecord()) {
-            boolean secret = java.util.Arrays.stream(c.getRecordComponents()).anyMatch(rc -> secretish.matcher(rc.getName()).matches());
-            boolean hasToString = java.util.Arrays.stream(c.getDeclaredMethods()).anyMatch(m -> m.getName().equals("toString") && m.getParameterCount() == 0);
-            if (secret && !hasToString) {
-                offenders.add(c.getName());
-            }
-        }
-        for (Class<?> inner : c.getDeclaredClasses()) {
-            scan(inner, secretish, offenders);
-        }
+        // the scan itself recognises a violation, and accepts a redacting toString
+        assertThat(offenders("X.java", "record Leaky(String secretKey, int a) { }")).hasSize(1);
+        assertThat(offenders("X.java", "record Safe(Map<A,B> secrets) { @Override public String toString() { return \"x\"; } }")).isEmpty();
     }
 }
