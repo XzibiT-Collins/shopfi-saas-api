@@ -11,7 +11,6 @@ import com.example.perfume_budget.platform.billing.credentials.BillingCredential
 import com.example.perfume_budget.platform.billing.credentials.CredentialStatus;
 import com.example.perfume_budget.platform.billing.credentials.CredentialViews;
 import com.example.perfume_budget.platform.billing.settings.BillingViews.BillingSettingsView;
-import com.example.perfume_budget.platform.billing.settings.BillingViews.HealthView;
 import com.example.perfume_budget.platform.billing.settings.BillingViews.SettingsAuditPageView;
 import com.example.perfume_budget.platform.billing.settings.BillingViews.SettingsAuditRowView;
 import com.example.perfume_budget.platform.plan.PlanValidationException;
@@ -62,11 +61,14 @@ public class BillingSettingsService {
     private final Clock clock;
     private final EntityManager em;
     private final com.example.perfume_budget.platform.billing.credentials.BillingSecretCipher cipher;
+    private final BillingHealthService health;
 
     public BillingSettingsService(BillingSettingsRepository repository, BillingCredentialRepository credentials,
                                   BillingSettingsAuditRepository auditRepository, NextNumberSource numbers,
                                   BillingProperties props, BillingClock billingClock, Clock clock, EntityManager em,
-                                  com.example.perfume_budget.platform.billing.credentials.BillingSecretCipher cipher) {
+                                  com.example.perfume_budget.platform.billing.credentials.BillingSecretCipher cipher,
+                                  BillingHealthService health) {
+        this.health = health;
         this.cipher = cipher;
         this.repository = repository;
         this.credentials = credentials;
@@ -115,6 +117,7 @@ public class BillingSettingsService {
         repository.saveAndFlush(row);
         auditRepository.saveAndFlush(BillingSettingsAuditLog.builder().actorAdminId(actor.id()).actorEmail(actor.email())
                 .settingsVersion(row.getVersion()).changes(changes).build());
+        health.refresh(com.example.perfume_budget.platform.billing.audit.BillingActor.admin(actor));
         return buildView(row);
     }
 
@@ -208,7 +211,7 @@ public class BillingSettingsService {
         return new BillingSettingsView(row.toData(), row.getVersion(), row.getUpdatedAt(), row.getUpdatedByEmail(),
                 creds.stream().map(c -> CredentialViews.of(c, props)).toList(),
                 previews(row.getInvoiceNumberFormat(), row.getReceiptNumberFormat(), row.getCreditNoteNumberFormat()),
-                health(row, creds));
+                health.current());
     }
 
     private Map<String, String> previews(String invoice, String receipt, String credit) {
@@ -218,20 +221,6 @@ public class BillingSettingsService {
         out.put("RECEIPT", NumberFormats.render(receipt, year, numbers.next(NextNumberSource.DocumentType.RECEIPT, year)));
         out.put("CREDIT_NOTE", NumberFormats.render(credit, year, numbers.next(NextNumberSource.DocumentType.CREDIT_NOTE, year)));
         return out;
-    }
-
-    /**
-     * Platform-fault indicator (billing.md 4.4, 20.3 item 9): paused while the ACTIVE environment's keys are rejected. The
-     * "billing off while billing-managed subscriptions exist" reason and the affected count arrive with the subscription
-     * state of BILL-01b; until subscriptions exist the count is 0.
-     */
-    private HealthView health(BillingSettings row, java.util.List<BillingCredential> creds) {
-        for (BillingCredential c : creds) {
-            if (c.getEnvironment() == row.getActiveEnvironment() && c.getStatus() == CredentialStatus.FAILED) {
-                return new HealthView(true, "KEY_REJECTED", c.getStatusChangedAt(), 0);
-            }
-        }
-        return new HealthView(false, null, null, 0);
     }
 
     /** Field-level before / after of the changed settings; {@code emailEnabled} per notification kind. */

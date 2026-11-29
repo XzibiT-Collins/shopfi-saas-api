@@ -54,6 +54,13 @@ public class RedisEntitlementStore implements EntitlementStore {
         if (!(shared instanceof LettuceConnectionFactory lcf) || lcf.getStandaloneConfiguration() == null) {
             return null;
         }
+        if (lcf.getSentinelConfiguration() != null || lcf.getClusterConfiguration() != null) {
+            // BILL-01c Security low: a dedicated client copies only the STANDALONE settings; on Sentinel / Cluster it would point
+            // at the wrong node. Use the shared factory (its timeouts are the application's) and say so loudly at startup.
+            org.slf4j.LoggerFactory.getLogger(RedisEntitlementStore.class).warn("The shared Redis connection is Sentinel or Cluster:"
+                    + " the entitlement cache uses it as is (no dedicated short-timeout client); a Redis outage may hold requests longer");
+            return null;
+        }
         LettuceClientConfiguration.LettuceClientConfigurationBuilder b = LettuceClientConfiguration.builder()
                 .commandTimeout(COMMAND_TIMEOUT)
                 .clientOptions(clientOptions());

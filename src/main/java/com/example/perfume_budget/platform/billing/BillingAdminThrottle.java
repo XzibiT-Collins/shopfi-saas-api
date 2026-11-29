@@ -18,18 +18,36 @@ public class BillingAdminThrottle {
 
     private final TokenBucketRateLimiter verify;
     private final TokenBucketRateLimiter write;
+    private final TokenBucketRateLimiter reconcileRun;
+    private final TokenBucketRateLimiter action;
 
     public BillingAdminThrottle(
             @Value("${billing.rate.platform-verify-credentials.capacity:5}") int verifyCapacity,
             @Value("${billing.rate.platform-verify-credentials.period-seconds:600}") int verifyPeriod,
             @Value("${billing.rate.platform-settings-write.capacity:30}") int writeCapacity,
-            @Value("${billing.rate.platform-settings-write.period-seconds:600}") int writePeriod) {
+            @Value("${billing.rate.platform-settings-write.period-seconds:600}") int writePeriod,
+            @Value("${billing.rate.platform-reconcile-run.capacity:2}") int runCapacity,
+            @Value("${billing.rate.platform-reconcile-run.period-seconds:600}") int runPeriod,
+            @Value("${billing.rate.platform-action.capacity:30}") int actionCapacity,
+            @Value("${billing.rate.platform-action.period-seconds:600}") int actionPeriod) {
+        this.reconcileRun = new TokenBucketRateLimiter(Math.max(1, runCapacity), Duration.ofSeconds(Math.max(1, runPeriod)));
+        this.action = new TokenBucketRateLimiter(Math.max(1, actionCapacity), Duration.ofSeconds(Math.max(1, actionPeriod)));
         this.verify = new TokenBucketRateLimiter(Math.max(1, verifyCapacity), Duration.ofSeconds(Math.max(1, verifyPeriod)));
         this.write = new TokenBucketRateLimiter(Math.max(1, writeCapacity), Duration.ofSeconds(Math.max(1, writePeriod)));
     }
 
     public void verifyCredentials(PlatformPrincipal actor) {
         take(verify, actor);
+    }
+
+    /** billing.md 18 {@code platform-reconcile-run}: 2 per 600 s per platform admin. */
+    public void reconcileRun(PlatformPrincipal actor) {
+        take(reconcileRun, actor);
+    }
+
+    /** billing.md 18 {@code platform-action}: 30 per 600 s per platform admin (finding resolve, event retry). */
+    public void action(PlatformPrincipal actor) {
+        take(action, actor);
     }
 
     public void write(PlatformPrincipal actor) {
@@ -47,5 +65,7 @@ public class BillingAdminThrottle {
     public void reset() {
         verify.reset();
         write.reset();
+        reconcileRun.reset();
+        action.reset();
     }
 }
