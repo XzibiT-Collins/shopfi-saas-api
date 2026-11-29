@@ -41,6 +41,11 @@ public final class DocumentModels {
                                Long adjustmentId, Long relatedDocumentId, String status, Instant periodStart, Instant periodEnd,
                                PlanView plan, List<LineItem> lineItems, Amounts amounts, Map<String, String> business,
                                Map<String, Object> member) {
+        /** Spring prints a returned body at TRACE; a document carries the member identity and the business identity, so it prints neither. */
+        @Override
+        public String toString() {
+            return "DocumentView[id=" + id + ", type=" + type + "]";
+        }
     }
 
     @JsonPropertyOrder({"id", "type", "number"})
@@ -62,5 +67,9 @@ public final class DocumentModels {
                       Long relatedDocumentId, Instant issuedAt, Instant periodStart, Instant periodEnd, String planCode, String planName,
                       String planInterval, String lineItems, long net, long tax, long total, Integer taxRateBps, boolean taxInclusive,
                       String taxLabel, String business, String member, String reference, boolean redacted) {
+        @Override
+        public String toString() {
+            return "Row[id=" + id + ", type=" + type + "]";
+        }
     }
 }

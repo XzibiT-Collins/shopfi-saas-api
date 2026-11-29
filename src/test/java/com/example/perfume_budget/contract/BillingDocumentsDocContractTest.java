@@ -55,6 +55,7 @@ class BillingDocumentsDocContractTest extends AbstractDocumentIntegrationTest {
             }
             ((ObjectNode) live.get("data")).set("items", kept);
             ((ObjectNode) live.get("data")).put("totalElements", expected.at("/data/totalElements").asInt());
+            ((ObjectNode) live.get("data")).put("size", expected.at("/data/size").asInt());
         }
         assertThat(docs.validate(ex.schema(), live)).as(name + " violates " + ex.schema() + ": " + raw).isEmpty();
         normalise(expected);

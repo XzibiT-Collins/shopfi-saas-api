@@ -31,8 +31,22 @@ public abstract class AbstractDocumentIntegrationTest extends AbstractLedgerInte
         return new TransactionTemplate(txm).execute(s -> work.get());
     }
 
+    private java.time.Clock originalBase;
+
+    /** Freezes the billing clock at {@code instant} (a moving offset would make issue seconds drift between runs). */
     protected void clockAt(String instant) {
-        billingClock.moveTo(Instant.parse(instant));
+        if (originalBase == null) {
+            originalBase = (java.time.Clock) org.springframework.test.util.ReflectionTestUtils.getField(billingClock, "base");
+        }
+        org.springframework.test.util.ReflectionTestUtils.setField(billingClock, "base", java.time.Clock.fixed(Instant.parse(instant), java.time.ZoneOffset.UTC));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void restoreBillingClock() {
+        if (originalBase != null) {
+            org.springframework.test.util.ReflectionTestUtils.setField(billingClock, "base", originalBase);
+            originalBase = null;
+        }
     }
 
     /** A SUCCESS payment of this test's tenant (inserted as SUCCESS directly; the ledger apply path is covered elsewhere). */

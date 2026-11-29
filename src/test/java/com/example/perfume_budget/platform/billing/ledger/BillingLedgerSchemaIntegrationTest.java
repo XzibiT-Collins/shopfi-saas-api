@@ -49,8 +49,8 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
     @Test
     void documents_areImmutable_numberUnique_oneInvoiceAndOneReceiptPerPayment() {
         long p = insertPayment(ref("tc", 0, 1), "TRIAL_CONVERSION", 39900, "SUCCESS", 1);
-        String ins = "INSERT INTO master.billing_documents (type, number, tenant_id, payment_id, issued_at, net_pesewas, tax_pesewas, total_pesewas) "
-                + "VALUES (?,?,?,?, now(), 34696, 5204, 39900)";
+        String ins = "INSERT INTO master.billing_documents (type, number, tenant_id, payment_id, issued_at, net_pesewas, tax_pesewas, total_pesewas, tax_rate_bps) "
+                + "VALUES (?,?,?,?, now(), 34696, 5204, 39900, 1500)";
         exec(ins, "INVOICE", "SUB-2026-000001", tenantId, p);
         exec(ins, "RECEIPT", "REC-2026-000001", tenantId, p);
         refused(ins, "INVOICE", "SUB-2026-000002", tenantId, p);     // a second invoice of the same payment

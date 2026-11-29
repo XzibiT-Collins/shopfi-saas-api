@@ -166,9 +166,9 @@ class DocumentRedactionIntegrationTest extends AbstractDocumentIntegrationTest {
     void theRedactionRowIsIrreversible_noUpdateNoDeleteNoTruncate_andTheOutboxLosesTheMemberVariables() throws Exception {
         exec("UPDATE master.billing_outbox SET payload = payload || '{\"ownerEmail\":\"leak@x.example\",\"ownerName\":\"Leaky\"}'::jsonb WHERE tenant_id = ?", a.tenantId());
         assertThat(redact("billred", "key-redact-0001", reason(REASON)).getStatus()).isEqualTo(200);
-        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND (payload ? 'ownerEmail' OR payload ? 'ownerName' OR payload ? 'shopName')", a.tenantId())).isZero();
-        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND payload ? 'invoiceNumber'", a.tenantId())).as("numbers are the issuer's records").isEqualTo(2);
-        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND payload ? 'ownerEmail'", b.tenantId())).isZero();
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND (jsonb_exists(payload, 'ownerEmail') OR jsonb_exists(payload, 'ownerName') OR jsonb_exists(payload, 'shopName'))", a.tenantId())).isZero();
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND jsonb_exists(payload, 'invoiceNumber')", a.tenantId())).as("numbers are the issuer's records").isEqualTo(2);
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND jsonb_exists(payload, 'ownerEmail')", b.tenantId())).isZero();
         for (String sql : new String[]{"UPDATE master.billing_redactions SET reason = 'x'", "DELETE FROM master.billing_redactions", "TRUNCATE master.billing_redactions"}) {
             assertThatThrownBy(() -> exec(sql)).as(sql).hasMessageContaining("append-only");
         }

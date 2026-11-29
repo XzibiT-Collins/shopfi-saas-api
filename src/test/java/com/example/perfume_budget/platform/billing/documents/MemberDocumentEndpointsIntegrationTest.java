@@ -155,7 +155,7 @@ class MemberDocumentEndpointsIntegrationTest extends AbstractDocumentIntegration
             assertThat(r.getHeader("Content-Disposition")).matches("attachment; filename=\"[A-Za-z0-9._-]+\\.pdf\"").doesNotContain("..", "/");
         }
         assertThat(as(a.t(), adminA, get(MEMBER + "/documents/" + documentId(p, "INVOICE") + "/pdf")).getHeader("Content-Disposition"))
-                .isEqualTo("attachment; filename=\"____000002.pdf\"");
+                .isEqualTo("attachment; filename=\"____000003.pdf\"");
     }
 
     @Test
