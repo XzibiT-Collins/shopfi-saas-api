@@ -94,7 +94,7 @@ class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
     @Test
     void aDifferentCardAndANewEmail_getTheTrial_aSecondMarkPair() throws Exception {
         completeSignup(newSignup(), FakeCard.SUCCESS);
-        JsonNode second = completeSignup(newSignup(), FakeCard.INSUFFICIENT_FUNDS); // a different physical card
+        JsonNode second = completeSignup(newSignup(), FakeCard.TIMEOUT); // a different physical card
         assertThat(second.at("/callback/trialGranted").asBoolean()).isTrue();
         assertThat(scalar("SELECT count(*) FROM master.billing_trial_marks")).isEqualTo(4);
     }

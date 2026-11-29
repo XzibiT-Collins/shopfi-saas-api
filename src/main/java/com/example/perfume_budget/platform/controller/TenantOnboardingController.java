@@ -62,8 +62,11 @@ public class TenantOnboardingController {
             @Valid @RequestBody TenantVerifyRequest request, HttpServletRequest http) {
         limiter.checkVerifyIp(ClientIps.rateLimitKey(http));
         limiter.checkVerifyEmail(request.email());
-        return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(CustomApiResponse.success("Provisioning started", service.verify(request)));
+        OnboardingStatusResponse r = service.verify(request);
+        String message = "AWAITING_CARD".equals(r.phase())
+                ? (r.cardSetup() != null && r.cardSetup().trialEligible() ? "Card required to start the trial" : "Card required to start the subscription")
+                : "Provisioning started";
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(CustomApiResponse.success(message, r));
     }
 
     @Operation(summary = "Poll the onboarding status (PENDING, PROVISIONING, ACTIVE, FAILED)")

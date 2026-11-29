@@ -77,6 +77,22 @@ public class CardVerifyRefunds {
         rows.forEach(this::call);
     }
 
+    /** A refund that already exists at Paystack (our key as merchant_note) is only APPLIED, never requested again. */
+    private void retry(Owed o) {
+        BillingEnvironment env = BillingEnvironment.valueOf(o.environment());
+        if (paystack.listRefunds(env, clock.now().minus(java.time.Duration.ofDays(3)), clock.now().plusSeconds(60), 100, 1)
+                instanceof PaystackResult.Ok<List<RefundResult>> ok) {
+            for (RefundResult v : ok.value()) {
+                if (o.refundKey().equals(v.merchantNote())) {
+                    String event = "failed".equals(v.status()) ? "refund.failed" : "refund.processed";
+                    tx.executeWithoutResult(s -> refundApply.apply(env, event, v, BillingActor.SYSTEM));
+                    return;
+                }
+            }
+            call(o);
+        }
+    }
+
     private void call(Owed o) {
         BillingEnvironment env = BillingEnvironment.valueOf(o.environment());
         PaystackResult<RefundResult> r = paystack.refund(env, new RefundCommand(o.paymentReference(), o.amount(), o.refundKey()));
@@ -94,7 +110,12 @@ public class CardVerifyRefunds {
     public int retryOwed(int limit) {
         List<Long> ids = jdbc.queryForList("SELECT id FROM master.billing_refunds WHERE status = 'PENDING' AND reason = 'CARD_VERIFY' "
                 + "AND created_at < now() - interval '60 seconds' ORDER BY id LIMIT ?", Long.class, limit);
-        ids.forEach(this::execute);
+        for (Long id : ids) {
+            jdbc.query("SELECT r.id, r.environment, p.reference, r.refund_key, r.amount_pesewas FROM master.billing_refunds r "
+                    + "JOIN master.billing_payments p ON p.id = r.payment_id WHERE r.id = ?",
+                    (rs, i) -> new Owed(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getLong(5)), id)
+                    .forEach(this::retry);
+        }
         return ids.size();
     }
 }

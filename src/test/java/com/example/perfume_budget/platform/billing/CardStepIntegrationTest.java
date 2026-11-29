@@ -79,7 +79,7 @@ class CardStepIntegrationTest extends AbstractCardIntegrationTest {
         // the hold: a CARD_VERIFY payment SUCCESS, refunded at once with the deterministic key and an explicit amount, no invoice
         assertThat(string("SELECT status FROM master.billing_payments WHERE reference = ?", reference)).isEqualTo("SUCCESS");
         assertThat(string("SELECT purpose FROM master.billing_payments WHERE reference = ?", reference)).isEqualTo("CARD_VERIFY");
-        assertThat(string("SELECT status FROM master.billing_refunds WHERE tenant_id = ?", tenant)).isEqualTo("COMPLETED");
+        assertThat(string("SELECT status FROM master.billing_refunds WHERE tenant_id = ?", tenant)).as("pending until Paystack's refund.processed").isEqualTo("PENDING");
         assertThat(string("SELECT refund_key FROM master.billing_refunds WHERE tenant_id = ?", tenant)).matches("sub-rf-t-\\d+");
         var refundReq = fake.requests("POST", "/refund").get(0);
         assertThat(refundReq.amount()).as("ALWAYS an explicit amount").isEqualTo(100L);
@@ -88,6 +88,13 @@ class CardStepIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(listed).hasSize(1);
         assertThat(listed.get(0).merchantNote()).as("the refund key rides as merchant_note").isEqualTo(string("SELECT refund_key FROM master.billing_refunds WHERE tenant_id = ?", tenant));
         assertThat(scalar("SELECT count(*) FROM master.billing_documents WHERE tenant_id = ?", tenant)).isZero();
+        // a later round only APPLIES the refund Paystack already has (never asks twice); processed completes it with one adjustment
+        fake.setRefundStatus(listed.get(0).id(), "processed");
+        billingClock.advanceSeconds(120);
+        exec("UPDATE master.billing_refunds SET created_at = created_at - interval '5 minutes' WHERE tenant_id = ?", tenant);
+        round.runOnce(billingClock.now());
+        assertThat(fake.requests("POST", "/refund")).hasSize(1);
+        assertThat(string("SELECT status FROM master.billing_refunds WHERE tenant_id = ?", tenant)).isEqualTo("COMPLETED");
         assertThat(scalar("SELECT count(*) FROM master.billing_adjustments WHERE tenant_id = ? AND type = 'REFUND'", tenant)).isEqualTo(1);
 
         awaitActive(s.slug());
@@ -175,7 +182,7 @@ class CardStepIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(r.getStatus()).isEqualTo(400);
         assertThat(body(r).at("/data/reason").asText()).isEqualTo("NOT_REUSABLE");
         assertThat(scalar("SELECT count(*) FROM master.billing_authorizations")).isZero();
-        assertThat(string("SELECT status FROM master.billing_refunds")).as("money moved: the hold goes back").isEqualTo("COMPLETED");
+        assertThat(fake.requests("POST", "/refund")).as("money moved: the hold goes back").hasSize(1);
         assertThat(scalar("SELECT count(*) FROM master.billing_card_step_events WHERE kind = 'DECLINE'")).isEqualTo(1);
     }
 
