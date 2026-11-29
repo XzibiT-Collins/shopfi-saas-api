@@ -362,6 +362,33 @@ class WebhookProcessingIntegrationTest extends AbstractLedgerIntegrationTest {
         assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_SUCCEEDED'")).isEqualTo(1);
     }
 
+    @Test
+    void theMemberCanPayWhileRestricted_aVerifiedSuccessSettlesAReadOnlySubscription_billingIsNeverBlockedByReadOnly() throws Exception {
+        putSubscription("PAST_DUE", "FAILED", "READ_ONLY", "PAYSTACK");
+        String ref = ref("rn", 3, 2);
+        insertPayment(ref, "RETRY", 39900, "PENDING", 2);
+        fake.seedTransaction(ref, 39900, ownerEmail(), "success");
+        deliver("charge.success", 40, ref, 39900, "success");
+        drainWorker();
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("access_state")).as("E8 restores FULL").isEqualTo("FULL");
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("FULL");
+        assertThat(string("SELECT action FROM master.billing_audit_log WHERE tenant_id = ? AND action = 'ACCESS_RESTORED'", tenantId)).isEqualTo("ACCESS_RESTORED");
+    }
+
+    @Test
+    void aManualRestriction_isNotLiftedByAPayment() throws Exception {
+        putSubscription("PAST_DUE", "FAILED", "READ_ONLY", "PAYSTACK");
+        exec("UPDATE master.tenant_subscriptions SET manual_restriction = TRUE WHERE tenant_id = ?", tenantId);
+        String ref = ref("rn", 3, 2);
+        insertPayment(ref, "RETRY", 39900, "PENDING", 2);
+        fake.seedTransaction(ref, 39900, ownerEmail(), "success");
+        deliver("charge.success", 41, ref, 39900, "success");
+        drainWorker();
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("access_state")).isEqualTo("READ_ONLY");
+    }
+
     // ------------------------------------------------------------------------------------------ dispute
 
     @Test

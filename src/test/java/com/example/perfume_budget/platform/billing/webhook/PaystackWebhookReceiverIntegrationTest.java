@@ -232,4 +232,33 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
         assertThat(WebhookSignature.valid("docs-example-secret-not-a-real-key", body.getBytes(StandardCharsets.UTF_8), expected)).isTrue();
         assertThat(WebhookSignature.valid("docs-example-secret-not-a-real-key", (body + "\n").getBytes(StandardCharsets.UTF_8), expected)).isFalse();
     }
+
+    @Test
+    void theOptionalIpAllowList_answers404ForAnotherAddress_beforeTheBodyIsRead_andAllowsTheListedOne() throws Exception {
+        exec("UPDATE master.billing_settings SET webhook_ip_allowlist_enabled = TRUE, webhook_ip_allowlist = '[\"10.9.9.9\"]'::jsonb");
+        try {
+            assertThat(signedHook(BODY).getStatus()).as("MockMvc comes from 127.0.0.1").isEqualTo(404);
+            assertThat(scalar("SELECT count(*) FROM master.billing_webhook_events")).isZero();
+            exec("UPDATE master.billing_settings SET webhook_ip_allowlist = '[\"127.0.0.1\"]'::jsonb");
+            assertThat(signedHook(BODY).getStatus()).isEqualTo(200);
+            // a forged X-Forwarded-For never counts (the trusted-proxy client IP rule)
+            exec("UPDATE master.billing_settings SET webhook_ip_allowlist = '[\"10.9.9.9\"]'::jsonb");
+            assertThat(call(post(HOOK_TEST).contentType("application/json").header("X-Forwarded-For", "10.9.9.9")
+                    .header("x-paystack-signature", sign(TEST_SK, BODY)).content(BODY)).getStatus()).isEqualTo(404);
+        } finally {
+            exec("UPDATE master.billing_settings SET webhook_ip_allowlist_enabled = FALSE, webhook_ip_allowlist = '[]'::jsonb");
+        }
+    }
+
+    @Test
+    void aDatabaseFailureWhileStoring_is503_soPaystackRedelivers_andNeverA200() throws Exception {
+        exec("ALTER TABLE master.billing_webhook_events RENAME TO billing_webhook_events_off");
+        try {
+            MockHttpServletResponse r = signedHook(BODY);
+            assertThat(r.getStatus()).isEqualTo(503);
+        } finally {
+            exec("ALTER TABLE master.billing_webhook_events_off RENAME TO billing_webhook_events");
+        }
+        assertThat(signedHook(BODY).getStatus()).as("the redelivery is accepted").isEqualTo(200);
+    }
 }
