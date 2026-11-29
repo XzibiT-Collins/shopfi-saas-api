@@ -25,7 +25,7 @@ import java.util.function.Supplier;
  * PLAN-02 entitlement cache, exactly as docs/api/plans.md 15.1:
  * <ol>
  *   <li>a dedicated store ({@link EntitlementStore}), never the tenant-prefixing {@code TenantAwareCacheManager};</li>
- *   <li>fixed master keys by immutable ids: {@code plans:v1:entitlements:{planId}} and {@code plans:v1:tenant:{tenantId}}
+ *   <li>fixed master keys by immutable ids: {@code plans:v2:entitlements:{planId}} and {@code plans:v2:tenant:{tenantId}}
  *       (never a slug);</li>
  *   <li>JSON values (a private mapper, no default typing);</li>
  *   <li>TTL 60 s as a backstop;</li>
@@ -54,7 +54,7 @@ public class EntitlementCache {
     static final Duration MARKER_TTL = Duration.ofSeconds(2);
     /** Pauses between eviction attempts: 4 attempts in all, at most ~0.5 s on the request that committed the change. */
     static final List<Duration> DEFAULT_BACKOFF = List.of(Duration.ofMillis(25), Duration.ofMillis(100), Duration.ofMillis(400));
-    static final String PREFIX = "plans:v1:";
+    static final String PREFIX = "plans:v2:";
     private static final TypeReference<List<EntitlementView>> ENTITLEMENTS = new TypeReference<>() {
     };
 

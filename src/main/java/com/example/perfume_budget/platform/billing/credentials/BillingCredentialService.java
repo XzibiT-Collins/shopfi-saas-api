@@ -61,11 +61,17 @@ public class BillingCredentialService implements CredentialAccess {
     private final EntityManager em;
     private final TransactionTemplate tx;
     private final TransactionTemplate requiresNew;
+    private final com.example.perfume_budget.platform.billing.webhook.WebhookConfigCache webhookConfig;
+    private final com.example.perfume_budget.platform.billing.settings.BillingHealthService health;
 
     public BillingCredentialService(BillingCredentialRepository credentials, BillingSettingsRepository settingsRepository,
                                     BillingSettingsAuditRepository audit, BillingSecretCipher cipher, BillingProperties props,
                                     PaystackPlatformClient client, Clock clock, EntityManager em,
-                                    PlatformTransactionManager txm) {
+                                    PlatformTransactionManager txm,
+                                    com.example.perfume_budget.platform.billing.settings.BillingHealthService health,
+                                    com.example.perfume_budget.platform.billing.webhook.WebhookConfigCache webhookConfig) {
+        this.webhookConfig = webhookConfig;
+        this.health = health;
         this.credentials = credentials;
         this.settingsRepository = settingsRepository;
         this.audit = audit;
@@ -122,6 +128,11 @@ public class BillingCredentialService implements CredentialAccess {
                 expected = ev.intValue();
             }
         }
+        if (errors.isEmpty() && environment == BillingEnvironment.LIVE && !cipher.hasDedicatedKey()) {
+            // Security Low (BILL-01 review): a LIVE secret stored under the platform-key fallback would stop decrypting as soon as
+            // the dedicated billing.encryption.key is added
+            errors.put("secretKey", com.example.perfume_budget.platform.billing.settings.BillingSettingsService.LIVE_KEY_MESSAGE);
+        }
         if (!errors.isEmpty()) {
             throw new PlanValidationException(errors);
         }
@@ -155,6 +166,8 @@ public class BillingCredentialService implements CredentialAccess {
             change(changes, prefix + "secretKey", before, "changed");
             change(changes, prefix + "secretKeyLast4", beforeSecretLast4, row.getSecretLast4());
             audit(actor.id(), actor.email(), changes);
+            health.refresh(com.example.perfume_budget.platform.billing.audit.BillingActor.admin(actor));
+            webhookConfig.invalidateNowAndAfterCommit();
             return view(row);
         });
     }
@@ -224,6 +237,9 @@ public class BillingCredentialService implements CredentialAccess {
         ArrayNode changes = JSON.createArrayNode();
         change(changes, "credentials." + row.getEnvironment().name() + ".status", before.name(), status.name());
         audit(actorId, actorEmail, changes);
+        webhookConfig.invalidateNowAndAfterCommit();
+        health.refresh(actorId == 0L ? com.example.perfume_budget.platform.billing.audit.BillingActor.SYSTEM
+                : new com.example.perfume_budget.platform.billing.audit.BillingActor("PLATFORM_ADMIN", actorId, actorEmail));
     }
 
     // ------------------------------------------------------------------------------------------ helpers

@@ -102,6 +102,8 @@ public class PlatformTenantService {
     private final ApplicationEventPublisher events;
     /** PLAN-01 (QA L2): the trial bounds of the plan action are evaluated against the injected clock. */
     private final java.time.Clock clock;
+    /** BILL-01b: the single writer of the subscription projection (the PLAN-01 bridge is routed through it). */
+    private final com.example.perfume_budget.platform.billing.state.SubscriptionStateService stateService;
 
     public PlatformTenantService(TenantRepository tenantRepository, TenantSignupRepository signupRepository,
                                  TenantAuditLogRepository auditRepository,
@@ -111,7 +113,9 @@ public class PlatformTenantService {
                                  @Value("${platform.tenants.stuck-provisioning-minutes:15}") long stuckMinutes,
                                  @Value("${platform.tenants.reconcile-grace-seconds:60}") long reconcileGraceSeconds,
                                  PlanRepository planRepository, PlanAuditLogRepository planAuditRepository,
-                                 ApplicationEventPublisher events, java.time.Clock systemClock) {
+                                 ApplicationEventPublisher events, java.time.Clock systemClock,
+                                 com.example.perfume_budget.platform.billing.state.SubscriptionStateService stateService) {
+        this.stateService = stateService;
         this.clock = systemClock;
         this.planRepository = planRepository;
         this.planAuditRepository = planAuditRepository;
@@ -610,7 +614,9 @@ public class PlatformTenantService {
     private PlatformTenantSummary summary(Tenant t) {
         Plan plan = planRepository.findById(t.getPlanId())
                 .orElseThrow(() -> new IllegalStateException("tenant plan row missing"));
-        return PlatformTenantSummary.from(t, plan);
+        var billing = stateService.billingFields(List.of(t.getId())).get(t.getId());
+        return PlatformTenantSummary.from(t, plan, billing != null ? billing
+                : PlatformTenantSummary.BillingFields.legacy(t, clock.instant()));
     }
 
     /** One plan query per page, not per row. */
@@ -618,7 +624,9 @@ public class PlatformTenantService {
         Map<Long, Plan> byId = new java.util.HashMap<>();
         planRepository.findAllById(page.stream().map(Tenant::getPlanId).distinct().toList())
                 .forEach(p -> byId.put(p.getId(), p));
-        return page.stream().map(t -> PlatformTenantSummary.from(t, byId.get(t.getPlanId()))).toList();
+        var billing = stateService.billingFields(page.stream().map(Tenant::getId).toList());
+        return page.stream().map(t -> PlatformTenantSummary.from(t, byId.get(t.getPlanId()), billing.get(t.getId()) != null
+                ? billing.get(t.getId()) : PlatformTenantSummary.BillingFields.legacy(t, clock.instant()))).toList();
     }
 
     // ------------------------------------------------------------------------------------------ plan (PLAN-01)
@@ -686,13 +694,20 @@ public class PlatformTenantService {
             if (changes.isEmpty()) {
                 return summary(t); // nothing changes: nothing written
             }
-            tenantRepository.updateSubscription(t.getId(), after.getId(), status, trialEnd);
+            try {
+                stateService.applyBridge(t.getId(), after.getId(), status, trialEnd, clock.instant(),
+                        com.example.perfume_budget.platform.billing.audit.BillingActor.admin(actor), "PLAN-01 manual bridge");
+            } catch (com.example.perfume_budget.platform.billing.state.IllegalBillingTransitionException ex) {
+                throw com.example.perfume_budget.platform.billing.BillingErrors.actionNotAllowed("CHANGE_PLAN",
+                        ex.lifecycleStatus() == null ? null : ex.lifecycleStatus().name(),
+                        ex.accessState() == null ? null : ex.accessState().name());
+            }
             planAuditRepository.saveAndFlush(PlanAuditLog.builder()
                     .actorAdminId(actor.id()).actorEmail(actor.email()).action(PlanAuditAction.TENANT_PLAN_UPDATE)
                     .planId(after.getId()).planCode(after.getCode())
                     .tenantId(t.getId()).tenantSlug(t.getSlug()).changes(changes).build());
             audit(actor, t, TenantAction.CHANGE_PLAN, TenantAuditPhase.OUTCOME, t.getStatus(), t.getStatus());
-            events.publishEvent(new TenantSubscriptionChangedEvent(t.getId()));
+            // the state service published TenantSubscriptionChangedEvent in this transaction (BILL-01b)
             log.info("Platform admin {} changed the plan/subscription of tenant {}", actor.id(), t.getSlug());
             return summary(tenantRepository.findById(t.getId()).orElseThrow(PlatformTenantService::notFound));
         });

@@ -85,7 +85,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
     static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     /** PLAN-01 AC11: plus planName, subscriptionStatus and trialEndsAt (plan is now the plan code). */
     static final Set<String> TENANT_KEYS = Set.of("id", "slug", "displayName", "status", "plan", "planName",
-            "subscriptionStatus", "trialEndsAt", "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt");
+            "subscriptionStatus", "trialEndsAt", "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt", "billingStatus", "accessState", "paymentStatus", "cardOnFile", "billingMode");
     static final Set<String> AUDIT_KEYS = Set.of("id", "tenantSlug", "action", "phase", "actorEmail", "previousStatus",
             "newStatus", "occurredAt");
     static final Set<String> PAGE_KEYS = Set.of("items", "page", "size", "totalElements", "totalPages", "sort", "direction");
@@ -387,7 +387,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
         assertThat(auditPhases("p4-crash")).containsExactly("INTENT");
         new PlatformTenantService(tenantRepository, signupRepository, audits, provisioningService, originPolicy,
                 migrator, txManager, 1000, 15, 0, planRepository, planAuditRepository, eventPublisher,
-                java.time.Clock.systemUTC()).approve("p4-crash", new PlatformPrincipal(admin.getId(), admin.getEmail(), "Root"));
+                java.time.Clock.systemUTC(), org.mockito.Mockito.mock(com.example.perfume_budget.platform.billing.state.SubscriptionStateService.class)).approve("p4-crash", new PlatformPrincipal(admin.getId(), admin.getEmail(), "Root"));
         JsonNode items = body(read(BASE + "/p4-crash/audit")).get("data").get("items");
         assertThat(items).hasSize(2);
         assertThat(items.get(0).get("phase").asText()).isEqualTo("RECONCILE");

@@ -351,7 +351,7 @@ class PlatformTenantManagementIntegrationTest extends AbstractPostgresIntegratio
         assertThat(raw).doesNotContain("WEBHOOK-SECRET").doesNotContain("tenant_plat_a").doesNotContain("schemaName")
                 .doesNotContain("webhookToken").doesNotContain("password").doesNotContain("$2a$");
         Set<String> allowed = Set.of("id", "slug", "displayName", "status", "plan", "planName", "subscriptionStatus",
-                "trialEndsAt", "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt"); // + PLAN-01 AC11
+                "trialEndsAt", "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt", "billingStatus", "accessState", "paymentStatus", "cardOnFile", "billingMode"); // + PLAN-01 AC11, BILL-01b
         for (JsonNode item : body(r).get("data").get("items")) {
             Set<String> keys = new HashSet<>();
             item.fieldNames().forEachRemaining(keys::add);
@@ -711,7 +711,7 @@ class PlatformTenantManagementIntegrationTest extends AbstractPostgresIntegratio
     private PlatformTenantService noGraceService() {
         return new PlatformTenantService(tenantRepository, signupRepository, audits, provisioningService, originPolicy,
                 migrator, txManager, 1000, 15, 0, planRepository, planAuditRepository, eventPublisher,
-                java.time.Clock.systemUTC());
+                java.time.Clock.systemUTC(), org.mockito.Mockito.mock(com.example.perfume_budget.platform.billing.state.SubscriptionStateService.class));
     }
 
     private PlatformPrincipal principal() {

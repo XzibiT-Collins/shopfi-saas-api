@@ -134,6 +134,7 @@ class AuthorizationMatrixStructureTest {
         expect(SUPER_ADMIN, "PlatformPlanController", "list", "create", "update", "matrix", "audit"); // PLAN-01
         expect(SUPER_ADMIN, "PlatformBillingSettingsController", "get", "put", "numberPreview", "audit"); // BILL-01
         expect(SUPER_ADMIN, "PlatformBillingCredentialController", "list", "put", "verify"); // BILL-01
+        expect(SUPER_ADMIN, "PlatformBillingOpsController", "audit", "tenantAudit", "events", "retry", "findings", "resolve", "runs", "run"); // BILL-01b
         expect(SUPER_ADMIN, "PlatformAuthController", "me", "changePassword"); // API-RD-07 AC1
         expect(SUPER_ADMIN, "PlatformTenantDomainController", "getTenantCustomDomain", "verifyTenantCustomDomain",
                 "removeTenantCustomDomain"); // DOMAIN-02
@@ -142,6 +143,7 @@ class AuthorizationMatrixStructureTest {
         expect(PUBLIC, "AuthController", "register", "verifyOtp", "verifyLoginOtp", "resendOtp", "resendLoginOtp", "login",
                 "logout", "refreshToken", "forgotPassword", "resetPassword");
         expect(PUBLIC, "WebhookController", "processWebhook");                       // per-tenant token + HMAC signature
+        expect(PUBLIC, "PaystackWebhookController", "receive");                      // BILL-01b: exact-path permitAll, HMAC-SHA512 of the raw body
         expect(PUBLIC, "DevTenantController", "createTenant");                       // bean only when dev flag; matcher denyAll otherwise
         expect(PUBLIC, "DevBillingController", "clock", "advance", "run");           // BILL-01: bean only when dev flag and not prod; matcher denyAll otherwise
         expect(PUBLIC, "PlatformAuthController", "login", "refresh", "logout");
@@ -167,7 +169,7 @@ class AuthorizationMatrixStructureTest {
             "AuthController#register", "AuthController#verifyOtp", "AuthController#verifyLoginOtp",
             "AuthController#resendOtp", "AuthController#resendLoginOtp", "AuthController#login",
             "AuthController#logout", "AuthController#refreshToken", "AuthController#forgotPassword",
-            "AuthController#resetPassword", "WebhookController#processWebhook", "DevTenantController#createTenant",
+            "AuthController#resetPassword", "WebhookController#processWebhook", "PaystackWebhookController#receive", "DevTenantController#createTenant",
             "DevBillingController#advance", "DevBillingController#run",
             "PlatformAuthController#login", "PlatformAuthController#refresh", "PlatformAuthController#logout",
             "TenantOnboardingController#signup", "TenantOnboardingController#verify", "TenantOnboardingController#resend",

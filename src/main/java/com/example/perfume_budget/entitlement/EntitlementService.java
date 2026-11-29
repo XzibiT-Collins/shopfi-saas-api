@@ -54,12 +54,13 @@ public class EntitlementService {
     private final UsageCounter usage;
     private final DbLockTimeout lockTimeout;
     private final Clock clock;
-    private final ObjectProvider<TenantAccessStateSource> accessStates;
+    /** BILL-01b: MANDATORY (no silent FULL when the bean is missing: the context refuses to start). */
+    private final TenantAccessStateSource accessStates;
 
     public EntitlementService(EntitlementCache cache, TenantRepository tenants, PlanService planService,
                               PublicPlanCache publicPlans, UsageCounter usage, DbLockTimeout lockTimeout, Clock systemClock,
-                              ObjectProvider<TenantAccessStateSource> accessStates) {
-        this.accessStates = accessStates;
+                              TenantAccessStateSource accessStates) {
+        this.accessStates = java.util.Objects.requireNonNull(accessStates, "TenantAccessStateSource is mandatory");
         this.cache = cache;
         this.tenants = tenants;
         this.planService = planService;
@@ -214,8 +215,7 @@ public class EntitlementService {
             return Optional.empty();
         }
         Object[] r = rows.get(0);
-        TenantAccessStateSource.Projection billing = accessStates.getIfAvailable(() -> TenantAccessStateSource.PRE_BILLING)
-                .load(tenantId);
+        TenantAccessStateSource.Projection billing = accessStates.load(tenantId);
         return Optional.of(new TenantPlanState(((Number) r[0]).longValue(), ((Number) r[1]).longValue(),
                 (SubscriptionStatus) r[2], (Instant) r[3], billing.accessState(), billing.billingManaged()));
     }

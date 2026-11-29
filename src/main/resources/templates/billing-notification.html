@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title th:text="${subject}">Billing</title>
+</head>
+<body style="font-family: Arial, sans-serif; color: #1e293b;">
+<h2 th:text="${subject}">Billing</h2>
+<p th:if="${vars['shopName']}" th:text="'Shop: ' + ${vars['shopName']}"></p>
+<p th:if="${vars['planName']}" th:text="'Plan: ' + ${vars['planName']}"></p>
+<p th:if="${vars['amount']}" th:text="'Amount: GHS ' + ${vars['amount']}"></p>
+<p th:if="${vars['graceEndsAt']}" th:text="'Grace ends: ' + ${vars['graceEndsAt']}"></p>
+<p th:if="${vars['effectiveAt']}" th:text="'Effective: ' + ${vars['effectiveAt']}"></p>
+<p th:if="${vars['billingUrl']}" th:text="'Billing page: ' + ${vars['billingUrl']}"></p>
+</body>
+</html>

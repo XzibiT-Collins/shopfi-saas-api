@@ -29,6 +29,13 @@ public class BillingStartupGuard {
         boolean lenient = env.acceptsProfiles(Profiles.of("dev", "test")) && !env.acceptsProfiles(Profiles.of("prod"));
         List<String> problems = problems(lenient, env.getProperty("platform.encryption.key", ""),
                 env.getProperty("billing.encryption.key", ""), props);
+        if (!lenient) {
+            // the HMAC key of the card fingerprint (billing.md 21 item 35): when configured it may not be the dev default
+            List<String> extra = new ArrayList<>();
+            keyProblem("billing.card-fingerprint.key", env.getProperty("billing.card-fingerprint.key", ""), false, extra);
+            problems = new ArrayList<>(problems);
+            problems.addAll(extra);
+        }
         if (!problems.isEmpty()) {
             throw new IllegalStateException("Refusing to start: " + String.join("; ", problems));
         }

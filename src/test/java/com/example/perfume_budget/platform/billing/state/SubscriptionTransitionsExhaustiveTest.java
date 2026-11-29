@@ -1,0 +1,528 @@
+package com.example.perfume_budget.platform.billing.state;
+
+import com.example.perfume_budget.entitlement.AccessState;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * billing.md 3.2: EVERY (state, event) pair over every legal starting state (the invariants of 3.1 filter the 1200 raw
+ * combinations), against an oracle whose source-lifecycle sets and target lifecycles are PARSED from the contract table (the
+ * rest of the oracle, the qualifiers of the table cells and the QA corrections, is written out here). A legal pair must give the
+ * documented target, keep every invariant and write nothing else; an illegal pair must throw and change nothing.
+ */
+class SubscriptionTransitionsExhaustiveTest {
+
+    private static final Instant NOW = Instant.parse("2027-01-10T00:00:00Z");
+    private static final Instant P1 = Instant.parse("2027-02-01T00:00:00Z");
+    private static final Instant P2 = Instant.parse("2027-03-01T00:00:00Z");
+    private static final Instant NEXT = Instant.parse("2027-03-02T00:00:00Z");
+    private static final Instant TRIAL = Instant.parse("2027-02-15T00:00:00Z");
+    private static final Instant UNTIL = Instant.parse("2027-06-01T00:00:00Z");
+    private static final Pattern ROW = Pattern.compile("^\\| (E\\d+) \\| `([A-Z_]+)`( / `([A-Z_]+)`)?[^|]*\\|(.*)$");
+    private static final Set<LifecycleStatus> LIVE = EnumSet.of(LifecycleStatus.TRIALING, LifecycleStatus.ACTIVE, LifecycleStatus.PAST_DUE);
+
+    /** event id and name to the cells: from lifecycle set, to lifecycle text. Parsed from the contract. */
+    private record DocRow(String id, Set<LifecycleStatus> from, String toCell) {
+    }
+
+    private static Map<BillingEventType, DocRow> docTable() throws Exception {
+        Map<BillingEventType, DocRow> out = new EnumMap<>(BillingEventType.class);
+        for (String line : Files.readAllLines(Path.of("docs/api/billing.md"))) {
+            Matcher m = ROW.matcher(line);
+            if (!m.matches()) {
+                continue;
+            }
+            String[] cells = line.split("\\|");
+            // cells: "", E#, event, raised by, from, to, payment, access, ""
+            Set<LifecycleStatus> from = EnumSet.noneOf(LifecycleStatus.class);
+            Matcher t = Pattern.compile("`([A-Z_]+)`").matcher(cells[4].replaceAll("never `complimentary`.*", ""));
+            while (t.find()) {
+                try {
+                    from.add(LifecycleStatus.valueOf(t.group(1)));
+                } catch (IllegalArgumentException ignored) {
+                    // MANUAL, TRIALING (MANUAL) etc. are qualifiers, handled below
+                }
+            }
+            for (BillingEventType type : BillingEventType.values()) {
+                if (type.tableId().equals(m.group(1)) && (type.name().equals(m.group(2)) || type.name().equals(m.group(4))
+                        || (m.group(1).equals("E15") && (type == BillingEventType.ACCESS_RESTRICTED_MANUAL || type == BillingEventType.ACCESS_RESTORED_MANUAL)))) {
+                    out.put(type, new DocRow(m.group(1), from, cells[5]));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<SubState> allLegalStates() {
+        List<SubState> out = new ArrayList<>();
+        for (LifecycleStatus l : LifecycleStatus.values()) {
+            for (PaymentStatus p : PaymentStatus.values()) {
+                for (AccessState a : AccessState.values()) {
+                    for (BillingMode m : BillingMode.values()) {
+                        for (boolean cancel : new boolean[]{false, true}) {
+                            for (boolean comp : new boolean[]{false, true}) {
+                                for (boolean restriction : new boolean[]{false, true}) {
+                                    SubState s = SubState.of(l, p, a, m, cancel, comp, restriction);
+                                    if (StateInvariants.valid(s)) {
+                                        out.add(s);
+                                        out.add(s.withPending(5L, BillingInterval.ANNUAL, P1));
+                                        if (l == LifecycleStatus.PAST_DUE) {
+                                            out.add(s.withDates(null, null, null, NOW.plusSeconds(3600), null));
+                                            out.add(s.withDates(null, null, null, NOW.minusSeconds(3600), null));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<BillingEvent> variants(BillingEventType t) {
+        List<BillingEvent> out = new ArrayList<>();
+        BillingEvent base = BillingEvent.of(t, NOW);
+        for (boolean retry : new boolean[]{false, true}) {
+            for (boolean grace : new boolean[]{false, true}) {
+                for (boolean card : new boolean[]{false, true}) {
+                    for (boolean admin : new boolean[]{false, true}) {
+                        BillingEvent plain = base.withRetryScheduled(retry).withGraceEnabled(grace).withHasCard(card).withViaAdmin(admin);
+                        out.add(plain.withGraceEndsAt(NOW.plusSeconds(86400)));
+                        // the same event carrying every date input: the contract says which of them each transition adopts
+                        out.add(plain.withGraceEndsAt(NOW.plusSeconds(86400)).withPeriod(P1, P2).withNextBillingAt(NEXT).withTrialEndsAt(TRIAL)
+                                .withComplimentaryUntil(UNTIL));
+                        // ... and a plan change input: only E14 may act on it
+                        out.add(plain.withPlan(99L, BillingInterval.ANNUAL).withLockedPrice(5000L).withPeriod(P1, P2).withNextBillingAt(NEXT));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The legality oracle: lifecycle sets from the contract table plus the written-out qualifiers. */
+    private static boolean legal(BillingEventType t, SubState s, Map<BillingEventType, DocRow> doc, BillingEvent e) {
+        if (s.complimentary() && t != BillingEventType.COMPLIMENTARY_GRANTED && t != BillingEventType.COMPLIMENTARY_ENDED
+                && t != BillingEventType.CARD_ATTACHED) {
+            return false; // complimentary accepts only E16, E17, E19 (QA N1)
+        }
+        LifecycleStatus l = s.lifecycle();
+        switch (t) {
+            case TRIAL_STARTED:
+                return false; // only from "none"
+            case TRIAL_CHARGE_SUCCEEDED, RENEWAL_SUCCEEDED, CHARGE_STARTED, CHARGE_FAILED, PAYMENT_SETTLED, CANCEL_REQUESTED,
+                 CANCEL_EFFECTIVE, ACCESS_RESTRICTED_MANUAL, ACCESS_RESTORED_MANUAL, TRIAL_EXTENDED:
+                return doc.get(t).from().contains(l);
+            case RETRY_FAILED, GRACE_EXPIRED:
+                return doc.get(t).from().contains(l) && s.access() == AccessState.GRACE;
+            case CANCEL_REVERSED: // "as E9 with the flag set"
+                return doc.get(BillingEventType.CANCEL_REQUESTED).from().contains(l) && s.cancelAtPeriodEnd();
+            case TERM_ENDED:
+                return doc.get(t).from().contains(l) && s.mode() == BillingMode.MANUAL;
+            case RESUBSCRIBED:
+                return l.ended() || (l == LifecycleStatus.ACTIVE && s.mode() == BillingMode.MANUAL);
+            case PLAN_CHANGED:
+                return l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE || (l == LifecycleStatus.PAST_DUE && e.viaAdmin());
+            case COMPLIMENTARY_GRANTED:
+                return true; // any live or ended state, flag set or not
+            case COMPLIMENTARY_ENDED:
+                return l == LifecycleStatus.ACTIVE && s.complimentary();
+            case CARD_ATTACHED:
+                return doc.get(t).from().contains(l) && s.mode() == BillingMode.MANUAL;
+            case TRIAL_NO_CARD_REACHED:
+                return l == LifecycleStatus.TRIALING && s.mode() == BillingMode.MANUAL;
+            case BRIDGE_ACTIVATED, BRIDGE_CANCELED:
+                return s.mode() == BillingMode.MANUAL || l.ended();
+            case BRIDGE_TRIAL_SET:
+                return (s.mode() == BillingMode.MANUAL || l.ended()) && (l == LifecycleStatus.TRIALING || l == LifecycleStatus.CANCELED);
+            default:
+                return false;
+        }
+    }
+
+    @Test
+    void theContractTableIsParsed_everyEventHasARow() throws Exception {
+        Map<BillingEventType, DocRow> doc = docTable();
+        for (BillingEventType t : BillingEventType.values()) {
+            if (t.tableId().equals("BRIDGE") || t == BillingEventType.TRIAL_STARTED) {
+                continue;
+            }
+            assertThat(doc).as("row of " + t).containsKey(t);
+            if (t != BillingEventType.CANCEL_REVERSED && t != BillingEventType.COMPLIMENTARY_GRANTED) { // "as E9", "any live or ended state"
+                assertThat(doc.get(t).from()).as("source lifecycles of " + t).isNotEmpty();
+            }
+        }
+        // spot checks that the parser reads the documented sets
+        assertThat(doc.get(BillingEventType.CHARGE_FAILED).from()).containsExactlyInAnyOrder(LifecycleStatus.TRIALING, LifecycleStatus.ACTIVE);
+        assertThat(doc.get(BillingEventType.CANCEL_EFFECTIVE).from()).containsExactlyInAnyOrder(LifecycleStatus.TRIALING, LifecycleStatus.ACTIVE, LifecycleStatus.PAST_DUE);
+        assertThat(doc.get(BillingEventType.TRIAL_CHARGE_SUCCEEDED).from()).containsExactly(LifecycleStatus.TRIALING);
+    }
+
+    @Test
+    void everyStateTimesEveryEvent_legalOnlyWhereTheContractSaysSo_andEveryResultKeepsTheInvariants() throws Exception {
+        Map<BillingEventType, DocRow> doc = docTable();
+        List<SubState> states = allLegalStates();
+        assertThat(states.size()).as("legal starting states").isGreaterThan(200);
+        long legalPairs = 0;
+        long illegalPairs = 0;
+        for (BillingEventType t : BillingEventType.values()) {
+            if (t == BillingEventType.TRIAL_STARTED) {
+                continue;
+            }
+            for (SubState s : states) {
+                for (BillingEvent e : variants(t)) {
+                    boolean expected = legal(t, s, doc, e);
+                    if (!expected) {
+                        illegalPairs++;
+                        assertThatThrownBy(() -> SubscriptionTransitions.apply(s, e)).as(t + " from " + describe(s))
+                                .isInstanceOf(IllegalBillingTransitionException.class);
+                        continue;
+                    }
+                    legalPairs++;
+                    SubState r = SubscriptionTransitions.apply(s, e);
+                    assertThat(StateInvariants.violations(r)).as(t + " from " + describe(s) + " gave " + describe(r)).isEmpty();
+                    assertTarget(t, s, r, e);
+                }
+            }
+        }
+        assertThat(legalPairs).isGreaterThan(5000);
+        assertThat(illegalPairs).isGreaterThan(5000);
+    }
+
+    private static String describe(SubState s) {
+        return s.lifecycle() + "/" + s.payment() + "/" + s.access() + " " + s.mode() + " cancel=" + s.cancelAtPeriodEnd()
+                + " comp=" + s.complimentary() + " restricted=" + s.manualRestriction() + " graceEnds=" + s.graceEndsAt();
+    }
+
+    /** The documented effect of each event (billing.md 3.2 with the QA corrections). */
+    private static void assertTarget(BillingEventType t, SubState s, SubState r, BillingEvent e) {
+        AccessState fullOrRestricted = s.manualRestriction() ? AccessState.READ_ONLY : AccessState.FULL;
+        switch (t) {
+            case TRIAL_CHARGE_SUCCEEDED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
+                assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
+                assertThat(r.access()).isEqualTo(fullOrRestricted);
+            }
+            case CHARGE_STARTED -> {
+                assertThat(r.lifecycle()).isEqualTo(s.lifecycle());
+                assertThat(r.payment()).isEqualTo(PaymentStatus.PENDING);
+                assertThat(r.access()).isEqualTo(s.access());
+                assertThat(r.complimentary()).isFalse();
+            }
+            case RENEWAL_SUCCEEDED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
+                assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
+                assertThat(r.access()).isEqualTo(fullOrRestricted);
+            }
+            case CHARGE_FAILED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.PAST_DUE);
+                assertThat(r.payment()).isEqualTo(e.retryScheduled() ? PaymentStatus.RETRYING : PaymentStatus.FAILED);
+                assertThat(r.access()).isEqualTo(s.manualRestriction() ? AccessState.READ_ONLY : e.graceEnabled() ? AccessState.GRACE : AccessState.READ_ONLY);
+                assertThat(r.cancelAtPeriodEnd()).isEqualTo(s.cancelAtPeriodEnd());
+            }
+            case RETRY_FAILED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.PAST_DUE);
+                assertThat(r.payment()).isEqualTo(e.retryScheduled() ? PaymentStatus.RETRYING : PaymentStatus.FAILED);
+                assertThat(r.access()).isEqualTo(AccessState.GRACE);
+            }
+            case GRACE_EXPIRED -> {
+                assertThat(r.access()).isEqualTo(AccessState.READ_ONLY);
+                if (s.cancelAtPeriodEnd()) {
+                    assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.CANCELED);
+                    assertThat(r.cancelAtPeriodEnd()).as("E7 clears the flag").isFalse();
+                    assertThat(r.payment()).isEqualTo(PaymentStatus.NONE);
+                    assertThat(r.graceEndsAt()).isNull();
+                } else {
+                    assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.PAST_DUE);
+                    assertThat(r.payment()).isEqualTo(PaymentStatus.FAILED);
+                }
+            }
+            case PAYMENT_SETTLED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
+                assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
+                assertThat(r.access()).isEqualTo(fullOrRestricted);
+                assertThat(r.graceEndsAt()).isNull();
+            }
+            case CANCEL_REQUESTED -> {
+                assertThat(r.cancelAtPeriodEnd()).isTrue();
+                assertThat(r.lifecycle()).isEqualTo(s.lifecycle());
+                assertThat(r.payment()).isEqualTo(s.payment());
+                assertThat(r.access()).isEqualTo(s.access());
+            }
+            case CANCEL_REVERSED -> {
+                assertThat(r.cancelAtPeriodEnd()).isFalse();
+                assertThat(r.access()).isEqualTo(s.access());
+            }
+            case CANCEL_EFFECTIVE, BRIDGE_CANCELED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.CANCELED);
+                assertThat(r.cancelAtPeriodEnd()).as("E11 clears the flag").isFalse();
+                assertThat(r.complimentary()).as("E11 clears complimentary").isFalse();
+                assertThat(r.payment()).isEqualTo(PaymentStatus.NONE);
+                assertThat(r.access()).isEqualTo(AccessState.READ_ONLY);
+                assertThat(r.pendingPlanId()).isNull();
+                assertThat(r.graceEndsAt()).isNull();
+            }
+            case TERM_ENDED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.EXPIRED);
+                assertThat(r.cancelAtPeriodEnd()).as("E12 clears the flag").isFalse();
+                assertThat(r.payment()).isEqualTo(PaymentStatus.NONE);
+                assertThat(r.access()).isEqualTo(AccessState.READ_ONLY);
+            }
+            case RESUBSCRIBED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
+                assertThat(r.cancelAtPeriodEnd()).isFalse();
+                assertThat(r.complimentary()).isFalse();
+                assertThat(r.manualRestriction()).isFalse();
+                assertThat(r.mode()).as("E13 sets PAYSTACK, also from MANUAL").isEqualTo(BillingMode.PAYSTACK);
+                assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
+                assertThat(r.access()).isEqualTo(AccessState.FULL);
+                assertThat(r.graceEndsAt()).isNull();
+                assertThat(r.pendingPlanId()).isNull();
+            }
+            case PLAN_CHANGED -> {
+                assertThat(r.lifecycle()).isEqualTo(s.lifecycle());
+                assertThat(r.payment()).isEqualTo(s.payment());
+                assertThat(r.access()).isEqualTo(s.access());
+                assertThat(s.complimentary()).as("CHANGE_PLAN is excluded for a complimentary subscription").isFalse();
+            }
+            case ACCESS_RESTRICTED_MANUAL -> {
+                assertThat(r.access()).isEqualTo(AccessState.READ_ONLY);
+                assertThat(r.manualRestriction()).isTrue();
+                assertThat(r.lifecycle()).isEqualTo(s.lifecycle());
+            }
+            case ACCESS_RESTORED_MANUAL -> {
+                assertThat(r.manualRestriction()).isFalse();
+                assertThat(r.lifecycle()).isEqualTo(s.lifecycle());
+                if (s.lifecycle() == LifecycleStatus.PAST_DUE) {
+                    boolean inGrace = s.graceEndsAt() != null && NOW.isBefore(s.graceEndsAt());
+                    assertThat(r.access()).as("a billing restriction after grace stays").isEqualTo(inGrace ? AccessState.GRACE : AccessState.READ_ONLY);
+                } else {
+                    assertThat(r.access()).isEqualTo(AccessState.FULL);
+                }
+            }
+            case COMPLIMENTARY_GRANTED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
+                assertThat(r.complimentary()).isTrue();
+                assertThat(r.cancelAtPeriodEnd()).isFalse();
+                assertThat(r.payment()).isEqualTo(PaymentStatus.NONE);
+                assertThat(r.access()).isEqualTo(AccessState.FULL);
+                assertThat(r.manualRestriction()).isFalse();
+                assertThat(r.graceEndsAt()).isNull();
+                assertThat(r.pendingPlanId()).isNull();
+            }
+            case COMPLIMENTARY_ENDED -> {
+                assertThat(r.complimentary()).as("E17 writes complimentary=false").isFalse();
+                if (e.hasCard()) {
+                    assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
+                    assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
+                    assertThat(r.access()).isEqualTo(AccessState.FULL);
+                } else {
+                    assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.PAST_DUE);
+                    assertThat(r.payment()).isEqualTo(PaymentStatus.FAILED);
+                    assertThat(r.access()).isEqualTo(AccessState.GRACE);
+                    assertThat(r.pastDueReason()).isEqualTo("NO_CARD");
+                }
+            }
+            case TRIAL_EXTENDED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.TRIALING);
+                assertThat(r.payment()).isEqualTo(s.payment());
+                assertThat(r.access()).isEqualTo(s.access());
+            }
+            case CARD_ATTACHED -> {
+                assertThat(r.mode()).isEqualTo(BillingMode.PAYSTACK);
+                assertThat(r.lifecycle()).isEqualTo(s.lifecycle());
+                assertThat(r.access()).isEqualTo(s.access());
+                if (s.complimentary()) {
+                    assertThat(r.payment()).as("E19 keeps payment NONE while complimentary").isEqualTo(PaymentStatus.NONE);
+                } else if (s.payment() == PaymentStatus.NONE) {
+                    assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
+                } else {
+                    assertThat(r.payment()).isEqualTo(s.payment());
+                }
+            }
+            case TRIAL_NO_CARD_REACHED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.PAST_DUE);
+                assertThat(r.payment()).isEqualTo(PaymentStatus.FAILED);
+                assertThat(r.access()).isEqualTo(AccessState.GRACE);
+                assertThat(r.pastDueReason()).isEqualTo("NO_CARD");
+            }
+            case BRIDGE_ACTIVATED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
+                assertThat(r.mode()).isEqualTo(BillingMode.MANUAL);
+                assertThat(r.access()).isEqualTo(AccessState.FULL);
+            }
+            case BRIDGE_TRIAL_SET -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.TRIALING);
+                assertThat(r.mode()).isEqualTo(BillingMode.MANUAL);
+            }
+            default -> throw new AssertionError("no oracle for " + t);
+        }
+        assertThat(r.tenantId()).isEqualTo(s.tenantId());
+        assertDates(t, s, r, e);
+    }
+
+    /**
+     * The DATE effects of every transition (billing.md 3.2, 7.2, 6.2): which of period, next_billing_at, trial end, grace end and
+     * complimentary end a transition adopts, clears or leaves alone, plus the columns no transition may touch.
+     */
+    private static void assertDates(BillingEventType t, SubState s, SubState r, BillingEvent e) {
+        boolean hasPeriod = e.periodStart() != null;
+        Instant expPeriodStart = s.periodStart();
+        Instant expPeriodEnd = s.periodEnd();
+        Instant expNext = s.nextBillingAt();
+        Instant expTrial = s.trialEndsAt();
+        Instant expGrace = s.graceEndsAt();
+        Instant expUntil = s.complimentaryUntil();
+        switch (t) {
+            case TRIAL_CHARGE_SUCCEEDED, RENEWAL_SUCCEEDED, PAYMENT_SETTLED -> {
+                if (hasPeriod) {
+                    expPeriodStart = e.periodStart();
+                    expPeriodEnd = e.periodEnd();
+                }
+                expNext = e.nextBillingAt() != null ? e.nextBillingAt() : (e.periodEnd() != null ? e.periodEnd() : s.nextBillingAt());
+                if (t == BillingEventType.PAYMENT_SETTLED) {
+                    expGrace = null; // E8 clears the grace
+                }
+            }
+            case CHARGE_FAILED -> {
+                expGrace = e.graceEndsAt() != null ? e.graceEndsAt() : s.graceEndsAt();
+                expNext = e.nextBillingAt() != null ? e.nextBillingAt() : s.nextBillingAt();
+            }
+            case RETRY_FAILED -> expNext = e.nextBillingAt() != null ? e.nextBillingAt() : s.nextBillingAt();
+            case GRACE_EXPIRED, CANCEL_EFFECTIVE, TERM_ENDED, BRIDGE_ACTIVATED, BRIDGE_CANCELED -> {
+                if (r.lifecycle() == LifecycleStatus.PAST_DUE) {
+                    expGrace = s.graceEndsAt(); // E7 without the flag keeps the grace
+                } else {
+                    expGrace = null;
+                }
+                if (t == BillingEventType.BRIDGE_ACTIVATED) {
+                    expNext = null;
+                }
+                if (r.lifecycle().ended()) {
+                    expUntil = null;
+                    expNext = null; // nothing is billed any more
+                }
+            }
+            case RESUBSCRIBED -> {
+                expPeriodStart = e.periodStart();
+                expPeriodEnd = e.periodEnd();
+                expNext = e.nextBillingAt();
+                expGrace = null;
+                expUntil = null;
+            }
+            case COMPLIMENTARY_GRANTED -> {
+                expGrace = null;
+                expNext = null;
+                expUntil = e.complimentaryUntil();
+            }
+            case COMPLIMENTARY_ENDED -> {
+                expUntil = null;
+                if (e.hasCard()) {
+                    expPeriodStart = e.periodStart() != null ? e.periodStart() : e.now();
+                    expPeriodEnd = e.periodEnd();
+                    expNext = e.nextBillingAt() != null ? e.nextBillingAt() : e.now();
+                    expGrace = null;
+                } else {
+                    expGrace = e.graceEndsAt();
+                    expNext = null;
+                }
+            }
+            case TRIAL_EXTENDED -> expTrial = e.trialEndsAt() != null ? e.trialEndsAt() : s.trialEndsAt();
+            case BRIDGE_TRIAL_SET -> {
+                expTrial = e.trialEndsAt() != null ? e.trialEndsAt() : s.trialEndsAt();
+                expGrace = null;
+                expNext = null;
+            }
+            case TRIAL_NO_CARD_REACHED -> {
+                expGrace = e.graceEndsAt();
+                expNext = null;
+            }
+            default -> {
+                // E3, E9, E10, E14, E15, E19: no date moves
+            }
+        }
+        String ctx = t + " from " + describe(s);
+        assertThat(r.periodStart()).as(ctx + " periodStart").isEqualTo(expPeriodStart);
+        assertThat(r.periodEnd()).as(ctx + " periodEnd").isEqualTo(expPeriodEnd);
+        assertThat(r.nextBillingAt()).as(ctx + " nextBillingAt").isEqualTo(expNext);
+        assertThat(r.trialEndsAt()).as(ctx + " trialEndsAt").isEqualTo(expTrial);
+        assertThat(r.graceEndsAt()).as(ctx + " graceEndsAt").isEqualTo(expGrace);
+        assertThat(r.complimentaryUntil()).as(ctx + " complimentaryUntil").isEqualTo(expUntil);
+        // columns no transition may touch
+        boolean e14 = t == BillingEventType.PLAN_CHANGED && e.planId() != null;
+        assertThat(r.planId()).as(ctx + " planId (only E14 moves it)").isEqualTo(e14 ? e.planId() : s.planId());
+        assertThat(r.interval()).as(ctx + " interval").isEqualTo(e14 && e.interval() != null ? e.interval() : s.interval());
+        assertThat(r.lockedPricePesewas()).as(ctx + " locked price").isEqualTo(e14 && e.lockedPricePesewas() != null ? e.lockedPricePesewas() : s.lockedPricePesewas());
+        assertThat(r.environment()).isEqualTo(s.environment());
+        assertThat(r.authorizationReference()).isEqualTo(s.authorizationReference());
+        assertThat(r.changeSequence()).isEqualTo(s.changeSequence());
+        boolean clears = (t == BillingEventType.COMPLIMENTARY_GRANTED || t == BillingEventType.CANCEL_EFFECTIVE || t == BillingEventType.RESUBSCRIBED
+                || t == BillingEventType.GRACE_EXPIRED || t == BillingEventType.TERM_ENDED || t == BillingEventType.BRIDGE_ACTIVATED
+                || t == BillingEventType.BRIDGE_CANCELED || t == BillingEventType.BRIDGE_TRIAL_SET)
+                && !(t == BillingEventType.GRACE_EXPIRED && r.lifecycle() == LifecycleStatus.PAST_DUE);
+        if (!clears) {
+            assertThat(r.pendingPlanId()).as(ctx + " pendingPlanId").isEqualTo(s.pendingPlanId());
+            assertThat(r.pendingInterval()).as(ctx + " pendingInterval").isEqualTo(s.pendingInterval());
+            assertThat(r.pendingEffectiveAt()).as(ctx + " pendingEffectiveAt").isEqualTo(s.pendingEffectiveAt());
+        } else {
+            assertThat(r.pendingPlanId()).as(ctx + " a clearing transition clears the pending change").isNull();
+            assertThat(r.pendingInterval()).isNull();
+            assertThat(r.pendingEffectiveAt()).isNull();
+        }
+    }
+
+    /** The covered transitions: every contract row has an entry here and a date branch in {@link #assertDates}. */
+    private static final java.util.Set<String> COVERED_IDS = java.util.Set.of("E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11",
+            "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20");
+    /** SHA-256 of the 20 contract rows (E1..E20) the oracle was written against: a change of the table changes this and fails the test. */
+    private static final String CONTRACT_TABLE_DIGEST = "61ecf8d1fc32725343f623847d8ed8a380da20c22555f447c28ac99af6b298ee";
+
+    @Test
+    void theOracleCoversTheContractTable_aNewOrChangedTransitionFailsHere() throws Exception {
+        java.util.List<String> rows = new ArrayList<>();
+        for (String line : Files.readAllLines(Path.of("docs/api/billing.md"))) {
+            if (line.matches("^\\| E\\d+ \\| `.*")) {
+                rows.add(line.trim());
+            }
+        }
+        java.util.Set<String> ids = new java.util.TreeSet<>();
+        rows.forEach(r -> ids.add(r.substring(2, r.indexOf(' ', 2))));
+        assertThat(ids).as("transition ids of the contract table vs the oracle").containsExactlyInAnyOrderElementsOf(COVERED_IDS);
+        String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(String.join("\n", rows).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertThat(digest).as("the contract transition table changed: review the oracle (legality, targets, dates) and then update the digest")
+                .isEqualTo(CONTRACT_TABLE_DIGEST);
+    }
+
+    @Test
+    void e1StartsATrial_onlyFromNone_andNeverFromAnExistingState() {
+        BillingEvent e = BillingEvent.of(BillingEventType.TRIAL_STARTED, NOW).withPlan(7L, BillingInterval.MONTHLY).withEnvironment("TEST");
+        SubState s = SubscriptionTransitions.trialStarted(12, e);
+        assertThat(s.lifecycle()).isEqualTo(LifecycleStatus.TRIALING);
+        assertThat(s.payment()).isEqualTo(PaymentStatus.CURRENT);
+        assertThat(s.access()).isEqualTo(AccessState.FULL);
+        assertThat(s.mode()).isEqualTo(BillingMode.PAYSTACK);
+        assertThat(StateInvariants.valid(s)).isTrue();
+        for (SubState from : allLegalStates()) {
+            assertThatThrownBy(() -> SubscriptionTransitions.apply(from, e)).isInstanceOf(IllegalBillingTransitionException.class);
+        }
+        assertThatThrownBy(() -> SubscriptionTransitions.apply(null, BillingEvent.of(BillingEventType.RENEWAL_SUCCEEDED, NOW)))
+                .isInstanceOf(IllegalBillingTransitionException.class);
+    }
+}

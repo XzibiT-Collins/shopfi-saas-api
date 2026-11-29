@@ -303,12 +303,18 @@
       }
     },
     "TenantSummary": {
-      "description": "PlatformTenantSummary after PLAN-01: the PLAT-02 keys plus planName, subscriptionStatus and trialEndsAt. plan is now the plan code (still a string).",
+      "description": "PlatformTenantSummary after PLAN-01 and BILL-01b: the PLAT-02 keys plus planName, subscriptionStatus, trialEndsAt and the five billing keys. plan is now the plan code (still a string).",
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "slug", "displayName", "status", "plan", "planName", "subscriptionStatus", "trialEndsAt",
-        "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt"],
+        "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt", "billingStatus", "accessState", "paymentStatus",
+        "cardOnFile", "billingMode"],
       "properties": {
+        "billingStatus": { "enum": ["TRIALING", "ACTIVE", "PAST_DUE", "CANCELED", "EXPIRED"] },
+        "accessState": { "enum": ["FULL", "GRACE", "READ_ONLY"] },
+        "paymentStatus": { "enum": ["NONE", "CURRENT", "PENDING", "RETRYING", "FAILED"] },
+        "cardOnFile": { "type": "boolean" },
+        "billingMode": { "enum": ["PAYSTACK", "MANUAL"] },
         "id": { "type": "integer" },
         "slug": { "type": "string", "pattern": "^[a-z0-9-]{3,40}$" },
         "displayName": { "type": "string" },

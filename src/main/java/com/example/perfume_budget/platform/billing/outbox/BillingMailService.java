@@ -1,0 +1,62 @@
+package com.example.perfume_budget.platform.billing.outbox;
+
+import com.example.perfume_budget.notification.MailMessage;
+import com.example.perfume_budget.notification.MailTransport;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.thymeleaf.TemplateEngine;
+import org.thymeleaf.context.Context;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Renders and sends one billing notification through {@link MailTransport} (billing.md 16.1). Thymeleaf {@code th:text}
+ * only (everything is escaped); the subject is built from the kind with every control character stripped from variables, so
+ * a member-controlled value can never inject a header. The recipient address is passed in and never logged here.
+ */
+@Service
+public class BillingMailService {
+
+    private final MailTransport transport;
+    private final TemplateEngine templates;
+    private final String from;
+
+    public BillingMailService(MailTransport transport, TemplateEngine templates,
+                              @Value("${perfume.budget.admin.email:no-reply@localhost}") String from) {
+        this.transport = transport;
+        this.templates = templates;
+        this.from = from;
+    }
+
+    public void send(String kind, String to, Map<String, String> variables) {
+        Map<String, String> clean = new LinkedHashMap<>();
+        variables.forEach((k, v) -> clean.put(k, stripControl(v)));
+        String subject = subject(kind, clean.get("shopName"));
+        Context ctx = new Context();
+        ctx.setVariable("subject", subject);
+        ctx.setVariable("vars", clean);
+        transport.send(new MailMessage(from, to, subject, templates.process("billing-notification", ctx)));
+    }
+
+    static String subject(String kind, String shopName) {
+        String base = switch (kind) {
+            case "PAYMENT_SUCCEEDED" -> "Payment received";
+            case "PAYMENT_FAILED" -> "Payment failed";
+            case "ACCESS_RESTRICTED" -> "Your plan is now read-only";
+            case "ACCESS_RESTORED" -> "Access restored";
+            default -> "Subscription update (" + kind.toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ")";
+        };
+        return shopName == null || shopName.isBlank() ? base : base + " - " + shopName;
+    }
+
+    /** Removes every ISO control character (CR, LF, tabs, NUL ...) and the Unicode line / paragraph separators. */
+    static String stripControl(String s) {
+        if (s == null) {
+            return null;
+        }
+        StringBuilder b = new StringBuilder(s.length());
+        s.codePoints().filter(c -> !Character.isISOControl(c) && c != 0x2028 && c != 0x2029).forEach(b::appendCodePoint);
+        return b.toString();
+    }
+}

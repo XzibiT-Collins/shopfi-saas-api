@@ -41,6 +41,22 @@ public final class BillingErrors {
                 "The payment provider is not reachable right now. Try again shortly.", 5);
     }
 
+    /** 409 BILLING_MANAGED: the PLAN-01 bridge on a tenant billed through Paystack (billing.md 3.3). */
+    public static ApiCodeException billingManaged() {
+        return new ApiCodeException(HttpStatus.CONFLICT, "BILLING_MANAGED",
+                "This tenant is billed through Paystack; change it with the billing actions.");
+    }
+
+    /** 409 ACTION_NOT_ALLOWED (billing.md 17.3) for an admin action the state function refuses. */
+    public static ApiCodeException actionNotAllowed(String action, String lifecycleStatus, String accessState) {
+        java.util.Map<String, Object> extra = new java.util.LinkedHashMap<>();
+        extra.put("action", action);
+        extra.put("lifecycleStatus", lifecycleStatus);
+        extra.put("accessState", accessState);
+        return new ApiCodeException(HttpStatus.CONFLICT, "ACTION_NOT_ALLOWED",
+                "This action is not allowed for the subscription's current state.", extra);
+    }
+
     /** An environment that is neither {@code test} nor {@code live}. */
     public static ResourceNotFoundException unknownEnvironment() {
         return new ResourceNotFoundException("Not found");

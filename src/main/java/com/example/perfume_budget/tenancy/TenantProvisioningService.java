@@ -48,10 +48,14 @@ public class TenantProvisioningService {
     private final TenantSeeder tenantSeeder;
     private final TransactionTemplate masterTx;
     private final com.example.perfume_budget.platform.plan.repository.PlanRepository planRepository;
+    /** BILL-01b: the trial clock and the subscription row are written by the state service only. */
+    private final com.example.perfume_budget.platform.billing.state.SubscriptionStateService stateService;
 
     public TenantProvisioningService(TenantRepository tenantRepository, TenantSchemaMigrator migrator,
                                      TenantSeeder tenantSeeder, PlatformTransactionManager transactionManager,
-                                     com.example.perfume_budget.platform.plan.repository.PlanRepository planRepository) {
+                                     com.example.perfume_budget.platform.plan.repository.PlanRepository planRepository,
+                                     com.example.perfume_budget.platform.billing.state.SubscriptionStateService stateService) {
+        this.stateService = stateService;
         this.planRepository = planRepository;
         this.tenantRepository = tenantRepository;
         this.migrator = migrator;
@@ -117,7 +121,7 @@ public class TenantProvisioningService {
                 }
                 // PLAN-01: the trial starts when provisioning FIRST completes; set only while null (Security L5), so a
                 // reprovision or a re-approve never resets it. Same transaction as the move to ACTIVE.
-                tenantRepository.startTrialIfUnset(tenantId);
+                stateService.startTrialIfUnset(tenantId);
             });
             log.info("Provisioned tenant {}", v.slug());
             return new ProvisioningResult(tenantId, v.slug(), v.schemaName(), TenantStatus.ACTIVE);

@@ -5,7 +5,7 @@ import com.example.perfume_budget.platform.enums.SubscriptionStatus;
 import java.time.Instant;
 
 /**
- * The cached part of a tenant's subscription ({@code plans:v1:tenant:{tenantId}}): plan id, stored status, trial end and
+ * The cached part of a tenant's subscription ({@code plans:v2:tenant:{tenantId}}): plan id, stored status, trial end and
  * (BILL-01c) the billing projection {@code accessState} / {@code billingManaged}. {@code readOnly} is deliberately NOT
  * here: it is computed per request against the {@code Clock} (plans.md 15.1 item 7).
  */

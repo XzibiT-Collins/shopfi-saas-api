@@ -34,9 +34,9 @@ class EntitlementCacheIntegrationTest extends AbstractEntitlementIntegrationTest
 
         assertPassedTheGate(quote(growth), "growth before");
         assertPassedTheGate(quote(scale), "scale before");
-        assertThat(store.values).containsKeys("plans:v1:tenant:" + growth.id(), "plans:v1:tenant:" + scale.id(),
-                "plans:v1:entitlements:2", "plans:v1:entitlements:3");
-        assertThat(store.values.keySet()).allMatch(k -> k.startsWith("plans:v1:") && !k.contains("p2-cache"));
+        assertThat(store.values).containsKeys("plans:v2:tenant:" + growth.id(), "plans:v2:tenant:" + scale.id(),
+                "plans:v2:entitlements:2", "plans:v2:entitlements:3");
+        assertThat(store.values.keySet()).allMatch(k -> k.startsWith("plans:v2:") && !k.contains("p2-cache"));
 
         // behind the cache's back (SQL, no event): the cached grant is still served -> the cache is really in use
         exec("UPDATE master.plan_entitlements SET enabled = false WHERE plan_id = 2 AND feature_key = 'WALK_IN_POS'");
@@ -51,7 +51,7 @@ class EntitlementCacheIntegrationTest extends AbstractEntitlementIntegrationTest
         MockHttpServletResponse m = asAdmin(put(PLANS + "/matrix"), "{\"plans\":[{\"id\":2,\"version\":" + version(2)
                 + ",\"entitlements\":[{\"featureKey\":\"WALK_IN_POS\",\"enabled\":false}]}]}");
         assertThat(m.getStatus()).as(m.getContentAsString()).isEqualTo(200);
-        assertThat(store.values).doesNotContainKey("plans:v1:entitlements:2");
+        assertThat(store.values).doesNotContainKey("plans:v2:entitlements:2");
         assert402(quote(growth), "PLAN_UPGRADE_REQUIRED", PlanFeature.WALK_IN_POS, "NOT_IN_PLAN", "growth after");
         assertThat(body(quote(growth)).at("/data/requiredPlans").toString()).isEqualTo("[\"SCALE\"]");
         assertPassedTheGate(quote(scale), "scale after");
@@ -63,7 +63,7 @@ class EntitlementCacheIntegrationTest extends AbstractEntitlementIntegrationTest
         setPlan(scale, TestPlans.SCALE_ID, "TRIALING", null);
         store.mode = InMemoryEntitlementStore.Mode.ON;
         assertPassedTheGate(quote(scale), "before");
-        assertThat(store.values).containsKey("plans:v1:tenant:" + scale.id());
+        assertThat(store.values).containsKey("plans:v2:tenant:" + scale.id());
 
         MockHttpServletResponse c = asAdmin(put("/api/v1/platform/tenants/p2-cache-s/plan"), "{\"subscriptionStatus\":\"CANCELED\"}");
         assertThat(c.getStatus()).as(c.getContentAsString()).isEqualTo(200);
@@ -89,8 +89,8 @@ class EntitlementCacheIntegrationTest extends AbstractEntitlementIntegrationTest
             assert402(quote(a), "PLAN_UPGRADE_REQUIRED", PlanFeature.WALK_IN_POS, "NOT_IN_PLAN", "a " + i);
             assertPassedTheGate(quote(b), "b " + i);
         }
-        assertThat(store.values.get("plans:v1:tenant:" + a.id())).contains("\"tenantId\":" + a.id()).contains("\"planId\":1");
-        assertThat(store.values.get("plans:v1:tenant:" + b.id())).contains("\"tenantId\":" + b.id()).contains("\"planId\":3");
+        assertThat(store.values.get("plans:v2:tenant:" + a.id())).contains("\"tenantId\":" + a.id()).contains("\"planId\":1");
+        assertThat(store.values.get("plans:v2:tenant:" + b.id())).contains("\"tenantId\":" + b.id()).contains("\"planId\":3");
     }
 
     @Test

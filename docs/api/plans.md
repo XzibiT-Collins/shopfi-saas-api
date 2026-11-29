@@ -1204,6 +1204,11 @@ evicts the tenant's cached plan/status (PLAN-02 AC1): the change is effective on
     "plan": "SCALE",
     "planName": "Scale",
     "subscriptionStatus": "TRIALING",
+    "billingStatus": "TRIALING",
+    "accessState": "FULL",
+    "paymentStatus": "NONE",
+    "cardOnFile": false,
+    "billingMode": "MANUAL",
     "trialEndsAt": "2026-12-11T09:30:00Z",
     "ownerEmail": "owner@acme.example",
     "customDomain": null,
@@ -2426,7 +2431,7 @@ on a tenant request and an eviction fired from a platform request would hit diff
 60 minutes, so a removed feature, a `CANCELED` status or a lowered limit would stay granted for an hour.
 
 1. A **dedicated** cache (its own `CacheManager` or `RedisTemplate`), **not** `TenantAwareCacheManager`.
-2. Fixed master keys, keyed by immutable ids: e.g. `plans:v1:entitlements:{planId}` and `plans:v1:tenant:{tenantId}`
+2. Fixed master keys, keyed by immutable ids: e.g. `plans:v2:entitlements:{planId}` and `plans:v2:tenant:{tenantId}`
    (tenant -> plan id, status, `trialEndsAt`). Never keyed by slug (slugs can be reused after a purge).
 3. Values serialised as **JSON** (no JDK serialization, no default typing).
 4. **TTL at most 60 s** as a backstop.
@@ -2437,7 +2442,7 @@ on a tenant request and an eviction fired from a platform request would hit diff
    against the `Clock`.
 
 8. **Generation guard (BILL-01c; closes the former "60 s write-back window").** Every cache key has a generation counter
-   (`plans:v1:gen:tenant:{tenantId}`, `plans:v1:gen:entitlements:{planId}`). A loader reads the generation BEFORE it reads the
+   (`plans:v2:gen:tenant:{tenantId}`, `plans:v2:gen:entitlements:{planId}`). A loader reads the generation BEFORE it reads the
    database and stores its value only while the generation is unchanged (an atomic compare-and-set in the store, a Lua script
    on Redis); every eviction increments the generation and deletes the key in one atomic step. A request that read the
    database before a committed change therefore can never write the old value back after the eviction (it still answers
@@ -2451,10 +2456,10 @@ on a tenant request and an eviction fired from a platform request would hit diff
    rejects commands at once while disconnected, so a Redis outage never holds a request thread for the client's default
    60 s per command. A Redis outage still reads the database (one failed command per lookup) and never grants by default.
    **Deployment assumptions of the guard:** a standalone Redis (the Lua scripts touch a key and its generation key together;
-   under Redis Cluster they would need a common hash tag such as `plans:v1:{tenant:7}` and `plans:v1:gen:{tenant:7}`), and a
+   under Redis Cluster they would need a common hash tag such as `plans:v2:{tenant:7}` and `plans:v2:gen:{tenant:7}`), and a
    `maxmemory-policy` of `noeviction` (a policy that may drop keys could drop a generation counter early and reopen the
    write-back window).
-10. **Cached value.** `plans:v1:tenant:{tenantId}` also holds `accessState` (`FULL`, `GRACE`, `READ_ONLY`) and
+10. **Cached value.** `plans:v2:tenant:{tenantId}` also holds `accessState` (`FULL`, `GRACE`, `READ_ONLY`) and
     `billingManaged` from the billing projection ([billing.md](billing.md) section 17.4). `readOnly` is still computed per
     request: `accessState == READ_ONLY`, or (not `billingManaged` and the rule of section 13: `CANCELED`, or `TRIALING` at or
     after `trialEndsAt`). Until billing manages a tenant the values are `FULL` / `false` and section 13 is unchanged.

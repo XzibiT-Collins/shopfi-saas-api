@@ -1,0 +1,519 @@
+-- BILL-01b: subscription state, immutable billing ledger, webhook events, reconciliation, billing audit, outbox
+-- (docs/api/billing.md sections 3, 6.7, 10.2, 12, 13, 17.5, 21). Billing is MASTER data keyed by the immutable tenant id.
+-- There is deliberately NO foreign key to master.tenants on the ledger tables: a tenant purge must never delete (or be
+-- blocked by) ledger rows, so every ledger row also keeps a snapshot of the tenant slug / owner e-mail at write time.
+
+-- ------------------------------------------------------------------------------------------------ tenants projection
+ALTER TABLE tenants
+    ADD COLUMN access_state     VARCHAR(10) NOT NULL DEFAULT 'FULL',
+    ADD COLUMN billing_managed  BOOLEAN     NOT NULL DEFAULT FALSE;
+
+ALTER TABLE tenants
+    ADD CONSTRAINT ck_tenants_access_state CHECK (access_state IN ('FULL', 'GRACE', 'READ_ONLY'));
+
+-- ------------------------------------------------------------------------------------------------ tenant_subscriptions
+-- The authority for the three state fields (billing.md 3). Written only by SubscriptionStateService. The CHECKs are the
+-- invariants of 3.1 (second line of defence behind the pure function).
+CREATE TABLE tenant_subscriptions
+(
+    tenant_id                BIGINT                   NOT NULL,
+    plan_id                  BIGINT                   NOT NULL,
+    billing_interval         VARCHAR(7)               NOT NULL DEFAULT 'MONTHLY',
+    lifecycle_status         VARCHAR(10)              NOT NULL,
+    cancel_at_period_end     BOOLEAN                  NOT NULL DEFAULT FALSE,
+    complimentary            BOOLEAN                  NOT NULL DEFAULT FALSE,
+    complimentary_until      TIMESTAMP WITH TIME ZONE,
+    payment_status           VARCHAR(10)              NOT NULL,
+    access_state             VARCHAR(10)              NOT NULL,
+    billing_mode             VARCHAR(8)               NOT NULL,
+    manual_restriction       BOOLEAN                  NOT NULL DEFAULT FALSE,
+    past_due_reason          VARCHAR(20),
+    environment              VARCHAR(4),
+    period_start             TIMESTAMP WITH TIME ZONE,
+    period_end               TIMESTAMP WITH TIME ZONE,
+    trial_ends_at            TIMESTAMP WITH TIME ZONE,
+    locked_price_pesewas     BIGINT,
+    pending_plan_id          BIGINT,
+    pending_interval         VARCHAR(7),
+    pending_effective_at     TIMESTAMP WITH TIME ZONE,
+    change_sequence          INTEGER                  NOT NULL DEFAULT 0,
+    grace_ends_at            TIMESTAMP WITH TIME ZONE,
+    next_billing_at          TIMESTAMP WITH TIME ZONE,
+    authorization_reference  VARCHAR(64),
+    version                  INTEGER                  NOT NULL DEFAULT 0,
+    created_at               TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    updated_at               TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    CONSTRAINT pk_tenant_subscriptions PRIMARY KEY (tenant_id),
+    CONSTRAINT ck_tsub_interval CHECK (billing_interval IN ('MONTHLY', 'ANNUAL')),
+    CONSTRAINT ck_tsub_lifecycle CHECK (lifecycle_status IN ('TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'EXPIRED')),
+    CONSTRAINT ck_tsub_payment CHECK (payment_status IN ('NONE', 'CURRENT', 'PENDING', 'RETRYING', 'FAILED')),
+    CONSTRAINT ck_tsub_access CHECK (access_state IN ('FULL', 'GRACE', 'READ_ONLY')),
+    CONSTRAINT ck_tsub_mode CHECK (billing_mode IN ('PAYSTACK', 'MANUAL')),
+    CONSTRAINT ck_tsub_env CHECK (environment IS NULL OR environment IN ('TEST', 'LIVE')),
+    CONSTRAINT ck_tsub_reason CHECK (past_due_reason IS NULL OR past_due_reason IN ('NO_CARD', 'CHARGE_FAILED')),
+    -- 3.1 invariants
+    CONSTRAINT ck_tsub_inv1_grace CHECK (access_state <> 'GRACE' OR lifecycle_status = 'PAST_DUE'),
+    CONSTRAINT ck_tsub_inv1_ended CHECK (lifecycle_status NOT IN ('CANCELED', 'EXPIRED')
+        OR (access_state = 'READ_ONLY' AND payment_status = 'NONE')),
+    CONSTRAINT ck_tsub_inv2_comp CHECK (NOT complimentary OR (lifecycle_status = 'ACTIVE' AND payment_status = 'NONE'
+        AND access_state = 'FULL' AND NOT cancel_at_period_end)),
+    CONSTRAINT ck_tsub_inv3_past_due CHECK (lifecycle_status <> 'PAST_DUE' OR payment_status IN ('RETRYING', 'FAILED', 'PENDING')),
+    CONSTRAINT ck_tsub_inv3_trial CHECK (lifecycle_status <> 'TRIALING' OR payment_status IN ('CURRENT', 'NONE', 'PENDING')),
+    CONSTRAINT ck_tsub_inv4_cancel CHECK (NOT cancel_at_period_end OR lifecycle_status IN ('TRIALING', 'ACTIVE', 'PAST_DUE')),
+    CONSTRAINT ck_tsub_version CHECK (version >= 0)
+);
+
+CREATE INDEX idx_tsub_due ON tenant_subscriptions (next_billing_at) WHERE billing_mode = 'PAYSTACK';
+
+-- ------------------------------------------------------------------------------------------------ billing_authorizations
+-- Shape only (BILL-02/03 write it; 9.5.1 lifecycle). The code is AES-GCM ciphertext, never returned or logged.
+CREATE TABLE billing_authorizations
+(
+    id                           BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    tenant_id                    BIGINT                                  NOT NULL,
+    environment                  VARCHAR(4)                              NOT NULL,
+    authorization_code_encrypted TEXT,
+    reusable                     BOOLEAN                                 NOT NULL,
+    channel                      VARCHAR(20)                             NOT NULL,
+    card_brand                   VARCHAR(30),
+    last4                        VARCHAR(4),
+    exp_month                    VARCHAR(2),
+    exp_year                     VARCHAR(4),
+    bank                         VARCHAR(80),
+    -- ONLY a keyed hash (HMAC-SHA256, hex) of Paystack's card signature may be stored, never the plaintext fingerprint
+    -- (it identifies a physical card across tenants). The HMAC key is its own secret (startup refuses the dev default) and
+    -- the column is set to NULL when the authorization is deactivated (billing.md 9.5.1, 21 item 35).
+    signature_hmac               VARCHAR(64),
+    is_default                   BOOLEAN                                 NOT NULL DEFAULT FALSE,
+    status                       VARCHAR(12)                             NOT NULL DEFAULT 'ACTIVE',
+    created_at                   TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    updated_at                   TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    CONSTRAINT pk_billing_authorizations PRIMARY KEY (id),
+    CONSTRAINT ck_bauth_env CHECK (environment IN ('TEST', 'LIVE')),
+    CONSTRAINT ck_bauth_status CHECK (status IN ('ACTIVE', 'REPLACED', 'EXPIRED', 'DEACTIVATED')),
+    CONSTRAINT ck_bauth_sig_hmac CHECK (signature_hmac IS NULL OR signature_hmac ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT ck_bauth_deactivated_clears CHECK (status <> 'DEACTIVATED' OR (authorization_code_encrypted IS NULL AND signature_hmac IS NULL))
+);
+
+CREATE FUNCTION billing_authorizations_guard() RETURNS trigger AS
+$$
+BEGIN
+    IF OLD.status = 'DEACTIVATED' AND NEW.status <> 'DEACTIVATED' THEN
+        RAISE EXCEPTION 'billing_authorizations: DEACTIVATED is terminal';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_billing_authorizations_guard
+    BEFORE UPDATE ON billing_authorizations
+    FOR EACH ROW EXECUTE FUNCTION billing_authorizations_guard();
+
+CREATE UNIQUE INDEX uq_bauth_default ON billing_authorizations (tenant_id, environment) WHERE is_default AND status = 'ACTIVE';
+
+-- ------------------------------------------------------------------------------------------------ billing_payments
+CREATE TABLE billing_payments
+(
+    id                      BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    tenant_id               BIGINT                                  NOT NULL,
+    tenant_slug             VARCHAR(40)                             NOT NULL,
+    tenant_owner_email      VARCHAR(255)                            NOT NULL,
+    environment             VARCHAR(4)                              NOT NULL,
+    reference               VARCHAR(100)                            NOT NULL,
+    purpose                 VARCHAR(20)                             NOT NULL,
+    amount_pesewas          BIGINT                                  NOT NULL,
+    currency                VARCHAR(3)                              NOT NULL DEFAULT 'GHS',
+    status                  VARCHAR(10)                             NOT NULL DEFAULT 'INITIATED',
+    attempt_no              INTEGER                                 NOT NULL DEFAULT 1,
+    period_start            TIMESTAMP WITH TIME ZONE,
+    period_end              TIMESTAMP WITH TIME ZONE,
+    paystack_transaction_id BIGINT,
+    customer_email          VARCHAR(255)                            NOT NULL,
+    paid_at                 TIMESTAMP WITH TIME ZONE,
+    verified_at             TIMESTAMP WITH TIME ZONE,
+    fees_pesewas            BIGINT,
+    failure_code            VARCHAR(30),
+    flagged                 BOOLEAN                                 NOT NULL DEFAULT FALSE,
+    flag_reason             VARCHAR(30),
+    created_at              TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    updated_at              TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    CONSTRAINT pk_billing_payments PRIMARY KEY (id),
+    CONSTRAINT ck_bpay_env CHECK (environment IN ('TEST', 'LIVE')),
+    CONSTRAINT ck_bpay_purpose CHECK (purpose IN ('TRIAL_CONVERSION', 'RENEWAL', 'UPGRADE', 'RETRY', 'CARD_VERIFY', 'MANUAL')),
+    CONSTRAINT ck_bpay_amount CHECK (amount_pesewas > 0),
+    CONSTRAINT ck_bpay_currency CHECK (currency = 'GHS'),
+    CONSTRAINT ck_bpay_status CHECK (status IN ('INITIATED', 'PENDING', 'SUCCESS', 'FAILED', 'ABANDONED')),
+    CONSTRAINT ck_bpay_attempt CHECK (attempt_no >= 1),
+    CONSTRAINT ck_bpay_prefix CHECK (reference LIKE 'sub-%'),
+    -- the period a charge pays is fixed when the row is inserted (before the Paystack call): both bounds, always together
+    CONSTRAINT ck_bpay_period_pair CHECK ((period_start IS NULL) = (period_end IS NULL)),
+    CONSTRAINT ck_bpay_period_order CHECK (period_start IS NULL OR period_end > period_start),
+    CONSTRAINT ck_bpay_charge_period CHECK (purpose NOT IN ('TRIAL_CONVERSION', 'RENEWAL', 'RETRY') OR period_start IS NOT NULL),
+    CONSTRAINT ck_bpay_flag_pair CHECK (flagged = (flag_reason IS NOT NULL))
+);
+
+-- reference unique PER ENVIRONMENT (test and live data never mix)
+CREATE UNIQUE INDEX uq_bpay_reference ON billing_payments (environment, reference);
+-- at most ONE payment of a subscription in flight (S4, invariant 5); card verification holds belong to a signup, not to a subscription
+CREATE UNIQUE INDEX uq_bpay_one_in_flight ON billing_payments (tenant_id)
+    WHERE status IN ('INITIATED', 'PENDING') AND purpose <> 'CARD_VERIFY';
+CREATE INDEX idx_bpay_tenant ON billing_payments (tenant_id, id DESC);
+CREATE INDEX idx_bpay_stuck ON billing_payments (created_at) WHERE status IN ('INITIATED', 'PENDING');
+
+CREATE FUNCTION billing_payments_guard() RETURNS trigger AS
+$$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'billing_payments rows are never deleted';
+    END IF;
+    IF NEW.tenant_id <> OLD.tenant_id OR NEW.reference <> OLD.reference OR NEW.environment <> OLD.environment
+        OR NEW.amount_pesewas <> OLD.amount_pesewas OR NEW.currency <> OLD.currency OR NEW.purpose <> OLD.purpose
+        OR NEW.customer_email <> OLD.customer_email OR NEW.tenant_slug <> OLD.tenant_slug THEN
+        RAISE EXCEPTION 'billing_payments: tenant, reference, environment, amount, currency, purpose and customer never change';
+    END IF;
+    IF NEW.status <> OLD.status AND NOT (
+        (OLD.status = 'INITIATED' AND NEW.status IN ('PENDING', 'SUCCESS', 'FAILED', 'ABANDONED'))
+        OR (OLD.status = 'PENDING' AND NEW.status IN ('SUCCESS', 'FAILED', 'ABANDONED'))
+        OR (OLD.status IN ('FAILED', 'ABANDONED') AND NEW.status = 'SUCCESS')) THEN
+        RAISE EXCEPTION 'billing_payments: status moves only forward (% -> % refused)', OLD.status, NEW.status;
+    END IF;
+    IF (OLD.period_start IS NOT NULL AND NEW.period_start IS DISTINCT FROM OLD.period_start)
+        OR (OLD.period_end IS NOT NULL AND NEW.period_end IS DISTINCT FROM OLD.period_end)
+        OR NEW.attempt_no <> OLD.attempt_no THEN
+        RAISE EXCEPTION 'billing_payments: the billing period (once set) and the attempt number never change';
+    END IF;
+    IF OLD.status NOT IN ('INITIATED', 'PENDING')
+        AND ((OLD.period_start IS NULL AND NEW.period_start IS NOT NULL) OR (OLD.period_end IS NULL AND NEW.period_end IS NOT NULL)) THEN
+        RAISE EXCEPTION 'billing_payments: a period can only be set while the payment is in flight';
+    END IF;
+    IF OLD.flagged AND (NOT NEW.flagged OR NEW.flag_reason IS DISTINCT FROM OLD.flag_reason) THEN
+        RAISE EXCEPTION 'billing_payments: a flag is set once and never cleared or changed';
+    END IF;
+    IF OLD.status = 'SUCCESS' AND (NEW.paid_at IS DISTINCT FROM OLD.paid_at OR NEW.paystack_transaction_id IS DISTINCT FROM OLD.paystack_transaction_id) THEN
+        RAISE EXCEPTION 'billing_payments: a SUCCESS row is terminal';
+    END IF;
+    NEW.updated_at = now();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_billing_payments_guard
+    BEFORE UPDATE OR DELETE ON billing_payments
+    FOR EACH ROW EXECUTE FUNCTION billing_payments_guard();
+
+-- ------------------------------------------------------------------------------------------------ billing_adjustments
+CREATE TABLE billing_adjustments
+(
+    id             BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    tenant_id      BIGINT                                  NOT NULL,
+    payment_id     BIGINT,
+    refund_id      BIGINT,
+    type           VARCHAR(20)                             NOT NULL,
+    amount_pesewas BIGINT                                  NOT NULL,
+    currency       VARCHAR(3)                              NOT NULL DEFAULT 'GHS',
+    reason         VARCHAR(500),
+    actor_type     VARCHAR(20)                             NOT NULL,
+    actor_id       BIGINT,
+    actor_email    VARCHAR(255),
+    created_at     TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    CONSTRAINT pk_billing_adjustments PRIMARY KEY (id),
+    CONSTRAINT ck_badj_type CHECK (type IN ('REFUND', 'CREDIT', 'REVERSAL', 'MANUAL_ADJUSTMENT')),
+    CONSTRAINT ck_badj_currency CHECK (currency = 'GHS'),
+    CONSTRAINT ck_badj_amount CHECK (amount_pesewas <> 0),
+    CONSTRAINT fk_badj_payment FOREIGN KEY (payment_id) REFERENCES billing_payments (id)
+);
+
+-- a refund request produces ONE adjustment
+CREATE UNIQUE INDEX uq_badj_refund ON billing_adjustments (refund_id) WHERE refund_id IS NOT NULL;
+
+-- ------------------------------------------------------------------------------------------------ billing_refunds
+CREATE TABLE billing_refunds
+(
+    id                  BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    tenant_id           BIGINT                                  NOT NULL,
+    payment_id          BIGINT                                  NOT NULL,
+    environment         VARCHAR(4)                              NOT NULL,
+    refund_key          VARCHAR(80)                             NOT NULL,
+    amount_pesewas      BIGINT                                  NOT NULL,
+    status              VARCHAR(10)                             NOT NULL DEFAULT 'PENDING',
+    reason              VARCHAR(500),
+    paystack_refund_id  BIGINT,
+    flagged             BOOLEAN                                 NOT NULL DEFAULT FALSE,
+    requested_by_id     BIGINT,
+    requested_by_email  VARCHAR(255),
+    created_at          TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    completed_at        TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT pk_billing_refunds PRIMARY KEY (id),
+    CONSTRAINT ck_brefund_env CHECK (environment IN ('TEST', 'LIVE')),
+    CONSTRAINT ck_brefund_status CHECK (status IN ('PENDING', 'COMPLETED', 'FAILED')),
+    CONSTRAINT ck_brefund_amount CHECK (amount_pesewas > 0),
+    CONSTRAINT uq_brefund_key UNIQUE (refund_key),
+    CONSTRAINT fk_brefund_payment FOREIGN KEY (payment_id) REFERENCES billing_payments (id)
+);
+
+ALTER TABLE billing_adjustments
+    ADD CONSTRAINT fk_badj_refund FOREIGN KEY (refund_id) REFERENCES billing_refunds (id);
+
+-- a refund request: key, amount, payment, environment and tenant never change; PENDING moves to COMPLETED or FAILED only
+CREATE FUNCTION billing_refunds_guard() RETURNS trigger AS
+$$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'billing_refunds rows are never deleted';
+    END IF;
+    IF NEW.refund_key <> OLD.refund_key OR NEW.amount_pesewas <> OLD.amount_pesewas OR NEW.payment_id <> OLD.payment_id
+        OR NEW.environment <> OLD.environment OR NEW.tenant_id <> OLD.tenant_id THEN
+        RAISE EXCEPTION 'billing_refunds: key, amount, payment, environment and tenant never change';
+    END IF;
+    IF OLD.status <> 'PENDING' AND NEW.paystack_refund_id IS DISTINCT FROM OLD.paystack_refund_id THEN
+        RAISE EXCEPTION 'billing_refunds: the Paystack refund id is fixed once the request is settled';
+    END IF;
+    IF NEW.status <> OLD.status AND NOT (OLD.status = 'PENDING' AND NEW.status IN ('COMPLETED', 'FAILED')) THEN
+        RAISE EXCEPTION 'billing_refunds: status moves only PENDING -> COMPLETED or FAILED (% -> % refused)', OLD.status, NEW.status;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_billing_refunds_guard
+    BEFORE UPDATE OR DELETE ON billing_refunds
+    FOR EACH ROW EXECUTE FUNCTION billing_refunds_guard();
+
+-- ------------------------------------------------------------------------------------------------ immutability triggers
+CREATE FUNCTION billing_append_only() RETURNS trigger AS
+$$
+BEGIN
+    RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_billing_adjustments_append_only
+    BEFORE UPDATE OR DELETE ON billing_adjustments
+    FOR EACH ROW EXECUTE FUNCTION billing_append_only();
+CREATE TRIGGER trg_billing_refunds_no_truncate
+    BEFORE TRUNCATE ON billing_refunds
+    FOR EACH STATEMENT EXECUTE FUNCTION billing_append_only();
+CREATE TRIGGER trg_billing_adjustments_no_truncate
+    BEFORE TRUNCATE ON billing_adjustments
+    FOR EACH STATEMENT EXECUTE FUNCTION billing_append_only();
+
+-- ------------------------------------------------------------------------------------------------ documents and numbering
+CREATE TABLE billing_document_counters
+(
+    type       VARCHAR(12) NOT NULL,
+    year       INTEGER     NOT NULL,
+    next_value BIGINT      NOT NULL DEFAULT 1,
+    CONSTRAINT pk_billing_document_counters PRIMARY KEY (type, year),
+    CONSTRAINT ck_bdc_type CHECK (type IN ('INVOICE', 'RECEIPT', 'CREDIT_NOTE')),
+    CONSTRAINT ck_bdc_value CHECK (next_value >= 1)
+);
+
+CREATE TABLE billing_documents
+(
+    id                  BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    type                VARCHAR(12)                             NOT NULL,
+    number              VARCHAR(80)                             NOT NULL,
+    tenant_id           BIGINT                                  NOT NULL,
+    payment_id          BIGINT,
+    adjustment_id       BIGINT,
+    issued_at           TIMESTAMP WITH TIME ZONE                NOT NULL,
+    period_start        TIMESTAMP WITH TIME ZONE,
+    period_end          TIMESTAMP WITH TIME ZONE,
+    plan_code           VARCHAR(40),
+    plan_name           VARCHAR(120),
+    line_items          JSONB                                   NOT NULL DEFAULT '[]'::jsonb,
+    net_pesewas         BIGINT                                  NOT NULL,
+    tax_pesewas         BIGINT                                  NOT NULL DEFAULT 0,
+    total_pesewas       BIGINT                                  NOT NULL,
+    tax_rate_bps        INTEGER,
+    tax_inclusive       BOOLEAN                                 NOT NULL DEFAULT TRUE,
+    currency            VARCHAR(3)                              NOT NULL DEFAULT 'GHS',
+    business_snapshot   JSONB                                   NOT NULL DEFAULT '{}'::jsonb,
+    member_snapshot     JSONB                                   NOT NULL DEFAULT '{}'::jsonb,
+    created_at          TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    CONSTRAINT pk_billing_documents PRIMARY KEY (id),
+    CONSTRAINT ck_bdoc_type CHECK (type IN ('INVOICE', 'RECEIPT', 'CREDIT_NOTE')),
+    CONSTRAINT ck_bdoc_currency CHECK (currency = 'GHS'),
+    CONSTRAINT uq_bdoc_number UNIQUE (number),
+    CONSTRAINT fk_bdoc_payment FOREIGN KEY (payment_id) REFERENCES billing_payments (id),
+    CONSTRAINT fk_bdoc_adjustment FOREIGN KEY (adjustment_id) REFERENCES billing_adjustments (id),
+    CONSTRAINT ck_bdoc_subject CHECK ((type = 'CREDIT_NOTE' AND adjustment_id IS NOT NULL)
+        OR (type <> 'CREDIT_NOTE' AND payment_id IS NOT NULL))
+);
+
+-- one invoice and one receipt per successful payment, one credit note per adjustment
+CREATE UNIQUE INDEX uq_bdoc_payment_type ON billing_documents (payment_id, type) WHERE payment_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_bdoc_adjustment ON billing_documents (adjustment_id) WHERE adjustment_id IS NOT NULL;
+
+CREATE TRIGGER trg_billing_documents_append_only
+    BEFORE UPDATE OR DELETE ON billing_documents
+    FOR EACH ROW EXECUTE FUNCTION billing_append_only();
+CREATE TRIGGER trg_billing_documents_no_truncate
+    BEFORE TRUNCATE ON billing_documents
+    FOR EACH STATEMENT EXECUTE FUNCTION billing_append_only();
+
+-- ------------------------------------------------------------------------------------------------ billing_audit_log
+CREATE TABLE billing_audit_log
+(
+    id           BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    occurred_at  TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    actor_type   VARCHAR(16)                             NOT NULL,
+    actor_id     BIGINT,
+    actor_email  VARCHAR(255),
+    tenant_id    BIGINT,
+    tenant_slug  VARCHAR(40),
+    action       VARCHAR(48)                             NOT NULL,
+    reference    VARCHAR(100),
+    reason       VARCHAR(500),
+    before_state JSONB,
+    after_state  JSONB,
+    CONSTRAINT pk_billing_audit_log PRIMARY KEY (id),
+    CONSTRAINT ck_baudit_actor CHECK (actor_type IN ('SYSTEM', 'WEBHOOK', 'MEMBER', 'PLATFORM_ADMIN')),
+    CONSTRAINT ck_baudit_action CHECK (action ~ '^[A-Z][A-Z0-9_]*$')
+);
+
+CREATE INDEX idx_baudit_tenant ON billing_audit_log (tenant_id, id DESC);
+CREATE INDEX idx_baudit_action ON billing_audit_log (action, id DESC);
+CREATE INDEX idx_baudit_time ON billing_audit_log (id DESC);
+
+CREATE TRIGGER trg_billing_audit_log_append_only
+    BEFORE UPDATE OR DELETE ON billing_audit_log
+    FOR EACH ROW EXECUTE FUNCTION billing_append_only();
+CREATE TRIGGER trg_billing_audit_log_no_truncate
+    BEFORE TRUNCATE ON billing_audit_log
+    FOR EACH STATEMENT EXECUTE FUNCTION billing_append_only();
+
+-- ------------------------------------------------------------------------------------------------ webhook events
+CREATE TABLE billing_webhook_events
+(
+    id            BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    environment   VARCHAR(4)                              NOT NULL,
+    dedupe_key    VARCHAR(64)                             NOT NULL,
+    event_type    VARCHAR(60)                             NOT NULL,
+    reference     VARCHAR(100),
+    body_hash     VARCHAR(64)                             NOT NULL,
+    payload       TEXT                                    NOT NULL,
+    status        VARCHAR(10)                             NOT NULL DEFAULT 'RECEIVED',
+    attempts      INTEGER                                 NOT NULL DEFAULT 0,
+    failure_class VARCHAR(24),
+    next_attempt_at TIMESTAMP WITH TIME ZONE              NOT NULL DEFAULT now(),
+    received_at   TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    processed_at  TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT pk_billing_webhook_events PRIMARY KEY (id),
+    CONSTRAINT ck_bwe_env CHECK (environment IN ('TEST', 'LIVE')),
+    CONSTRAINT ck_bwe_status CHECK (status IN ('RECEIVED', 'PROCESSING', 'PROCESSED', 'IGNORED', 'FAILED')),
+    CONSTRAINT ck_bwe_class CHECK (failure_class IS NULL OR failure_class IN
+        ('VERIFY_MISMATCH', 'UNKNOWN_REFERENCE', 'PROVIDER_UNAVAILABLE', 'INTERNAL', 'POISON')),
+    CONSTRAINT uq_bwe_dedupe UNIQUE (environment, dedupe_key)
+);
+
+CREATE INDEX idx_bwe_queue ON billing_webhook_events (next_attempt_at) WHERE status IN ('RECEIVED', 'PROCESSING');
+CREATE INDEX idx_bwe_list ON billing_webhook_events (id DESC);
+
+-- ------------------------------------------------------------------------------------------------ reconciliation
+CREATE TABLE billing_reconciliation_runs
+(
+    id          BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    kind        VARCHAR(12)                             NOT NULL,
+    environment VARCHAR(4)                              NOT NULL,
+    trigger     VARCHAR(10)                             NOT NULL,
+    started_at  TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    finished_at TIMESTAMP WITH TIME ZONE,
+    status      VARCHAR(10)                             NOT NULL DEFAULT 'RUNNING',
+    checked     INTEGER                                 NOT NULL DEFAULT 0,
+    healed      INTEGER                                 NOT NULL DEFAULT 0,
+    findings    INTEGER                                 NOT NULL DEFAULT 0,
+    CONSTRAINT pk_billing_reconciliation_runs PRIMARY KEY (id),
+    CONSTRAINT ck_brr_kind CHECK (kind IN ('INCREMENTAL', 'FULL')),
+    CONSTRAINT ck_brr_env CHECK (environment IN ('TEST', 'LIVE')),
+    CONSTRAINT ck_brr_trigger CHECK (trigger IN ('SCHEDULE', 'MANUAL')),
+    CONSTRAINT ck_brr_status CHECK (status IN ('RUNNING', 'OK', 'FAILED'))
+);
+
+CREATE UNIQUE INDEX uq_brr_one_running ON billing_reconciliation_runs (environment) WHERE status = 'RUNNING';
+
+CREATE TABLE billing_reconciliation_findings
+(
+    id            BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    type          VARCHAR(16)                             NOT NULL,
+    status        VARCHAR(8)                              NOT NULL DEFAULT 'OPEN',
+    environment   VARCHAR(4)                              NOT NULL,
+    reference     VARCHAR(100)                            NOT NULL,
+    finding_key   VARCHAR(120)                            NOT NULL,
+    tenant_id     BIGINT,
+    tenant_slug   VARCHAR(40),
+    local_status  VARCHAR(12),
+    local_amount  BIGINT,
+    remote_status VARCHAR(24),
+    remote_amount BIGINT,
+    detected_at   TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    run_id        BIGINT,
+    resolved_at   TIMESTAMP WITH TIME ZONE,
+    resolved_by   VARCHAR(255),
+    resolution    VARCHAR(500),
+    CONSTRAINT pk_billing_reconciliation_findings PRIMARY KEY (id),
+    CONSTRAINT ck_brf_type CHECK (type IN ('MISSING_LOCAL', 'AMOUNT_MISMATCH', 'STATUS_MISMATCH', 'ORPHAN_REFUND')),
+    CONSTRAINT ck_brf_status CHECK (status IN ('OPEN', 'RESOLVED')),
+    CONSTRAINT ck_brf_env CHECK (environment IN ('TEST', 'LIVE')),
+    -- a resolved finding is not raised again for the same reference and state
+    CONSTRAINT uq_brf_finding_key UNIQUE (environment, type, reference, finding_key)
+);
+
+CREATE INDEX idx_brf_list ON billing_reconciliation_findings (id DESC);
+
+-- ------------------------------------------------------------------------------------------------ master outbox (notifications)
+CREATE TABLE billing_outbox
+(
+    id              BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+    kind            VARCHAR(40)                             NOT NULL,
+    dedupe_key      VARCHAR(120)                            NOT NULL,
+    tenant_id       BIGINT                                  NOT NULL,
+    payload         JSONB                                   NOT NULL DEFAULT '{}'::jsonb,
+    status          VARCHAR(8)                              NOT NULL DEFAULT 'PENDING',
+    attempts        INTEGER                                 NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    created_at      TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
+    sent_at         TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT pk_billing_outbox PRIMARY KEY (id),
+    CONSTRAINT ck_bout_status CHECK (status IN ('PENDING', 'SENDING', 'DONE', 'FAILED')),
+    CONSTRAINT uq_bout_kind_dedupe UNIQUE (kind, dedupe_key)
+);
+
+CREATE INDEX idx_bout_queue ON billing_outbox (next_attempt_at) WHERE status IN ('PENDING', 'SENDING');
+
+-- ------------------------------------------------------------------------------------------------ platform health state
+-- ONE row: the last health the console was told (BILLING_PAUSED / BILLING_RESUMED audit rows are written on a change).
+CREATE TABLE billing_health_state
+(
+    id         SMALLINT                 NOT NULL DEFAULT 1,
+    paused     BOOLEAN                  NOT NULL DEFAULT FALSE,
+    reason     VARCHAR(24),
+    since      TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT pk_billing_health_state PRIMARY KEY (id),
+    CONSTRAINT ck_bhs_single CHECK (id = 1)
+);
+
+INSERT INTO billing_health_state (id) VALUES (1);
+
+-- ------------------------------------------------------------------------------------------------ backfill (O4, O22)
+-- Every existing tenant becomes a MANUAL subscription mirroring its legacy projection (billing.md 7.12). The tenants
+-- projection columns keep their defaults (access_state FULL, billing_managed FALSE): the pre-billing trial rule still applies.
+INSERT INTO tenant_subscriptions (tenant_id, plan_id, lifecycle_status, payment_status, access_state, billing_mode, trial_ends_at)
+SELECT t.id, t.plan_id, CASE t.subscription_status WHEN 'CANCELED' THEN 'CANCELED' WHEN 'ACTIVE' THEN 'ACTIVE' ELSE 'TRIALING' END,
+       'NONE', CASE t.subscription_status WHEN 'CANCELED' THEN 'READ_ONLY' ELSE 'FULL' END, 'MANUAL', t.trial_ends_at
+FROM tenants t
+WHERE t.subscription_status IN ('TRIALING', 'ACTIVE', 'CANCELED');
+
+-- a PAST_DUE legacy value (never set by any code path) is mapped to ACTIVE manual so the invariants hold
+INSERT INTO tenant_subscriptions (tenant_id, plan_id, lifecycle_status, payment_status, access_state, billing_mode, trial_ends_at)
+SELECT t.id, t.plan_id, 'ACTIVE', 'NONE', 'FULL', 'MANUAL', t.trial_ends_at
+FROM tenants t
+WHERE t.subscription_status = 'PAST_DUE';
+
+-- the legacy projection of those rows is made consistent with their (ACTIVE) subscription
+UPDATE tenants t SET subscription_status = 'ACTIVE'
+WHERE t.subscription_status = 'PAST_DUE';
+
+UPDATE tenants t SET access_state = 'READ_ONLY'
+FROM tenant_subscriptions s
+WHERE s.tenant_id = t.id AND s.lifecycle_status = 'CANCELED';

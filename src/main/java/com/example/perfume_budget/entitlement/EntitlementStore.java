@@ -15,9 +15,9 @@ import java.util.Collection;
  */
 public interface EntitlementStore {
 
-    /** The generation counter's key for a cache key: {@code plans:v1:tenant:7} -> {@code plans:v1:gen:tenant:7}. */
+    /** The generation counter's key for a cache key: {@code plans:v2:tenant:7} -> {@code plans:v2:gen:tenant:7}. */
     static String generationKey(String key) {
-        String prefix = "plans:v1:";
+        String prefix = "plans:v2:";
         return prefix + "gen:" + (key.startsWith(prefix) ? key.substring(prefix.length()) : key);
     }
 

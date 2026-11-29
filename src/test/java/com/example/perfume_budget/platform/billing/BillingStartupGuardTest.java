@@ -141,4 +141,12 @@ class BillingStartupGuardTest {
         assertThat(p.webhookUrl(BillingEnvironment.LIVE)).isEqualTo("https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/live");
         assertThat(BillingStartupGuard.problems(false, GOOD_KEY, "", p)).isEmpty();
     }
+
+    @Test
+    void theCardFingerprintHmacKeyMayNotBeTheDevDefault_outsideDevAndTest() {
+        MockEnvironment e = env("prod", GOOD_KEY).withProperty("billing.card-fingerprint.key", BillingStartupGuard.DEV_DEFAULT_KEY);
+        assertThatThrownBy(() -> start(e)).hasMessageContaining("billing.card-fingerprint.key").hasMessageContaining("development default");
+        start(env("prod", GOOD_KEY)); // not configured yet (BILL-02): fine
+        start(env("dev", GOOD_KEY).withProperty("billing.card-fingerprint.key", BillingStartupGuard.DEV_DEFAULT_KEY));
+    }
 }

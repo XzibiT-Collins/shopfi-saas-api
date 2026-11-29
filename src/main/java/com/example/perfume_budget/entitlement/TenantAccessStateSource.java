@@ -2,8 +2,8 @@ package com.example.perfume_budget.entitlement;
 
 /**
  * Read side of the billing projection behind the entitlement cache (BILL-01c). BILL-01b implements it over the
- * {@code tenants.access_state} / {@code billing_managed} columns its migration adds; until then
- * {@link #PRE_BILLING} (FULL, not billing managed) is used, which keeps the pre-billing rule of plans.md 13 untouched.
+ * {@code tenants.access_state} / {@code billing_managed} columns its migration adds
+ * ({@link TenantsProjectionAccessStateSource}); the bean is MANDATORY (there is no default: a missing source must fail startup).
  * Called only on a cache miss, with the tenant's immutable id.
  */
 public interface TenantAccessStateSource {
@@ -15,8 +15,6 @@ public interface TenantAccessStateSource {
     }
 
     Projection PRE_BILLING_PROJECTION = new Projection(AccessState.FULL, false);
-
-    TenantAccessStateSource PRE_BILLING = tenantId -> PRE_BILLING_PROJECTION;
 
     Projection load(long tenantId);
 }

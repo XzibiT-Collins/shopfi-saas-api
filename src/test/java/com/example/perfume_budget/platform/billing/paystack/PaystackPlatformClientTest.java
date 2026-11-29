@@ -334,6 +334,53 @@ class PaystackPlatformClientTest {
     }
 
     @Test
+    void fetchRefundAndListRefunds_readTheRefundAsPaystackHoldsIt_includingOurMerchantNote() {
+        fake.seedTransaction("sub-t-5-tc-0-1", 39900, "owner@acme.example", "success");
+        long id = fake.createRefundAtPaystack("sub-t-5-tc-0-1", 10000, "sub-rf-t-1", "processed");
+        PaystackPlatformClient c = newClient(props(fake.baseUrl(), fake.checkoutPrefix(), 400, 2), Optional.of(SECRET));
+        fake.acceptSecret(SECRET);
+        var fetched = c.fetchRefund(BillingEnvironment.TEST, String.valueOf(id));
+        assertThat(fetched).isInstanceOf(PaystackResult.Ok.class);
+        var r = ((PaystackResult.Ok<com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult>) fetched).value();
+        assertThat(r.id()).isEqualTo(id);
+        assertThat(r.status()).isEqualTo("processed");
+        assertThat(r.amountPesewas()).isEqualTo(10000);
+        assertThat(r.currency()).isEqualTo("GHS");
+        assertThat(r.transactionReference()).isEqualTo("sub-t-5-tc-0-1");
+        assertThat(r.merchantNote()).isEqualTo("sub-rf-t-1");
+        assertThat(c.fetchRefund(BillingEnvironment.TEST, "999999")).isEqualTo(new PaystackResult.Rejected<>(404));
+        var listed = c.listRefunds(BillingEnvironment.TEST, null, null, 50, 1);
+        assertThat(((PaystackResult.Ok<java.util.List<com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult>>) listed).value())
+                .extracting(x -> x.id()).containsExactly(id);
+    }
+
+    @Test
+    void the403InvalidKeyRuleMatchesPaystacksExactMessage_trimmedAndCaseInsensitive_neverContains() {
+        for (String message : new String[]{"Invalid key", "  invalid KEY  ", "INVALID KEY"}) {
+            com.sun.net.httpserver.HttpServer s = rawServer(403, "{\"status\":false,\"message\":\"" + message + "\"}");
+            try {
+                rejected.clear();
+                PaystackPlatformClient c = newClient(props("http://127.0.0.1:" + s.getAddress().getPort(), fake.checkoutPrefix(), 400, 2), Optional.of(SECRET));
+                assertThat(c.verify(BillingEnvironment.TEST, "sub-t-1-tc-0-1")).as(message).isInstanceOf(PaystackResult.KeyRejected.class);
+            } finally {
+                s.stop(0);
+            }
+        }
+        // a message that merely CONTAINS the words is an ordinary 403 and must not pause billing for every tenant
+        for (String message : new String[]{"Invalid key for this resource", "This is not an invalid key problem", "invalid keys", "Invalid"}) {
+            com.sun.net.httpserver.HttpServer s = rawServer(403, "{\"status\":false,\"message\":\"" + message + "\"}");
+            try {
+                rejected.clear();
+                PaystackPlatformClient c = newClient(props("http://127.0.0.1:" + s.getAddress().getPort(), fake.checkoutPrefix(), 400, 2), Optional.of(SECRET));
+                assertThat(c.verify(BillingEnvironment.TEST, "sub-t-1-tc-0-1")).as(message).isEqualTo(new PaystackResult.Rejected<Transaction>(403));
+                assertThat(rejected).as(message).isEmpty();
+            } finally {
+                s.stop(0);
+            }
+        }
+    }
+
+    @Test
     void noPublicMethodOfTheClientIsTestOnly() {
         for (java.lang.reflect.Method m : PaystackPlatformClient.class.getDeclaredMethods()) {
             if (m.getName().toLowerCase().contains("fortest") || m.getName().toLowerCase().contains("test")) {
