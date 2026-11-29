@@ -130,6 +130,7 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
         for (String status : List.of("FAILED", "PENDING", "ABANDONED", "INITIATED")) {
             long p = payment(tenantId, slug, ownerEmail(), ref("rn", 20 + List.of("FAILED", "PENDING", "ABANDONED", "INITIATED").indexOf(status), 1), "RENEWAL", 5000, status, null, null);
             assertThat(issue(p)).as(status).isEmpty();
+            exec("UPDATE master.billing_payments SET status = 'FAILED' WHERE id = ? AND status IN ('INITIATED', 'PENDING')", p);
         }
         long hold = payment(tenantId, slug, ownerEmail(), "sub-card-t-abcdefghijklmnopqrstuvwx", "CARD_VERIFY", 100, "SUCCESS", null, null);
         assertThat(issue(hold)).isEmpty();
@@ -309,7 +310,7 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
         assertThat(string("SELECT member_snapshot->>'ownerEmail' FROM master.billing_documents WHERE id = ?", id)).isEqualTo(ownerEmail());
         assertThat(string("SELECT member_snapshot->>'shopName' FROM master.billing_documents WHERE id = ?", id)).isEqualTo("billdoc");
         assertThat(string("SELECT member_snapshot->>'ownerName' FROM master.billing_documents WHERE id = ?", id)).isEqualTo("billdoc admin");
-        assertThat(string("SELECT jsonb_exists(member_snapshot, 'billingAddress') FROM master.billing_documents WHERE id = ?", id)).isEqualTo("false");
+        assertThat(string("SELECT jsonb_exists(member_snapshot, 'billingAddress') FROM master.billing_documents WHERE id = ?", id)).isEqualTo("f");
     }
 
     @Test
@@ -330,8 +331,8 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
         long b = successPayment(ref("rn", 2, 1), "RENEWAL", 39900);
         issue(b);
         assertThat(string("SELECT coalesce(tax_rate_bps::text, 'null') || '/' || tax_pesewas FROM master.billing_documents WHERE id = ?", documentId(b, "INVOICE"))).isEqualTo("null/0");
-        assertThat(string("SELECT jsonb_exists(business_snapshot, 'name') FROM master.billing_documents WHERE id = ?", documentId(b, "INVOICE"))).isEqualTo("false");
-        assertThat(string("SELECT jsonb_exists(business_snapshot, 'tin') FROM master.billing_documents WHERE id = ?", documentId(b, "INVOICE"))).isEqualTo("false");
+        assertThat(string("SELECT jsonb_exists(business_snapshot, 'name') FROM master.billing_documents WHERE id = ?", documentId(b, "INVOICE"))).isEqualTo("f");
+        assertThat(string("SELECT jsonb_exists(business_snapshot, 'tin') FROM master.billing_documents WHERE id = ?", documentId(b, "INVOICE"))).isEqualTo("f");
         assertThat(string("SELECT business_snapshot->>'address' FROM master.billing_documents WHERE id = ?", documentId(b, "INVOICE"))).isEqualTo("1 Example Street, Accra");
     }
 

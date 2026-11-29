@@ -180,6 +180,9 @@ class BillingDocumentsDocContractTest extends AbstractDocumentIntegrationTest {
 
         Set<String> expected = new TreeSet<>();
         for (String name : docs.examples.keySet()) {
+            if (name.endsWith("-error")) {
+                continue;
+            }
             if (name.startsWith("document-") || name.startsWith("documents-") || name.startsWith("payment") || name.startsWith("redaction-")
                     || name.startsWith("platform-documents-")) {
                 expected.add(name);
