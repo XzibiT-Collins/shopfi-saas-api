@@ -142,6 +142,23 @@ public class SubscriptionStateService {
         persist(before, next, BillingEventType.TRIAL_EXTENDED, BillingActor.SYSTEM, null, "trial clock started", "TRIAL_STARTED");
     }
 
+    /** The five billing keys of the platform tenant summary for a page of tenants (one query); tenants without a row are absent. */
+    @Transactional(readOnly = true)
+    public Map<Long, com.example.perfume_budget.platform.dto.PlatformTenantSummary.BillingFields> billingFields(java.util.Collection<Long> tenantIds) {
+        Map<Long, com.example.perfume_budget.platform.dto.PlatformTenantSummary.BillingFields> out = new java.util.HashMap<>();
+        if (tenantIds.isEmpty()) {
+            return out;
+        }
+        String in = tenantIds.stream().map(x -> "?").collect(java.util.stream.Collectors.joining(","));
+        jdbc.query("SELECT s.tenant_id, s.lifecycle_status, s.access_state, s.payment_status, s.billing_mode, EXISTS (SELECT 1 FROM "
+                + "master.billing_authorizations a WHERE a.tenant_id = s.tenant_id AND a.status = 'ACTIVE' AND a.is_default) "
+                + "FROM master.tenant_subscriptions s WHERE s.tenant_id IN (" + in + ")", rs -> {
+            out.put(rs.getLong(1), new com.example.perfume_budget.platform.dto.PlatformTenantSummary.BillingFields(rs.getString(2),
+                    rs.getString(3), rs.getString(4), rs.getBoolean(6), rs.getString(5)));
+        }, tenantIds.toArray());
+        return out;
+    }
+
     @Transactional(readOnly = true)
     public java.util.Optional<SubState> find(long tenantId) {
         return repository.find(tenantId);

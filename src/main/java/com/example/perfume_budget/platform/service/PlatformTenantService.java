@@ -614,7 +614,9 @@ public class PlatformTenantService {
     private PlatformTenantSummary summary(Tenant t) {
         Plan plan = planRepository.findById(t.getPlanId())
                 .orElseThrow(() -> new IllegalStateException("tenant plan row missing"));
-        return PlatformTenantSummary.from(t, plan);
+        var billing = stateService.billingFields(List.of(t.getId())).get(t.getId());
+        return PlatformTenantSummary.from(t, plan, billing != null ? billing
+                : PlatformTenantSummary.BillingFields.legacy(t, clock.instant()));
     }
 
     /** One plan query per page, not per row. */
@@ -622,7 +624,9 @@ public class PlatformTenantService {
         Map<Long, Plan> byId = new java.util.HashMap<>();
         planRepository.findAllById(page.stream().map(Tenant::getPlanId).distinct().toList())
                 .forEach(p -> byId.put(p.getId(), p));
-        return page.stream().map(t -> PlatformTenantSummary.from(t, byId.get(t.getPlanId()))).toList();
+        var billing = stateService.billingFields(page.stream().map(Tenant::getId).toList());
+        return page.stream().map(t -> PlatformTenantSummary.from(t, byId.get(t.getPlanId()), billing.get(t.getId()) != null
+                ? billing.get(t.getId()) : PlatformTenantSummary.BillingFields.legacy(t, clock.instant()))).toList();
     }
 
     // ------------------------------------------------------------------------------------------ plan (PLAN-01)
