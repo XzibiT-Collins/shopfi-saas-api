@@ -9,7 +9,7 @@ function, also used for the WebSocket handshake and the OAuth2 subdomain parsing
 
 | Path | Allowed origins | Credentials | Notes |
 |---|---|---|---|
-| `/api/v1/platform/onboarding/**` (public signup wizard) | `platform.cors.allowed-origins` plus the hosts in `tenant.platform-domains` (apex) | NO (`credentials: 'omit'`) | methods GET, POST, OPTIONS; headers Content-Type, Accept |
+| `/api/v1/platform/onboarding/**` (public signup wizard) | `platform.cors.allowed-origins` plus the hosts in `tenant.platform-domains` (apex) | NO (`credentials: 'omit'`) | methods GET, POST, OPTIONS; headers Content-Type, Accept, X-Card-Setup-Token (BILL-02: the card step sends its single-use token only in this header); Retry-After and ETag are exposed |
 | `/api/v1/platform/**` (everything else under platform) | ONLY `platform.cors.allowed-origins` | yes | Tenant origins and `cors.allowed-origins` are never accepted here |
 | everything else (tenant API, `/ws/**`, ...) | static list (c), active tenant subdomain (a), active tenant custom domain (b) | yes | exposes `ETag`, `Retry-After` |
 

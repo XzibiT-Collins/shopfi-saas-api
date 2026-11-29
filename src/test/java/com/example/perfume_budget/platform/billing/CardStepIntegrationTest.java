@@ -267,7 +267,7 @@ class CardStepIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(call(post(ONB + "/resend").with(ip("10.5.1.1")).contentType("application/json")
                 .content("{\"slug\":\"" + s.slug() + "\",\"email\":\"" + s.email() + "\"}")).getStatus()).isEqualTo(202);
         assertThat(initialize(s.slug(), old).getStatus()).as("the old token died with the new code").isEqualTo(404);
-        JsonNode v = body(verifyOtp(s, OtpCapture.OTPS.get(s.email()))).get("data");
+        JsonNode v = body(verifyOtp(s, knownOtp(s.slug()))).get("data");
         String fresh = v.get("cardSetupToken").asText();
         assertThat(fresh).isNotEqualTo(old);
         assertThat(initialize(s.slug(), fresh).getStatus()).isEqualTo(200);
@@ -313,6 +313,19 @@ class CardStepIntegrationTest extends AbstractCardIntegrationTest {
         setting("cardRequiredAtSignup", true);
         setting("billingEnabled", false);
         assertThat(body(call(get(PUBLIC))).at("/data/cardRequired").asBoolean()).isFalse();
+    }
+
+    @Test
+    void theCardEndpoints_areNeverPlanGated_noTenantContext_no402_evenForACanceledPlan() throws Exception {
+        Signup s = newSignup();
+        String token = signupAndVerify(s).get("cardSetupToken").asText();
+        exec("UPDATE master.tenants SET subscription_status = 'CANCELED', access_state = 'READ_ONLY' WHERE slug = ?", s.slug());
+        MockHttpServletResponse i = initialize(s.slug(), token);
+        assertThat(i.getStatus()).isEqualTo(200);
+        fake.completeCheckout(body(i).at("/data/reference").asText(), FakeCard.SUCCESS);
+        MockHttpServletResponse c = callback(body(i).at("/data/reference").asText(), token);
+        assertThat(c.getStatus()).as(c.getContentAsString()).isEqualTo(200);
+        assertThat(call(get(ONB + "/status").param("slug", s.slug())).getStatus()).isNotEqualTo(402);
     }
 
     @Test

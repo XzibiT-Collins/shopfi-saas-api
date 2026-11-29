@@ -42,14 +42,14 @@ class CardStepLimitsIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(Long.parseLong(third.getHeader("Retry-After"))).isBetween(1L, 86400L);
         // a resend gives a fresh token: the cap is per e-mail, not per token
         call(post(ONB + "/resend").with(ip("10.4.1.1")).contentType("application/json").content("{\"slug\":\"" + s.slug() + "\",\"email\":\"" + s.email() + "\"}"));
-        String t2 = body(verifyOtp(s, OtpCapture.OTPS.get(s.email()))).at("/data/cardSetupToken").asText();
+        String t2 = body(verifyOtp(s, knownOtp(s.slug()))).at("/data/cardSetupToken").asText();
         assertThat(initialize(s.slug(), t2).getStatus()).isEqualTo(429);
         // another e-mail is unaffected
         Signup other = newSignup();
         assertThat(initialize(other.slug(), tokenFor(other)).getStatus()).isEqualTo(200);
         billingClock.advanceSeconds(86400 + 1); // the next UTC day (the token expiry also passed: a new verify)
         call(post(ONB + "/resend").with(ip("10.4.1.2")).contentType("application/json").content("{\"slug\":\"" + s.slug() + "\",\"email\":\"" + s.email() + "\"}"));
-        String t3 = body(verifyOtp(s, OtpCapture.OTPS.get(s.email()))).at("/data/cardSetupToken").asText();
+        String t3 = body(verifyOtp(s, knownOtp(s.slug()))).at("/data/cardSetupToken").asText();
         assertThat(initialize(s.slug(), t3).getStatus()).isEqualTo(200);
     }
 
@@ -102,7 +102,7 @@ class CardStepLimitsIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(string("SELECT reason FROM master.billing_audit_log WHERE action = 'CARD_SETUP_RESUMED'")).contains("test campaign");
         assertThat(string("SELECT actor_email FROM master.billing_audit_log WHERE action = 'CARD_SETUP_RESUMED'")).isEqualTo(admin.getEmail());
         // the declines before the resume no longer count: one more decline does not re-trip it
-        assertThat(verifyOtp(late, OtpCapture.OTPS.get(late.email())).getStatus()).isEqualTo(202);
+        assertThat(verifyOtp(late, knownOtp(late.slug())).getStatus()).isEqualTo(202);
         Signup s = newSignup();
         String t = tokenFor(s);
         callback(checkout(s, t, FakeCard.DECLINED), t);

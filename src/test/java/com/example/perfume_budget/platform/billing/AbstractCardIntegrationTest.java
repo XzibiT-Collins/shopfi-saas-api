@@ -1,20 +1,14 @@
 package com.example.perfume_budget.platform.billing;
 
-import com.example.perfume_budget.events.UserRegistrationEvent;
 import com.example.perfume_budget.platform.billing.fake.FakeCard;
 import com.example.perfume_budget.platform.plan.AbstractPlansIntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.event.EventListener;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,7 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * Harness of the BILL-02 tests: the real signup (OTP captured at the e-mail event) against the fake Paystack with billing ON,
  * so the card step, the hosted checkout, the callback, provisioning and the first subscription all run for real.
  */
-@Import({AbstractPlansIntegrationTest.EventCapture.class, AbstractCardIntegrationTest.OtpCapture.class})
+@Import(AbstractPlansIntegrationTest.EventCapture.class)
 @TestPropertySource(properties = {
         "onboarding.signup-ip.capacity=1000", "onboarding.signup-email.capacity=1000", "onboarding.verify-ip.capacity=1000",
         "onboarding.verify-email.capacity=1000", "onboarding.status-ip.capacity=100000", "onboarding.resend-ip.capacity=1000",
@@ -34,23 +28,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "billing.paystack.read-timeout-ms=700"
 })
 public abstract class AbstractCardIntegrationTest extends AbstractLedgerIntegrationTest {
-
-    @TestConfiguration
-    public static class OtpCapture {
-        static final Map<String, String> OTPS = new ConcurrentHashMap<>();
-
-        @Bean
-        OtpListener billingOtpListener() {
-            return new OtpListener();
-        }
-
-        static class OtpListener {
-            @EventListener
-            void on(UserRegistrationEvent e) {
-                OTPS.put(e.email(), e.otp());
-            }
-        }
-    }
 
     protected static final String PASSWORD = "Onb0ard!ng-pass";
     protected static final String TOKEN_HEADER = "X-Card-Setup-Token";
@@ -110,7 +87,25 @@ public abstract class AbstractCardIntegrationTest extends AbstractLedgerIntegrat
                 .content("{\"slug\":\"" + s.slug() + "\",\"displayName\":\"Shop " + s.slug() + "\",\"ownerEmail\":\"" + s.email()
                         + "\",\"ownerFullName\":\"Owner\",\"password\":\"" + PASSWORD + "\"}"));
         assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(201);
-        return OtpCapture.OTPS.get(s.email());
+        return knownOtp(s.slug());
+    }
+
+    /**
+     * Gives the signup a code the test knows (the stored OTP is a salted hash): "123456" with a 10 minute validity, exactly the
+     * salted SHA-256 the onboarding service stores. Called after every signup and resend.
+     */
+    protected String knownOtp(String slug) {
+        String salt = "testsalt" + N.incrementAndGet();
+        String hash;
+        try {
+            hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((salt + ":123456").getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        exec("UPDATE master.tenant_signups SET otp_salt = ?, otp_hash = ?, otp_expires_at = now() + interval '10 minutes', failed_attempts = 0, "
+                + "locked_until = NULL WHERE tenant_id = (SELECT id FROM master.tenants WHERE slug = ?)", salt, hash, slug);
+        return "123456";
     }
 
     protected MockHttpServletResponse verifyOtp(Signup s, String otp) throws Exception {
@@ -183,7 +178,7 @@ public abstract class AbstractCardIntegrationTest extends AbstractLedgerIntegrat
         var auth = new com.example.perfume_budget.platform.billing.paystack.PaystackModels.Authorization(code, "SIG_" + card.name(), card.brand,
                 card.last4, "12", "2030", "TEST BANK", "card", card.reusable);
         return new org.springframework.transaction.support.TransactionTemplate(cardTxm).execute(st ->
-                authorizations.storeDefault(tenant, BillingEnvironment.TEST, "sub-card-t-" + Long.toString(System.nanoTime(), 36).repeat(2).substring(0, 24).replace('_', 'x'), auth));
+                authorizations.storeDefault(tenant, BillingEnvironment.TEST, "sub-card-t-" + String.format("%24s", Long.toString(System.nanoTime(), 36)).replace(' ', 'x'), auth));
     }
 
     protected String sub(long tenant, String column) {

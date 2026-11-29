@@ -9,7 +9,7 @@ CREATE TABLE billing_card_setups
     tenant_id        BIGINT                   NOT NULL,
     token_hash       VARCHAR(64),
     token_expires_at TIMESTAMP WITH TIME ZONE,
-    status           VARCHAR(12)              NOT NULL DEFAULT 'AWAITING_CARD',
+    status           VARCHAR(16)              NOT NULL DEFAULT 'AWAITING_CARD',
     environment      VARCHAR(4)               NOT NULL,
     trial_eligible   BOOLEAN                  NOT NULL,
     trial_granted    BOOLEAN,

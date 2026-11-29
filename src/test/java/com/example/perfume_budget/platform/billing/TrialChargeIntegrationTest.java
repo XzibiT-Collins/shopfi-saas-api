@@ -49,6 +49,12 @@ class TrialChargeIntegrationTest extends AbstractCardIntegrationTest {
         exec("UPDATE master.tenants SET trial_ends_at = ?::timestamptz WHERE id = ?", ends.toString(), tenantId);
     }
 
+    /** The key ping of enableBilling aside, no charge, verify or refund went to Paystack. */
+    private void noMoneyCalls() {
+        assertThat(fake.requests().stream().filter(r -> r.path().startsWith("/transaction/charge_authorization") || r.path().startsWith("/transaction/verify")
+                || r.path().startsWith("/refund")).toList()).as("no money call at all").isEmpty();
+    }
+
     private String ref() {
         return "sub-t-" + tenantId + "-tc-0-1";
     }
@@ -132,9 +138,9 @@ class TrialChargeIntegrationTest extends AbstractCardIntegrationTest {
     void exclusiveTax_isAddedHalfUp_inIntegerPesewas() throws Exception {
         setting("taxRateBps", 1500);
         setting("taxInclusive", false);
+        trialing("PAYSTACK", trialEnds, 14905, false); // 14905 * 15% = 2235.75: HALF_UP is 2236 (a truncation would say 2235)
         run();
-        assertThat(scalar("SELECT amount_pesewas FROM master.billing_payments WHERE reference = ?", ref())).isEqualTo(PRICE + Math.round(PRICE * 0.15) + 0L);
-        assertThat(PRICE + (PRICE * 1500 + 5000) / 10000).isEqualTo(17135L);
+        assertThat(scalar("SELECT amount_pesewas FROM master.billing_payments WHERE reference = ?", ref())).isEqualTo(14905 + 2236);
     }
 
     @Test
@@ -164,7 +170,8 @@ class TrialChargeIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(fake.chargesCreated(ref())).isEqualTo(1);
         run();
         assertThat(fake.totalChargesCreated()).as("BILL-04 owns the retries; this round never charges again").isEqualTo(1);
-        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_FAILED' AND tenant_id = ?", tenantId)).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'PAYMENT_FAILED' AND tenant_id = ?", tenantId))
+                .as("the payment row and the state change: once each").isEqualTo(2);
     }
 
     @Test
@@ -277,7 +284,7 @@ class TrialChargeIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(subscriptionField("access_state")).isEqualTo("GRACE");
         assertThat(subscriptionField("billing_mode")).isEqualTo("MANUAL");
         assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("GRACE");
-        assertThat(fake.requests()).as("no Paystack call at all for a MANUAL tenant").isEmpty();
+        noMoneyCalls();
         assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ?", tenantId)).isZero();
         assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND kind IN ('TRIAL_ENDED','GRACE_STARTED')", tenantId)).isEqualTo(2);
         run();
@@ -291,7 +298,7 @@ class TrialChargeIntegrationTest extends AbstractCardIntegrationTest {
         run();
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("PAST_DUE");
         assertThat(subscriptionField("access_state")).as("grace is full access: nothing moves an existing tenant to READ_ONLY").isEqualTo("GRACE");
-        assertThat(fake.requests()).isEmpty();
+        noMoneyCalls();
     }
 
     @Test
@@ -303,7 +310,7 @@ class TrialChargeIntegrationTest extends AbstractCardIntegrationTest {
         putSubscription("CANCELED", "NONE", "READ_ONLY", "MANUAL");
         run();
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("CANCELED");
-        assertThat(fake.requests()).isEmpty();
+        noMoneyCalls();
     }
 
     @Test

@@ -300,6 +300,26 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(call(get(TENANT_PATH).header("Origin", APEX)).getStatus()).isEqualTo(403);
     }
 
+    @Test
+    void onboardingCardEndpoints_allowTheSetupTokenHeader_exposeRetryAfter_andStillRefuseEveryOtherHeaderAndTenantOrigin() throws Exception {
+        for (String origin : List.of(APEX, CONSOLE)) {
+            MockHttpServletResponse pf = preflight("/api/v1/platform/onboarding/card/initialize", origin, "POST", "Content-Type, X-Card-Setup-Token");
+            assertThat(pf.getStatus()).as(origin).isEqualTo(200);
+            assertThat(pf.getHeader("Access-Control-Allow-Headers")).contains("X-Card-Setup-Token");
+            assertThat(pf.getHeader("Access-Control-Allow-Credentials")).isNull();
+            assertNeverWildcard(pf);
+            MockHttpServletResponse cb = preflight("/api/v1/platform/onboarding/card/callback-verify", origin, "GET", "X-Card-Setup-Token");
+            assertThat(cb.getStatus()).isEqualTo(200);
+            MockHttpServletResponse r = call(get("/api/v1/platform/onboarding/card/callback-verify").param("reference", "sub-card-t-aaaaaaaaaaaaaaaaaaaaaaaa")
+                    .header("Origin", origin));
+            assertThat(r.getHeader("Access-Control-Allow-Origin")).isEqualTo(origin);
+            assertThat(r.getHeader("Access-Control-Expose-Headers")).contains("Retry-After");
+        }
+        assertThat(preflight("/api/v1/platform/onboarding/card/initialize", ACME, "POST", "X-Card-Setup-Token").getStatus()).isEqualTo(403);
+        assertThat(preflight("/api/v1/platform/onboarding/card/initialize", APEX, "POST", "If-Match").getStatus()).isEqualTo(403);
+        assertThat(preflight("/api/v1/platform/onboarding/card/initialize", APEX, "DELETE", null).getStatus()).isEqualTo(403);
+    }
+
     // ---- cache behaviour ---------------------------------------------------------------------------------------
 
     @Test
