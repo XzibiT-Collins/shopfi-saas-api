@@ -154,7 +154,7 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
     @Test
     void theBackfill_turnsExistingTenantsIntoManualSubscriptions_andKeepsTheProjectionDefaults() throws Exception {
         String migration = Files.readString(Path.of("src/main/resources/db/migrations/master/V53__billing_ledger.sql"));
-        String backfill = migration.substring(migration.indexOf("backfill (O4, O22)")).lines()
+        String backfill = migration.substring(migration.indexOf("\n", migration.indexOf("backfill (O4, O22)"))).lines()
                 .filter(l -> !l.trim().startsWith("--")).collect(java.util.stream.Collectors.joining("\n"));
         exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
         exec("UPDATE master.tenants SET subscription_status = 'CANCELED', access_state = 'FULL', billing_managed = FALSE WHERE id = ?", tenantId);

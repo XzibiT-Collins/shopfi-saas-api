@@ -138,6 +138,7 @@ class BillingOpsEndpointsIntegrationTest extends AbstractLedgerIntegrationTest {
     void manualRun_is202Running_thenOneAtATime409_andRunsListOpenFindings() throws Exception {
         assertThat(asAdmin(post(BASE + "/reconciliation/run"), "{\"environment\":\"STAGING\"}").getStatus()).isEqualTo(400);
         assertThat(asAdmin(post(BASE + "/reconciliation/run"), "{\"full\":\"yes\"}").getStatus()).isEqualTo(400);
+        throttle.reset(); // the two 400s above counted against the per-admin throttle (it runs before the body is processed)
         // hold the slot with a registered run so the answer is deterministic
         var held = reconciliation.start(BillingEnvironment.TEST, false, "SCHEDULE");
         MockHttpServletResponse busy = asAdmin(post(BASE + "/reconciliation/run"), "{\"environment\":\"TEST\"}");

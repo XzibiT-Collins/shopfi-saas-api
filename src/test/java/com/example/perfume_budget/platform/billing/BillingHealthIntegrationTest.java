@@ -19,6 +19,9 @@ class BillingHealthIntegrationTest extends AbstractLedgerIntegrationTest {
         setUpTenantAndKeys("billhealth");
         putSubscription("ACTIVE", "CURRENT", "FULL", "PAYSTACK");
         assertThat(verifyCredentials("test").getStatus()).isEqualTo(200);
+        var on = settingsBody();
+        on.put("billingEnabled", true);
+        assertThat(putSettings(on).getStatus()).isEqualTo(200);   // billing is ON: the default state of a live platform
     }
 
     private JsonNode health() throws Exception {
@@ -57,9 +60,6 @@ class BillingHealthIntegrationTest extends AbstractLedgerIntegrationTest {
 
     @Test
     void billingSwitchedOffWhileBillingManagedSubscriptionsExist_isPausedWithTheCount() throws Exception {
-        var s = settingsBody();
-        s.put("billingEnabled", true);
-        assertThat(putSettings(s).getStatus()).isEqualTo(200);
         assertThat(health().get("paused").asBoolean()).isFalse();
         var off = settingsBody();
         off.put("billingEnabled", false);
@@ -79,6 +79,9 @@ class BillingHealthIntegrationTest extends AbstractLedgerIntegrationTest {
     @Test
     void billingOffWithNoBillingManagedSubscription_isNotAFault() throws Exception {
         exec("DELETE FROM master.tenant_subscriptions");
+        var off = settingsBody();
+        off.put("billingEnabled", false);
+        assertThat(putSettings(off).getStatus()).isEqualTo(200);
         JsonNode h = health();
         assertThat(h.get("paused").asBoolean()).isFalse();
         assertThat(h.get("affectedSubscriptions").asInt()).isZero();

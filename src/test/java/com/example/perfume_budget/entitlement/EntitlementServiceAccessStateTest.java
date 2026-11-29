@@ -54,6 +54,6 @@ class EntitlementServiceAccessStateTest {
     @Test
     void anUnknownTenantIsEmpty_neverADefaultGrant() {
         when(tenants.findSubscriptionState(99L)).thenReturn(List.of());
-        assertThat(service(null).loadState(99)).isEmpty();
+        assertThat(service(id -> TenantAccessStateSource.PRE_BILLING_PROJECTION).loadState(99)).isEmpty();
     }
 }

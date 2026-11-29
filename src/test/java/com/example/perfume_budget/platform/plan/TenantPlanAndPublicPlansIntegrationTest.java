@@ -76,7 +76,7 @@ class TenantPlanAndPublicPlansIntegrationTest extends AbstractPlansIntegrationTe
         Set<String> keys = new HashSet<>();
         d.fieldNames().forEachRemaining(keys::add);
         assertThat(keys).containsExactlyInAnyOrder("id", "slug", "displayName", "status", "plan", "planName", "subscriptionStatus",
-                "trialEndsAt", "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt");
+                "trialEndsAt", "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt", "billingStatus", "accessState", "paymentStatus", "cardOnFile", "billingMode");
         assertThat(d.get("plan").asText()).isEqualTo("SCALE");
         assertThat(d.get("planName").asText()).isEqualTo("Scale");
         assertThat(d.get("subscriptionStatus").asText()).isEqualTo("TRIALING");

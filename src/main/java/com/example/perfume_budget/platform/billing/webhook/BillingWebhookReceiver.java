@@ -68,7 +68,7 @@ public class BillingWebhookReceiver {
         boolean handled = HANDLED.contains(event);
         meters.counter("shopfi.billing.webhook.received", "env", env.name(), "event", handled ? event : "other").increment();
         try {
-            String payload = new String(rawBody, StandardCharsets.UTF_8);
+            String payload = subject(event, data); // identifiers only: the body (customer e-mail, card data) is never stored
             String bodyHash = DedupeKey.sha256Hex(rawBody);
             // a PreparedStatementCreator, not argument binding: Spring's StatementCreatorUtils prints every bound value at TRACE
             // and the payload carries the customer e-mail and the authorization data (billing.md 12.1: never log a body)
@@ -95,6 +95,30 @@ public class BillingWebhookReceiver {
         } catch (DataAccessException e) {
             return Result.UNAVAILABLE; // 503: Paystack redelivers
         }
+    }
+
+    /**
+     * The minimal record the worker needs: the event name and the identifiers of its subject. Everything else in the body
+     * (customer e-mail, authorization, amounts: all re-verified with Paystack anyway) is dropped, so the durable table holds no
+     * personal or card data and a driver-level log can never print it. The hash of the raw body is kept for forensics.
+     */
+    static String subject(String event, JsonNode data) {
+        com.fasterxml.jackson.databind.node.ObjectNode out = JSON.createObjectNode();
+        out.put("event", event);
+        com.fasterxml.jackson.databind.node.ObjectNode d = out.putObject("data");
+        for (String f : new String[]{"id", "reference", "transaction_reference", "refund_reference", "status"}) {
+            JsonNode v = data.get(f);
+            if (v != null && v.isTextual()) {
+                d.put(f, clip(v.asText()));
+            } else if (v != null && v.isNumber()) {
+                d.set(f, v);
+            }
+        }
+        JsonNode tx = data.get("transaction");
+        if (tx != null && tx.hasNonNull("reference") && tx.get("reference").isTextual()) {
+            d.putObject("transaction").put("reference", clip(tx.get("reference").asText()));
+        }
+        return out.toString();
     }
 
     /** data.reference, else data.transaction_reference, else data.transaction.reference (never null-throws). */

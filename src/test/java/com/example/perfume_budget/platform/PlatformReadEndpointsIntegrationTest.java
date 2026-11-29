@@ -85,7 +85,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
     static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     /** PLAN-01 AC11: plus planName, subscriptionStatus and trialEndsAt (plan is now the plan code). */
     static final Set<String> TENANT_KEYS = Set.of("id", "slug", "displayName", "status", "plan", "planName",
-            "subscriptionStatus", "trialEndsAt", "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt");
+            "subscriptionStatus", "trialEndsAt", "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt", "billingStatus", "accessState", "paymentStatus", "cardOnFile", "billingMode");
     static final Set<String> AUDIT_KEYS = Set.of("id", "tenantSlug", "action", "phase", "actorEmail", "previousStatus",
             "newStatus", "occurredAt");
     static final Set<String> PAGE_KEYS = Set.of("items", "page", "size", "totalElements", "totalPages", "sort", "direction");

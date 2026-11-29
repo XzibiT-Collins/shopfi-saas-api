@@ -156,7 +156,7 @@ public class ReconciliationService {
     private void compareTransactionList(BillingEnvironment env, Instant from, Instant to, long runId, int[] counts) {
         Set<String> remoteRefs = new HashSet<>();
         for (int page = 1; page <= MAX_PAGES; page++) {
-            PaystackResult<TransactionPage> r = paystack.listTransactions(env, new TransactionQuery(from, to, null, PER_PAGE, page));
+            PaystackResult<TransactionPage> r = paystack.listTransactions(env, new TransactionQuery(from, null, null, PER_PAGE, page));
             if (!(r instanceof PaystackResult.Ok<TransactionPage> ok)) {
                 throw new IllegalStateException("transaction list unavailable");
             }
@@ -230,7 +230,7 @@ public class ReconciliationService {
     // ------------------------------------------------------------------------------------------ refunds
 
     private void compareRefunds(BillingEnvironment env, Instant from, Instant to, long runId, int[] counts) {
-        PaystackResult<List<RefundResult>> listed = paystack.listRefunds(env, from, to, PER_PAGE, 1);
+        PaystackResult<List<RefundResult>> listed = paystack.listRefunds(env, from, null, PER_PAGE, 1);
         if (!(listed instanceof PaystackResult.Ok<List<RefundResult>> ok)) {
             throw new IllegalStateException("refund list unavailable");
         }

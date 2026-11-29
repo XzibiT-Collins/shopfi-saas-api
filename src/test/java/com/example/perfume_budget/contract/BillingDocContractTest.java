@@ -131,7 +131,7 @@ class BillingDocContractTest extends AbstractBillingIntegrationTest {
     /** BILL-01b: 12 billing-managed subscriptions exist while billing is switched off (health BILLING_DISABLED, Option A). */
     @Test
     void settingsHealthPaused_billingOffWhileBillingManagedSubscriptionsExist() throws Exception {
-        in2026();
+        billingClock.moveTo(Instant.parse("2027-01-12T08:00:00Z")); // the story date of the example (previews of 2027)
         verifiedTestCredentials();
         exec("UPDATE master.billing_settings SET version = 6, billing_enabled = FALSE, grace_days = 10, "
                 + "retry_offsets_days = '[1,3,5,8]'::jsonb, updated_at = now(), updated_by_email = ?", admin.getEmail());
