@@ -95,6 +95,20 @@ CREATE TABLE billing_authorizations
     CONSTRAINT ck_bauth_deactivated_clears CHECK (status <> 'DEACTIVATED' OR (authorization_code_encrypted IS NULL AND signature_hmac IS NULL))
 );
 
+CREATE FUNCTION billing_authorizations_guard() RETURNS trigger AS
+$$
+BEGIN
+    IF OLD.status = 'DEACTIVATED' AND NEW.status <> 'DEACTIVATED' THEN
+        RAISE EXCEPTION 'billing_authorizations: DEACTIVATED is terminal';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_billing_authorizations_guard
+    BEFORE UPDATE ON billing_authorizations
+    FOR EACH ROW EXECUTE FUNCTION billing_authorizations_guard();
+
 CREATE UNIQUE INDEX uq_bauth_default ON billing_authorizations (tenant_id, environment) WHERE is_default AND status = 'ACTIVE';
 
 -- ------------------------------------------------------------------------------------------------ billing_payments
@@ -157,6 +171,14 @@ BEGIN
         OR (OLD.status = 'PENDING' AND NEW.status IN ('SUCCESS', 'FAILED', 'ABANDONED'))
         OR (OLD.status IN ('FAILED', 'ABANDONED') AND NEW.status = 'SUCCESS')) THEN
         RAISE EXCEPTION 'billing_payments: status moves only forward (% -> % refused)', OLD.status, NEW.status;
+    END IF;
+    IF (OLD.period_start IS NOT NULL AND NEW.period_start IS DISTINCT FROM OLD.period_start)
+        OR (OLD.period_end IS NOT NULL AND NEW.period_end IS DISTINCT FROM OLD.period_end)
+        OR NEW.attempt_no <> OLD.attempt_no THEN
+        RAISE EXCEPTION 'billing_payments: the billing period (once set) and the attempt number never change';
+    END IF;
+    IF OLD.flagged AND (NOT NEW.flagged OR NEW.flag_reason IS DISTINCT FROM OLD.flag_reason) THEN
+        RAISE EXCEPTION 'billing_payments: a flag is set once and never cleared or changed';
     END IF;
     IF OLD.status = 'SUCCESS' AND (NEW.paid_at IS DISTINCT FROM OLD.paid_at OR NEW.paystack_transaction_id IS DISTINCT FROM OLD.paystack_transaction_id) THEN
         RAISE EXCEPTION 'billing_payments: a SUCCESS row is terminal';
@@ -233,6 +255,9 @@ BEGIN
     IF NEW.refund_key <> OLD.refund_key OR NEW.amount_pesewas <> OLD.amount_pesewas OR NEW.payment_id <> OLD.payment_id
         OR NEW.environment <> OLD.environment OR NEW.tenant_id <> OLD.tenant_id THEN
         RAISE EXCEPTION 'billing_refunds: key, amount, payment, environment and tenant never change';
+    END IF;
+    IF OLD.status <> 'PENDING' AND NEW.paystack_refund_id IS DISTINCT FROM OLD.paystack_refund_id THEN
+        RAISE EXCEPTION 'billing_refunds: the Paystack refund id is fixed once the request is settled';
     END IF;
     IF NEW.status <> OLD.status AND NOT (OLD.status = 'PENDING' AND NEW.status IN ('COMPLETED', 'FAILED')) THEN
         RAISE EXCEPTION 'billing_refunds: status moves only PENDING -> COMPLETED or FAILED (% -> % refused)', OLD.status, NEW.status;
@@ -474,6 +499,10 @@ WHERE t.subscription_status IN ('TRIALING', 'ACTIVE', 'CANCELED');
 INSERT INTO tenant_subscriptions (tenant_id, plan_id, lifecycle_status, payment_status, access_state, billing_mode, trial_ends_at)
 SELECT t.id, t.plan_id, 'ACTIVE', 'NONE', 'FULL', 'MANUAL', t.trial_ends_at
 FROM tenants t
+WHERE t.subscription_status = 'PAST_DUE';
+
+-- the legacy projection of those rows is made consistent with their (ACTIVE) subscription
+UPDATE tenants t SET subscription_status = 'ACTIVE'
 WHERE t.subscription_status = 'PAST_DUE';
 
 UPDATE tenants t SET access_state = 'READ_ONLY'

@@ -51,6 +51,7 @@ class WebhookConfigCacheTest {
             c.ipAllowed("10.0.0.1");
         }
         assertThat(secretReads.get()).as("one load: both environments once").isEqualTo(2);
+        assertThat(String.valueOf(org.springframework.test.util.ReflectionTestUtils.getField(c, "snapshot"))).doesNotContain("fake-secret-one");
         secret = "fake-secret-two";
         c.invalidateNowAndAfterCommit();
         assertThat(c.secret(BillingEnvironment.TEST)).contains("fake-secret-two");
@@ -70,7 +71,7 @@ class WebhookConfigCacheTest {
     void aMissingOrMalformedHeader_neverTouchesTheCacheNorTheReceiverStorage() throws Exception {
         WebhookConfigCache c = org.mockito.Mockito.mock(WebhookConfigCache.class);
         BillingWebhookReceiver receiver = new BillingWebhookReceiver(c, mock(org.springframework.jdbc.core.JdbcTemplate.class), new SimpleMeterRegistry());
-        PaystackWebhookController controller = new PaystackWebhookController(receiver, c);
+        PaystackWebhookController controller = new PaystackWebhookController(receiver, c, new SimpleMeterRegistry());
         for (String header : new String[]{null, "", "xyz", "ab".repeat(63), "ab".repeat(65), "zz".repeat(64)}) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/x");
             req.setContent("{}".getBytes());
@@ -83,5 +84,50 @@ class WebhookConfigCacheTest {
         org.mockito.Mockito.verifyNoInteractions(c);
         assertThat(WebhookSignature.wellFormed("ab".repeat(64))).isTrue();
         assertThat(MockHttpServletResponse.class).isNotNull();
+    }
+
+    @Test
+    void anAllowListThatCannotBeChecked_failsClosed_withAMetric() throws Exception {
+        WebhookConfigCache c = org.mockito.Mockito.mock(WebhookConfigCache.class);
+        when(c.ipAllowed(org.mockito.ArgumentMatchers.anyString())).thenThrow(new IllegalStateException("settings unreadable"));
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        PaystackWebhookController controller = new PaystackWebhookController(
+                new BillingWebhookReceiver(c, mock(org.springframework.jdbc.core.JdbcTemplate.class), meters), c, meters);
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/x");
+        req.setContent("{}".getBytes());
+        req.addHeader("x-paystack-signature", "ab".repeat(64));
+        assertThat(controller.receive("test", req).getStatusCode().value()).isEqualTo(404);
+        assertThat(meters.counter("shopfi.billing.webhook.allowlist.error").count()).isEqualTo(1);
+    }
+
+    @Test
+    void noRecordHoldingADecryptedSecretUsesADefaultToString() throws Exception {
+        java.util.regex.Pattern secretish = java.util.regex.Pattern.compile("(?i)^(secrets?|secretKey|apiKey|authorizationCode|code)$");
+        java.util.List<String> offenders = new java.util.ArrayList<>();
+        try (var files = java.nio.file.Files.walk(java.nio.file.Path.of("src/main/java/com/example/perfume_budget/platform/billing"))) {
+            for (java.nio.file.Path f : (Iterable<java.nio.file.Path>) files.filter(x -> x.toString().endsWith(".java"))::iterator) {
+                String rel = java.nio.file.Path.of("src/main/java").relativize(f).toString().replace('/', '.').replaceAll("\\.java$", "");
+                scan(Class.forName(rel), secretish, offenders);
+            }
+        }
+        assertThat(offenders).as("records with secret-like components must override toString").isEmpty();
+        // the scan itself recognises a violation
+        record Leaky(String secretKey) { }
+        java.util.List<String> planted = new java.util.ArrayList<>();
+        scan(Leaky.class, secretish, planted);
+        assertThat(planted).hasSize(1);
+    }
+
+    private static void scan(Class<?> c, java.util.regex.Pattern secretish, java.util.List<String> offenders) throws Exception {
+        if (c.isRecord()) {
+            boolean secret = java.util.Arrays.stream(c.getRecordComponents()).anyMatch(rc -> secretish.matcher(rc.getName()).matches());
+            boolean hasToString = java.util.Arrays.stream(c.getDeclaredMethods()).anyMatch(m -> m.getName().equals("toString") && m.getParameterCount() == 0);
+            if (secret && !hasToString) {
+                offenders.add(c.getName());
+            }
+        }
+        for (Class<?> inner : c.getDeclaredClasses()) {
+            scan(inner, secretish, offenders);
+        }
     }
 }

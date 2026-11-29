@@ -27,6 +27,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SubscriptionTransitionsExhaustiveTest {
 
     private static final Instant NOW = Instant.parse("2027-01-10T00:00:00Z");
+    private static final Instant P1 = Instant.parse("2027-02-01T00:00:00Z");
+    private static final Instant P2 = Instant.parse("2027-03-01T00:00:00Z");
+    private static final Instant NEXT = Instant.parse("2027-03-02T00:00:00Z");
+    private static final Instant TRIAL = Instant.parse("2027-02-15T00:00:00Z");
+    private static final Instant UNTIL = Instant.parse("2027-06-01T00:00:00Z");
     private static final Pattern ROW = Pattern.compile("^\\| (E\\d+) \\| `([A-Z_]+)`( / `([A-Z_]+)`)?[^|]*\\|(.*)$");
     private static final Set<LifecycleStatus> LIVE = EnumSet.of(LifecycleStatus.TRIALING, LifecycleStatus.ACTIVE, LifecycleStatus.PAST_DUE);
 
@@ -96,8 +101,11 @@ class SubscriptionTransitionsExhaustiveTest {
             for (boolean grace : new boolean[]{false, true}) {
                 for (boolean card : new boolean[]{false, true}) {
                     for (boolean admin : new boolean[]{false, true}) {
-                        out.add(base.withRetryScheduled(retry).withGraceEnabled(grace).withHasCard(card).withViaAdmin(admin)
-                                .withGraceEndsAt(NOW.plusSeconds(86400)));
+                        BillingEvent plain = base.withRetryScheduled(retry).withGraceEnabled(grace).withHasCard(card).withViaAdmin(admin);
+                        out.add(plain.withGraceEndsAt(NOW.plusSeconds(86400)));
+                        // the same event carrying every date input: the contract says which of them each transition adopts
+                        out.add(plain.withGraceEndsAt(NOW.plusSeconds(86400)).withPeriod(P1, P2).withNextBillingAt(NEXT).withTrialEndsAt(TRIAL)
+                                .withComplimentaryUntil(UNTIL));
                     }
                 }
             }
@@ -363,6 +371,108 @@ class SubscriptionTransitionsExhaustiveTest {
             default -> throw new AssertionError("no oracle for " + t);
         }
         assertThat(r.tenantId()).isEqualTo(s.tenantId());
+        assertDates(t, s, r, e);
+    }
+
+    /**
+     * The DATE effects of every transition (billing.md 3.2, 7.2, 6.2): which of period, next_billing_at, trial end, grace end and
+     * complimentary end a transition adopts, clears or leaves alone, plus the columns no transition may touch.
+     */
+    private static void assertDates(BillingEventType t, SubState s, SubState r, BillingEvent e) {
+        boolean hasPeriod = e.periodStart() != null;
+        Instant expPeriodStart = s.periodStart();
+        Instant expPeriodEnd = s.periodEnd();
+        Instant expNext = s.nextBillingAt();
+        Instant expTrial = s.trialEndsAt();
+        Instant expGrace = s.graceEndsAt();
+        Instant expUntil = s.complimentaryUntil();
+        switch (t) {
+            case TRIAL_CHARGE_SUCCEEDED, RENEWAL_SUCCEEDED, PAYMENT_SETTLED -> {
+                if (hasPeriod) {
+                    expPeriodStart = e.periodStart();
+                    expPeriodEnd = e.periodEnd();
+                }
+                expNext = e.nextBillingAt() != null ? e.nextBillingAt() : (e.periodEnd() != null ? e.periodEnd() : s.nextBillingAt());
+                if (t == BillingEventType.PAYMENT_SETTLED) {
+                    expGrace = null; // E8 clears the grace
+                }
+            }
+            case CHARGE_FAILED -> {
+                expGrace = e.graceEndsAt() != null ? e.graceEndsAt() : s.graceEndsAt();
+                expNext = e.nextBillingAt() != null ? e.nextBillingAt() : s.nextBillingAt();
+            }
+            case RETRY_FAILED -> expNext = e.nextBillingAt() != null ? e.nextBillingAt() : s.nextBillingAt();
+            case GRACE_EXPIRED, CANCEL_EFFECTIVE, TERM_ENDED, BRIDGE_ACTIVATED, BRIDGE_CANCELED -> {
+                if (r.lifecycle() == LifecycleStatus.PAST_DUE) {
+                    expGrace = s.graceEndsAt(); // E7 without the flag keeps the grace
+                } else {
+                    expGrace = null;
+                }
+                if (t == BillingEventType.BRIDGE_ACTIVATED) {
+                    expNext = null;
+                }
+                if (r.lifecycle().ended()) {
+                    expUntil = null;
+                    expNext = null; // nothing is billed any more
+                }
+            }
+            case RESUBSCRIBED -> {
+                expPeriodStart = e.periodStart();
+                expPeriodEnd = e.periodEnd();
+                expNext = e.nextBillingAt();
+                expGrace = null;
+                expUntil = null;
+            }
+            case COMPLIMENTARY_GRANTED -> {
+                expGrace = null;
+                expNext = null;
+                expUntil = e.complimentaryUntil();
+            }
+            case COMPLIMENTARY_ENDED -> {
+                expUntil = null;
+                if (e.hasCard()) {
+                    expPeriodStart = e.periodStart() != null ? e.periodStart() : e.now();
+                    expPeriodEnd = e.periodEnd();
+                    expNext = e.nextBillingAt() != null ? e.nextBillingAt() : e.now();
+                    expGrace = null;
+                } else {
+                    expGrace = e.graceEndsAt();
+                    expNext = null;
+                }
+            }
+            case TRIAL_EXTENDED -> expTrial = e.trialEndsAt() != null ? e.trialEndsAt() : s.trialEndsAt();
+            case BRIDGE_TRIAL_SET -> {
+                expTrial = e.trialEndsAt() != null ? e.trialEndsAt() : s.trialEndsAt();
+                expGrace = null;
+                expNext = null;
+            }
+            case TRIAL_NO_CARD_REACHED -> {
+                expGrace = e.graceEndsAt();
+                expNext = null;
+            }
+            default -> {
+                // E3, E9, E10, E14, E15, E19: no date moves
+            }
+        }
+        String ctx = t + " from " + describe(s);
+        assertThat(r.periodStart()).as(ctx + " periodStart").isEqualTo(expPeriodStart);
+        assertThat(r.periodEnd()).as(ctx + " periodEnd").isEqualTo(expPeriodEnd);
+        assertThat(r.nextBillingAt()).as(ctx + " nextBillingAt").isEqualTo(expNext);
+        assertThat(r.trialEndsAt()).as(ctx + " trialEndsAt").isEqualTo(expTrial);
+        assertThat(r.graceEndsAt()).as(ctx + " graceEndsAt").isEqualTo(expGrace);
+        assertThat(r.complimentaryUntil()).as(ctx + " complimentaryUntil").isEqualTo(expUntil);
+        // columns no transition may touch
+        assertThat(r.planId()).as(ctx + " planId").isEqualTo(s.planId());
+        assertThat(r.interval()).isEqualTo(s.interval());
+        assertThat(r.environment()).isEqualTo(s.environment());
+        assertThat(r.lockedPricePesewas()).isEqualTo(s.lockedPricePesewas());
+        assertThat(r.authorizationReference()).isEqualTo(s.authorizationReference());
+        assertThat(r.changeSequence()).isEqualTo(s.changeSequence());
+        if (t != BillingEventType.COMPLIMENTARY_GRANTED && t != BillingEventType.CANCEL_EFFECTIVE && t != BillingEventType.RESUBSCRIBED
+                && t != BillingEventType.GRACE_EXPIRED && t != BillingEventType.TERM_ENDED && t != BillingEventType.BRIDGE_ACTIVATED
+                && t != BillingEventType.BRIDGE_CANCELED && t != BillingEventType.BRIDGE_TRIAL_SET) {
+            assertThat(r.pendingPlanId()).as(ctx + " pendingPlanId").isEqualTo(s.pendingPlanId());
+        }
     }
 
     @Test

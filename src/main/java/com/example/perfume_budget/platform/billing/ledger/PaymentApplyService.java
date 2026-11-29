@@ -154,13 +154,19 @@ public class PaymentApplyService {
         if (type == null) {
             return;
         }
-        if (type == BillingEventType.PAYMENT_SETTLED || type == BillingEventType.RENEWAL_SUCCEEDED) {
-            // Security Low: a payment may only settle the subscription it belongs to: same environment, same billing period.
-            // Otherwise the money is recorded (it was taken) but the payment is flagged and NO state changes.
+        if (type == BillingEventType.TRIAL_CHARGE_SUCCEEDED || type == BillingEventType.PAYMENT_SETTLED
+                || type == BillingEventType.RENEWAL_SUCCEEDED) {
+            // A payment may only settle the subscription it belongs to: same environment, and the period BEING BILLED: the first
+            // period starts at the trial end, a renewal / retry starts where the current period ends. Otherwise the money is
+            // recorded (it was taken) but the payment is flagged and NO state changes.
             String why = null;
             if (s.environment() != null && !s.environment().equals(p.environment().name())) {
                 why = "ENVIRONMENT_MISMATCH";
-            } else if (!java.util.Objects.equals(s.periodStart(), p.periodStart()) || !java.util.Objects.equals(s.periodEnd(), p.periodEnd())) {
+            } else if (type == BillingEventType.TRIAL_CHARGE_SUCCEEDED) {
+                if (s.trialEndsAt() != null && p.periodStart() != null && !s.trialEndsAt().equals(p.periodStart())) {
+                    why = "PERIOD_MISMATCH";
+                }
+            } else if (s.periodEnd() != null && !s.periodEnd().equals(p.periodStart())) {
                 why = "PERIOD_MISMATCH";
             }
             if (why != null) {

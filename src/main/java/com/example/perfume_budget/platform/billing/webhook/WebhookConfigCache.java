@@ -26,6 +26,11 @@ import java.util.Optional;
 public class WebhookConfigCache {
 
     private record Snapshot(Map<BillingEnvironment, Optional<String>> secrets, boolean allowListEnabled, List<String> allowList, long loadedAtNanos) {
+        /** Holds DECRYPTED secrets: never print them. */
+        @Override
+        public String toString() {
+            return "Snapshot[**redacted**]";
+        }
     }
 
     private final CredentialAccess credentials;

@@ -77,7 +77,7 @@ public class BillingPaymentRepository {
     }
 
     public void flag(long id, String reason) {
-        jdbc.update("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = ? WHERE id = ?", reason, id);
+        jdbc.update("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = ? WHERE id = ? AND flagged = FALSE", reason, id);
     }
 
     /** Payments stuck INITIATED / PENDING for longer than the threshold (reconciliation 13.1a). */

@@ -127,6 +127,13 @@ public class WebhookEventProcessor {
             failureClass[0] = "VERIFY_MISMATCH"; // a reference Paystack could never have accepted
             return Verdict.MISMATCH;
         }
+        if (verified instanceof PaystackResult.Rejected<com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction> r
+                && r.httpStatus() == 404) {
+            failureClass[0] = "UNKNOWN_REFERENCE"; // Paystack has no such transaction: reported, not retried as an outage
+            tx.executeWithoutResult(s -> findings.raise(env, "STATUS_MISMATCH", reference, "event-for-absent-remote", null, null, null, null,
+                    "absent", null, null));
+            return Verdict.UNKNOWN;
+        }
         if (!(verified instanceof PaystackResult.Ok<com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction> ok)) {
             failureClass[0] = "PROVIDER_UNAVAILABLE";
             return Verdict.RETRY;
@@ -174,6 +181,13 @@ public class WebhookEventProcessor {
         } catch (IllegalArgumentException e) {
             failureClass[0] = "VERIFY_MISMATCH";
             return Verdict.MISMATCH;
+        }
+        if (fetched instanceof PaystackResult.Rejected<com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult> r
+                && r.httpStatus() == 404) {
+            // Paystack says this refund does not exist: an unmatched refund (never applied), not an outage to retry five times
+            failureClass[0] = "UNKNOWN_REFERENCE";
+            tx.executeWithoutResult(s -> findings.raise(env, "ORPHAN_REFUND", ident, "absent", null, null, null, null, "absent", null, null));
+            return Verdict.UNKNOWN;
         }
         if (!(fetched instanceof PaystackResult.Ok<com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult> ok)) {
             failureClass[0] = "PROVIDER_UNAVAILABLE";

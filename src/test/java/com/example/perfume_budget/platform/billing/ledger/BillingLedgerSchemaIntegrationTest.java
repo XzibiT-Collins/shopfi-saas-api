@@ -227,4 +227,57 @@ class BillingLedgerSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
             }
         }
     }
+
+    @Test
+    void afterTheFact_paymentPeriodAttemptAndFlagsAreImmutable_aFlagIsSetOnceFromNull() {
+        String r = ref("rn", 1, 1);
+        long id = insertPayment(r, "RENEWAL", 100, "PENDING", 1, "2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z");
+        refused("UPDATE master.billing_payments SET period_start = '2027-01-02T00:00:00Z' WHERE id = ?", id);
+        refused("UPDATE master.billing_payments SET period_end = '2027-02-02T00:00:00Z' WHERE id = ?", id);
+        refused("UPDATE master.billing_payments SET attempt_no = 2 WHERE id = ?", id);
+        exec("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = 'AMOUNT_MISMATCH' WHERE id = ?", id);   // set once
+        refused("UPDATE master.billing_payments SET flagged = FALSE WHERE id = ?", id);
+        refused("UPDATE master.billing_payments SET flag_reason = 'PERIOD_MISMATCH' WHERE id = ?", id);
+        exec("UPDATE master.billing_payments SET status = 'SUCCESS' WHERE id = ?", id);
+        refused("UPDATE master.billing_payments SET period_end = NULL WHERE id = ?", id);
+        // a period that was NULL may be set once
+        long n = insertPayment(ref("rn", 2, 1), "RENEWAL", 100, "PENDING", 1);
+        exec("UPDATE master.billing_payments SET period_start = '2027-02-01T00:00:00Z' WHERE id = ?", n);
+        refused("UPDATE master.billing_payments SET period_start = '2027-02-02T00:00:00Z' WHERE id = ?", n);
+    }
+
+    @Test
+    void aSettledRefundKeepsItsPaystackId_andADeactivatedAuthorizationNeverComesBack() {
+        long p = insertPayment(ref("tc", 0, 1), "TRIAL_CONVERSION", 39900, "SUCCESS", 1);
+        long r = scalar("INSERT INTO master.billing_refunds (tenant_id, payment_id, environment, refund_key, amount_pesewas) VALUES (?,?,'TEST','sub-rf-t-60',100) RETURNING id", tenantId, p);
+        exec("UPDATE master.billing_refunds SET status = 'COMPLETED', paystack_refund_id = 77 WHERE id = ?", r);
+        refused("UPDATE master.billing_refunds SET paystack_refund_id = 78 WHERE id = ?", r);
+        long a = scalar("INSERT INTO master.billing_authorizations (tenant_id, environment, reusable, channel, status) VALUES (?, 'TEST', TRUE, 'card', 'ACTIVE') RETURNING id", tenantId);
+        exec("UPDATE master.billing_authorizations SET status = 'DEACTIVATED' WHERE id = ?", a);
+        refused("UPDATE master.billing_authorizations SET status = 'ACTIVE' WHERE id = ?", a);
+        refused("UPDATE master.billing_authorizations SET status = 'REPLACED' WHERE id = ?", a);
+    }
+
+    @Test
+    void theBackfill_ofALegacyPastDueTenant_leavesTheProjectionConsistentWithItsActiveSubscription() throws Exception {
+        String migration = Files.readString(Path.of("src/main/resources/db/migrations/master/V53__billing_ledger.sql"));
+        String backfill = migration.substring(migration.indexOf("\n", migration.indexOf("backfill (O4, O22)"))).lines()
+                .filter(l -> !l.trim().startsWith("--")).collect(java.util.stream.Collectors.joining("\n"));
+        exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
+        exec("UPDATE master.tenants SET subscription_status = 'PAST_DUE', access_state = 'FULL' WHERE id = ?", tenantId);
+        for (String stmt : backfill.split(";")) {
+            String s = stmt.trim();
+            if (!s.startsWith("INSERT") && !s.startsWith("UPDATE")) {
+                continue;
+            }
+            s = s.replace("WHERE t.subscription_status IN", "WHERE t.id = " + tenantId + " AND t.subscription_status IN")
+                    .replace("WHERE t.subscription_status = 'PAST_DUE'", "WHERE t.id = " + tenantId + " AND t.subscription_status = 'PAST_DUE'")
+                    .replace("WHERE s.tenant_id = t.id AND", "WHERE s.tenant_id = t.id AND t.id = " + tenantId + " AND")
+                    .replace("INTO tenant_subscriptions", "INTO master.tenant_subscriptions").replace("FROM tenants t", "FROM master.tenants t")
+                    .replace("UPDATE tenants t", "UPDATE master.tenants t").replace("FROM tenant_subscriptions s", "FROM master.tenant_subscriptions s");
+            exec(s);
+        }
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(string("SELECT subscription_status FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("ACTIVE");
+    }
 }

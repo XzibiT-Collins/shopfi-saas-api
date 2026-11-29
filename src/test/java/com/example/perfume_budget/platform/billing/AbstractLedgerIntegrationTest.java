@@ -65,6 +65,12 @@ public abstract class AbstractLedgerIntegrationTest extends AbstractBillingInteg
                 tenantId, slug, ownerEmail(), reference, purpose, amount, status, attemptNo, ownerEmail());
     }
 
+    protected long insertPayment(String reference, String purpose, long amount, String status, int attemptNo, String periodStart, String periodEnd) {
+        return scalar("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, "
+                + "amount_pesewas, status, attempt_no, customer_email, period_start, period_end) VALUES (?,?,?, 'TEST', ?,?,?,?,?,?, ?::timestamptz, ?::timestamptz) RETURNING id",
+                tenantId, slug, ownerEmail(), reference, purpose, amount, status, attemptNo, ownerEmail(), periodStart, periodEnd);
+    }
+
     protected String paymentStatus(String reference) {
         return string("SELECT status FROM master.billing_payments WHERE environment = 'TEST' AND reference = ?", reference);
     }

@@ -32,8 +32,10 @@ public class PaystackWebhookController {
 
     private final BillingWebhookReceiver receiver;
     private final WebhookConfigCache config;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
 
-    public PaystackWebhookController(BillingWebhookReceiver receiver, WebhookConfigCache config) {
+    public PaystackWebhookController(BillingWebhookReceiver receiver, WebhookConfigCache config, io.micrometer.core.instrument.MeterRegistry meters) {
+        this.meters = meters;
         this.receiver = receiver;
         this.config = config;
     }
@@ -73,7 +75,9 @@ public class PaystackWebhookController {
         try {
             return config.ipAllowed(ClientIps.clientIp(request));
         } catch (RuntimeException e) {
-            return true; // the settings are unreadable: the HMAC stays the primary control; the insert answers 503 if the DB is down
+            // an allow-list that cannot be read or checked FAILS CLOSED (404, with a metric): the HMAC is required either way
+            meters.counter("shopfi.billing.webhook.allowlist.error").increment();
+            return false;
         }
     }
 

@@ -40,13 +40,13 @@ public final class SubscriptionTransitions {
                 throw illegal(t, from);
             case TRIAL_CHARGE_SUCCEEDED: // E2
                 require(l == LifecycleStatus.TRIALING, t, from);
-                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted).withReason(null);
+                return adopt(from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted).withReason(null), e, from.graceEndsAt());
             case CHARGE_STARTED: // E3
                 require(LIVE.contains(l), t, from);
                 return from.with(l, PaymentStatus.PENDING, from.access());
             case RENEWAL_SUCCEEDED: // E4
                 require(l == LifecycleStatus.ACTIVE, t, from);
-                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted);
+                return adopt(from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted), e, from.graceEndsAt());
             case CHARGE_FAILED: { // E5
                 require(l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE, t, from);
                 AccessState a = from.manualRestriction() ? AccessState.READ_ONLY : (e.graceEnabled() ? AccessState.GRACE : AccessState.READ_ONLY);
@@ -67,8 +67,7 @@ public final class SubscriptionTransitions {
                 return from.with(LifecycleStatus.PAST_DUE, PaymentStatus.FAILED, AccessState.READ_ONLY);
             case PAYMENT_SETTLED: // E8
                 require(l == LifecycleStatus.PAST_DUE, t, from);
-                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted).withReason(null)
-                        .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), null, from.nextBillingAt());
+                return adopt(from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted).withReason(null), e, null);
             case CANCEL_REQUESTED: // E9
                 require(LIVE.contains(l), t, from);
                 return from.withFlags(true, from.complimentary(), from.manualRestriction(), from.mode());
@@ -163,6 +162,17 @@ public final class SubscriptionTransitions {
             return s.graceEndsAt() != null && now.isBefore(s.graceEndsAt()) ? AccessState.GRACE : AccessState.READ_ONLY;
         }
         return AccessState.FULL;
+    }
+
+    /**
+     * E2 / E4 / E8: the paid period becomes the current one and {@code next_billing_at} is its end (billing.md 7.2, 6.2: the
+     * period continues from the original due date after a late payment, O28). Without a period in the event nothing moves.
+     */
+    private static SubState adopt(SubState s, BillingEvent e, Instant grace) {
+        Instant start = e.periodStart() != null ? e.periodStart() : s.periodStart();
+        Instant end = e.periodStart() != null ? e.periodEnd() : s.periodEnd();
+        Instant next = e.nextBillingAt() != null ? e.nextBillingAt() : (e.periodEnd() != null ? e.periodEnd() : s.nextBillingAt());
+        return s.withDates(start, end, s.trialEndsAt(), grace, next);
     }
 
     private static SubState ended(SubState from, LifecycleStatus to) {
