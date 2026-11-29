@@ -65,7 +65,7 @@ public class CardStepLimits {
         Instant now = clock.now();
         Instant dayStart = now.atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
         // one e-mail's attempts are serialised so the cap is exact under concurrency
-        jdbc.query("SELECT pg_advisory_xact_lock(hashtext(?))", rs -> null, "card-attempt:" + emailDigest);
+        jdbc.query("SELECT pg_advisory_xact_lock(" + com.example.perfume_budget.service.AdvisoryLocks.BILLING + ", hashtext(?))", rs -> null, "card-attempt:" + emailDigest);
         Integer used = jdbc.queryForObject("SELECT count(*) FROM master.billing_card_step_events WHERE kind = 'ATTEMPT' AND email_hmac = ? "
                 + "AND created_at >= ?", Integer.class, emailDigest, Timestamp.from(dayStart));
         if (used != null && used >= cfg.cardAttemptsPerEmailPerDay()) {
