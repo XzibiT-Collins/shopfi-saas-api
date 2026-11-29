@@ -35,10 +35,23 @@ public class BillingOutboxDrainer {
     private final BillingMailService mail;
     private final BillingSettingsService settings;
 
+    private final MailAttachmentProvider attachments;
+
     public BillingOutboxDrainer(JdbcTemplate jdbc, BillingMailService mail, BillingSettingsService settings) {
+        this(jdbc, mail, settings, (MailAttachmentProvider) null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public BillingOutboxDrainer(JdbcTemplate jdbc, BillingMailService mail, BillingSettingsService settings,
+                                org.springframework.beans.factory.ObjectProvider<MailAttachmentProvider> attachments) {
+        this(jdbc, mail, settings, attachments == null ? null : attachments.getIfAvailable());
+    }
+
+    BillingOutboxDrainer(JdbcTemplate jdbc, BillingMailService mail, BillingSettingsService settings, MailAttachmentProvider attachments) {
         this.jdbc = jdbc;
         this.mail = mail;
         this.settings = settings;
+        this.attachments = attachments;
     }
 
     /** One drain round; returns the number of rows sent. */
@@ -62,7 +75,8 @@ public class BillingOutboxDrainer {
                     done(r.id()); // the tenant is gone: nobody to notify
                     continue;
                 }
-                mail.send(r.kind(), to.get(0), variables(r.payload()));
+                Map<String, String> vars = variables(r.payload());
+                mail.send(r.kind(), to.get(0), vars, attachments == null ? List.of() : attachments.attachmentsFor(r.kind(), r.tenantId(), vars));
                 done(r.id());
                 sent++;
             } catch (RuntimeException | java.io.IOException e) {
