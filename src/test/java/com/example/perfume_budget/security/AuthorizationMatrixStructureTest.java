@@ -135,6 +135,8 @@ class AuthorizationMatrixStructureTest {
         expect(SUPER_ADMIN, "PlatformBillingSettingsController", "get", "put", "numberPreview", "audit"); // BILL-01
         expect(SUPER_ADMIN, "PlatformBillingCredentialController", "list", "put", "verify"); // BILL-01
         expect(SUPER_ADMIN, "PlatformBillingOpsController", "audit", "tenantAudit", "events", "retry", "findings", "resolve", "runs", "run"); // BILL-01b
+        expect(ADMIN, "MemberBillingDocumentsController", "payments", "payment", "documents", "document", "pdf", "resend"); // BILL-05
+        expect(SUPER_ADMIN, "PlatformBillingDocumentsController", "list", "detail", "pdf", "resend", "redact"); // BILL-05
         expect(SUPER_ADMIN, "PlatformAuthController", "me", "changePassword"); // API-RD-07 AC1
         expect(SUPER_ADMIN, "PlatformTenantDomainController", "getTenantCustomDomain", "verifyTenantCustomDomain",
                 "removeTenantCustomDomain"); // DOMAIN-02

@@ -47,7 +47,7 @@ public class BillingOutboxDrainer {
         this(jdbc, mail, settings, attachments == null ? null : attachments.getIfAvailable());
     }
 
-    BillingOutboxDrainer(JdbcTemplate jdbc, BillingMailService mail, BillingSettingsService settings, MailAttachmentProvider attachments) {
+    public BillingOutboxDrainer(JdbcTemplate jdbc, BillingMailService mail, BillingSettingsService settings, MailAttachmentProvider attachments) {
         this.jdbc = jdbc;
         this.mail = mail;
         this.settings = settings;
