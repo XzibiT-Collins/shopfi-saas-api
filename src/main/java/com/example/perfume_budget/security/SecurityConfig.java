@@ -138,6 +138,7 @@ public class SecurityConfig {
                         // BILL-02 card step: exact paths, one method each; authenticated by the setup token header, not a cookie
                         .requestMatchers(HttpMethod.POST, "/api/v1/platform/onboarding/card/initialize").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/platform/onboarding/card/callback-verify").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/api/v1/platform/onboarding/card/callback-verify").permitAll() // HEAD follows GET (rule); still token-gated
                         .requestMatchers(HttpMethod.GET, "/api/v1/platform/onboarding/status").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/api/v1/platform/onboarding/status").permitAll()
                         // PLAN-01: the public plan list, exact path (never /onboarding/**): GET and HEAD only
