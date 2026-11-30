@@ -330,6 +330,7 @@ class RecoveryEndpointsIntegrationTest extends AbstractMemberBillingIntegrationT
         MockHttpServletResponse ok = adminPost("/subscribe", subscribeBody(GROWTH, "MONTHLY"), idem());
         assertThat(ok.getStatus()).as(ok.getContentAsString()).isEqualTo(200);
         assertThat(body(ok).at("/data/payment/reference").asText()).isEqualTo(sb(1, 2));
+        assertThat(body(ok).at("/data/payment/attemptNo").asInt()).isEqualTo(2);
     }
 
     @Test

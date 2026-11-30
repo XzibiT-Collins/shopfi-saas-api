@@ -574,6 +574,35 @@ class RenewalIntegrationTest extends AbstractMemberBillingIntegrationTest {
         assertThat(chargeCalls()).as("neither the member nor the scheduled retry sends anything for a flagged period").isEqualTo(charges);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired com.example.perfume_budget.platform.billing.job.RenewalService renewals;
+    @org.springframework.beans.factory.annotation.Autowired com.example.perfume_budget.platform.billing.job.ChargeRunner runner;
+    @org.springframework.beans.factory.annotation.Autowired com.example.perfume_budget.platform.billing.settings.BillingSettingsService settingsService;
+
+    @Test
+    void theJobsThemselvesRefuseWhatIsNotDueYet_independentlyOfTheDueQuery() throws Exception {
+        failFirstRenewal();
+        int charges = chargeCalls();
+        // called directly, bypassing the due queries: a retry before its stored instant and a grace expiry before the grace end do nothing
+        assertThat(renewals.retry(tenantId, f().plus(Duration.ofHours(23)), settingsService.current())).isEqualTo(com.example.perfume_budget.platform.billing.job.RenewalService.Result.SKIPPED);
+        assertThat(renewals.expireGrace(tenantId, day(7).minusSeconds(1), settingsService.current())).isEqualTo(com.example.perfume_budget.platform.billing.job.RenewalService.Result.SKIPPED);
+        assertThat(chargeCalls()).isEqualTo(charges);
+        assertThat(subscriptionField("access_state")).isEqualTo("GRACE");
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ?", tenantId)).isEqualTo(1);
+    }
+
+    @Test
+    void theChargeRunner_neverSendsOrVerifiesAFlaggedPayment() throws Exception {
+        long id = insertPayment(rn(1, 1), "RENEWAL", 39900, "PENDING", 1, end.toString(), "2027-04-15T09:00:00Z");
+        exec("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = 'AMOUNT_MISMATCH' WHERE id = ?", id);
+        com.example.perfume_budget.platform.billing.ledger.Payment p = paymentRepoForRunner.findById(id).orElseThrow();
+        assertThat(runner.run(p, false)).isEqualTo(com.example.perfume_budget.platform.billing.job.ChargeRunner.Outcome.HELD);
+        assertThat(runner.run(p, true)).isEqualTo(com.example.perfume_budget.platform.billing.job.ChargeRunner.Outcome.HELD);
+        assertThat(chargeCalls()).isZero();
+        assertThat(verifyCalls()).isZero();
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired com.example.perfume_budget.platform.billing.ledger.BillingPaymentRepository paymentRepoForRunner;
+
     @org.springframework.beans.factory.annotation.Autowired com.example.perfume_budget.platform.billing.recon.ReconciliationService recon;
     @org.springframework.beans.factory.annotation.Autowired io.micrometer.core.instrument.MeterRegistry meters;
 

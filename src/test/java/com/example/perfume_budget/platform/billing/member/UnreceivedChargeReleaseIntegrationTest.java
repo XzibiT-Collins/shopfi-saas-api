@@ -218,7 +218,11 @@ class UnreceivedChargeReleaseIntegrationTest extends AbstractMemberBillingIntegr
         assertThat(audit(rn(1, 1), "PAYMENT_UNCONFIRMED")).isZero();
         assertThat(string("SELECT status FROM master.billing_payments WHERE reference = ?", rn(1, 1))).isEqualTo("PENDING");
         Payment p = paymentRepo.find(TEST, rn(1, 1)).orElseThrow();
-        assertThat(releaseNow(p)).isFalse();
+        for (int i = 0; i < 3; i++) {
+            assertThat(releaseNow(p)).as("however many times it is asked").isFalse();
+        }
+        assertThat(audit(rn(1, 1), "PAYMENT_UNCONFIRMED")).isZero();
+        assertThat(paymentRepo.findById(p.id()).orElseThrow().status()).isEqualTo("PENDING");
     }
 
     @Test
