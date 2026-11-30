@@ -218,6 +218,23 @@ class PlanChangeIntegrationTest extends AbstractMemberBillingIntegrationTest {
                 + "AND actor_id = ?", tenantId, adminUserId)).isEqualTo(1);
         assertThat(EventSink.tenantEvictions(tenantId)).as("TenantSubscriptionChangedEvent reached an AFTER_COMMIT listener").isGreaterThanOrEqualTo(1);
         assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'UPGRADE_APPLIED' AND tenant_id = ?", tenantId)).isEqualTo(1);
+        // the token of a charged upgrade is spent: reusing it under a NEW key is an invalid token (not a version conflict)
+        assertThat(code(applyChange(p.get("previewToken").asText(), idem()), 400)).isEqualTo("PREVIEW_TOKEN_INVALID");
+        assertThat(fake.totalChargesCreated()).isEqualTo(1);
+    }
+
+    @Test
+    void upgradeProration_usesThePriceLockOfTheSubscription_notTheLiveCatalogPrice() throws Exception {
+        // the member locked an older, cheaper price (29900); the catalog now says 39900: the delta is against the LOCK (BR-09)
+        putActive(GROWTH, "MONTHLY", 29900, periodStart);
+        JsonNode p = preview(SCALE, "MONTHLY");
+        assertThat(p.at("/from/pricePesewas").asLong()).isEqualTo(29900);
+        assertThat(p.at("/proration/priceDifferencePesewas").asLong()).isEqualTo(70000);
+        long expected = prorate(29900, 99900, p.at("/proration/periodSeconds").asLong(), p.at("/proration/remainingSeconds").asLong());
+        assertThat(p.get("chargeNowPesewas").asLong()).isEqualTo(expected);
+        MockHttpServletResponse r = applyChange(p.get("previewToken").asText(), idem());
+        assertThat(r.getStatus()).isEqualTo(200);
+        assertThat(fake.requests("POST", "/transaction/charge_authorization").get(0).amount()).isEqualTo(expected);
     }
 
     @Test

@@ -134,7 +134,7 @@ class MemberCardIntegrationTest extends AbstractMemberBillingIntegrationTest {
         tenants.ensureTenant("billcrd2");
         long other = scalar("SELECT id FROM master.tenants WHERE slug = 'billcrd2'");
         String foreign = "sub-card-t-" + "b".repeat(24);
-        exec("INSERT INTO master.billing_card_checkouts (reference, tenant_id, environment, expires_at) VALUES (?, ?, 'TEST', now() + interval '1 hour')", foreign, other);
+        exec("INSERT INTO master.billing_card_checkouts (reference, tenant_id, environment, expires_at) VALUES (?, ?, 'TEST', TIMESTAMPTZ '2100-01-01 00:00:00+00')", foreign, other);
         MockHttpServletResponse r = verify(foreign);
         assertThat(r.getStatus()).isEqualTo(404);
         assertThat(r.getContentAsString()).isEqualTo(unknown.getContentAsString());
