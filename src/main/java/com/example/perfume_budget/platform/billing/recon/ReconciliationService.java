@@ -60,12 +60,15 @@ public class ReconciliationService {
     private final BillingSettingsService settings;
     private final BillingClock clock;
     private final TransactionTemplate tx;
+    private final com.example.perfume_budget.platform.billing.ledger.UnreceivedChargeRelease unreceived;
     private final io.micrometer.core.instrument.MeterRegistry meters;
 
     public ReconciliationService(JdbcTemplate jdbc, PaystackPlatformClient paystack, BillingPaymentRepository payments,
                                  PaymentApplyService paymentApply, RefundApplyService refundApply, FindingService findings,
                                  BillingSettingsService settings, BillingClock clock, PlatformTransactionManager txManager,
-                                 io.micrometer.core.instrument.MeterRegistry meters) {
+                                 io.micrometer.core.instrument.MeterRegistry meters,
+                                 com.example.perfume_budget.platform.billing.ledger.UnreceivedChargeRelease unreceived) {
+        this.unreceived = unreceived;
         this.meters = meters;
         this.jdbc = jdbc;
         this.paystack = paystack;
@@ -135,7 +138,7 @@ public class ReconciliationService {
         Instant threshold = now.minus(Duration.ofMinutes(Math.max(1, cfg.reconcileIntervalMinutes())));
         for (Payment p : payments.stuck(env, threshold, 200)) {
             counts[0]++;
-            if (verifyAndApply(env, p.reference())) {
+            if (verifyAndApply(env, p)) {
                 counts[1]++;
             }
         }
@@ -144,6 +147,20 @@ public class ReconciliationService {
     /** verify + the shared apply path; true when the apply changed the payment (SUCCEEDED / FAILED). */
     private boolean verifyAndApply(BillingEnvironment env, String reference) {
         PaystackResult<Transaction> verified = paystack.verify(env, reference);
+        if (!(verified instanceof PaystackResult.Ok<Transaction> ok)) {
+            return false;
+        }
+        PaymentApplyService.Outcome o = tx.execute(s -> paymentApply.applyVerifiedCharge(env, ok.value(), BillingActor.SYSTEM));
+        return o == PaymentApplyService.Outcome.SUCCEEDED || o == PaymentApplyService.Outcome.FAILED;
+    }
+
+    /** As above for a STUCK payment: a "404 unknown reference" answer is counted toward releasing a charge Paystack never received. */
+    private boolean verifyAndApply(BillingEnvironment env, Payment p) {
+        PaystackResult<Transaction> verified = paystack.verify(env, p.reference());
+        if (verified instanceof PaystackResult.Rejected<Transaction> rej && rej.httpStatus() == 404) {
+            // Paystack never heard of it: after a safe window and repeated answers the in-flight slot is released (BILL-03 QA-M2)
+            return Boolean.TRUE.equals(tx.execute(s -> unreceived.onUnknownReference(env, p)));
+        }
         if (!(verified instanceof PaystackResult.Ok<Transaction> ok)) {
             return false;
         }

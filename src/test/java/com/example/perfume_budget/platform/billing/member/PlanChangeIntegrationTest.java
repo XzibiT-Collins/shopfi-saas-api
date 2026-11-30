@@ -293,6 +293,79 @@ class PlanChangeIntegrationTest extends AbstractMemberBillingIntegrationTest {
         assertThat(scalar("SELECT count(*) FROM master.billing_documents WHERE payment_id = ? AND plan_code = 'GROWTH'", id)).isEqualTo(2);
     }
 
+    @Autowired com.example.perfume_budget.platform.billing.recon.ReconciliationService recon;
+
+    private void reconcile() {
+        recon.execute(recon.start(com.example.perfume_budget.platform.billing.BillingEnvironment.TEST, false, "test"));
+    }
+
+    private void createdAt(String reference, Instant at) {
+        exec("UPDATE master.billing_payments SET created_at = ?::timestamptz WHERE reference = ?", at.toString(), reference);
+    }
+
+    /** QA-M2: an upgrade charge Paystack never received must not hold the in-flight slot for ever. */
+    @Test
+    void upgrade_neverReceivedByPaystack_isReleasedAfterTheWindowAndRepeatedUnknownAnswers_thenANewUpgradeIsAccepted() throws Exception {
+        storeCard(tenantId, FakeCard.SERVER_ERROR); // HTTP 500, nothing processed: verify answers 404
+        JsonNode p = preview(SCALE, "MONTHLY");
+        assertThat(applyChange(p.get("previewToken").asText(), idem()).getStatus()).isEqualTo(202);
+        createdAt(upRef(1), now.minus(Duration.ofHours(2))); // older than the window
+        reconcile(); // first unknown answer: not enough
+        assertThat(paymentStatus(upRef(1))).isEqualTo("PENDING");
+        assertThat(subscriptionField("payment_status")).isEqualTo("PENDING");
+        assertThat(code(adminPost("/changes/preview", "{\"planId\":" + SCALE + ",\"interval\":\"MONTHLY\"}"), 409)).isEqualTo("PAYMENT_PENDING");
+        reconcile(); // second unknown answer: released
+        assertThat(paymentStatus(upRef(1))).isEqualTo("FAILED");
+        assertThat(string("SELECT failure_code FROM master.billing_payments WHERE reference = ?", upRef(1))).isEqualTo("NOT_RECEIVED");
+        assertThat(subscriptionField("payment_status")).isEqualTo("CURRENT");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("access_state")).as("no grace").isEqualTo("FULL");
+        assertThat(planCode()).isEqualTo("GROWTH");
+        assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE reference = ? AND action = 'PAYMENT_FAILED' AND reason = 'NOT_RECEIVED'", upRef(1))).isEqualTo(1);
+        // the member can change plan again (a NEW reference)
+        storeCard(tenantId, FakeCard.SUCCESS);
+        MockHttpServletResponse ok = applyChange(preview(SCALE, "MONTHLY").get("previewToken").asText(), idem());
+        assertThat(ok.getStatus()).as(ok.getContentAsString()).isEqualTo(200);
+        assertThat(body(ok).at("/data/payment/reference").asText()).isEqualTo(upRef(2));
+        // a later round never touches a settled payment
+        reconcile();
+        assertThat(paymentStatus(upRef(2))).isEqualTo("SUCCESS");
+    }
+
+    @Test
+    void upgrade_aYoungUnreceivedCharge_isNeverReleased_howeverManyUnknownAnswers() throws Exception {
+        storeCard(tenantId, FakeCard.SERVER_ERROR);
+        JsonNode p = preview(SCALE, "MONTHLY");
+        assertThat(applyChange(p.get("previewToken").asText(), idem()).getStatus()).isEqualTo(202);
+        createdAt(upRef(1), now.minus(Duration.ofMinutes(10)));
+        for (int i = 0; i < 4; i++) {
+            reconcile();
+        }
+        assertThat(paymentStatus(upRef(1))).isEqualTo("PENDING");
+        assertThat(subscriptionField("payment_status")).isEqualTo("PENDING");
+    }
+
+    @Test
+    void upgrade_aLateSuccessAfterTheRelease_stillSettlesExactlyOnce_planChanges_notFlagged() throws Exception {
+        storeCard(tenantId, FakeCard.SERVER_ERROR);
+        JsonNode p = preview(SCALE, "MONTHLY");
+        assertThat(applyChange(p.get("previewToken").asText(), idem()).getStatus()).isEqualTo(202);
+        createdAt(upRef(1), now.minus(Duration.ofHours(3)));
+        reconcile();
+        reconcile();
+        assertThat(paymentStatus(upRef(1))).isEqualTo("FAILED");
+        // Paystack had it after all: the verified success settles through the normal apply path (billing.md 21 item 43: advance or flag)
+        long amount = scalar("SELECT amount_pesewas FROM master.billing_payments WHERE reference = ?", upRef(1));
+        fake.seedTransaction(upRef(1), amount, ownerEmail(), "success");
+        assertThat(signedHook(chargeBody("charge.success", 7004, upRef(1), amount, "success")).getStatus()).isEqualTo(200);
+        drainWorker();
+        assertThat(paymentStatus(upRef(1))).isEqualTo("SUCCESS");
+        assertThat(planCode()).isEqualTo("SCALE");
+        assertThat(string("SELECT flagged::text FROM master.billing_payments WHERE reference = ?", upRef(1))).isEqualTo("false");
+        assertThat(subscriptionField("payment_status")).isEqualTo("CURRENT");
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND purpose = 'UPGRADE' AND status = 'SUCCESS'", tenantId)).isEqualTo(1);
+    }
+
     @Test
     void upgrade_entitlementsChangeOnTheVeryNextRequest() throws Exception {
         // Growth has no ACCOUNTING; Scale has: the plan page of the tenant shows the new plan right after the upgrade

@@ -64,7 +64,8 @@ class MemberCardIntegrationTest extends AbstractMemberBillingIntegrationTest {
         assertThat(d.get("reference").asText()).matches("^sub-card-t-[a-z0-9]{24}$");
         assertThat(d.get("verificationAmountPesewas").asLong()).isEqualTo(100);
         assertThat(d.get("currency").asText()).isEqualTo("GHS");
-        assertThat(Instant.parse(d.get("expiresAt").asText())).isEqualTo(now.plus(Duration.ofMinutes(30)));
+        assertThat(Instant.parse(d.get("expiresAt").asText())).as("now + 30 min (the billing clock keeps ticking: whole seconds of drift)")
+                .isBetween(now.plus(Duration.ofMinutes(30)), now.plus(Duration.ofMinutes(30)).plusSeconds(5));
         assertThat(scalar("SELECT count(*) FROM master.billing_card_checkouts WHERE tenant_id = ? AND reference = ?", tenantId, d.get("reference").asText())).isEqualTo(1);
         // the call to Paystack carried the owner e-mail and a callback URL from CONFIG / the tenant record, never a request value
         String ref = d.get("reference").asText();

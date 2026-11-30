@@ -84,6 +84,12 @@ public class BillingPaymentRepository {
         return n != null && n > 0;
     }
 
+    /** How many audit rows of {@code action} exist for the payment reference (the reconciliation counts its unknown-reference answers). */
+    public long countAudit(String reference, String action) {
+        Long n = jdbc.queryForObject("SELECT count(*) FROM master.billing_audit_log WHERE reference = ? AND action = ?", Long.class, reference, action);
+        return n == null ? 0 : n;
+    }
+
     /** The in-flight payment of the tenant, if any (member reads: the id a client polls). */
     public Optional<Long> inFlightId(long tenantId) {
         return jdbc.queryForList("SELECT id FROM master.billing_payments WHERE tenant_id = ? AND status IN ('INITIATED','PENDING') "
