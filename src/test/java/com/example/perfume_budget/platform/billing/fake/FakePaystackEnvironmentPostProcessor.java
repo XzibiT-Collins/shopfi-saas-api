@@ -20,7 +20,9 @@ public final class FakePaystackEnvironmentPostProcessor implements EnvironmentPo
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             environment.getPropertySources().addFirst(new MapPropertySource("billing-prod-like-test-keys", Map.of(
-                    "platform.encryption.key", "prod-like-test-platform-key-0123456789abcdef")));
+                    "platform.encryption.key", "prod-like-test-platform-key-0123456789abcdef",
+                    // the guard demands the frontend origin: the platform domain these prod-profile tests configure
+                    "billing.callback-base-url", "https://" + environment.getProperty("tenant.base-domain", "shopfi.test"))));
             return;
         }
         FakePaystackServer fake = FakePaystackServer.shared();
