@@ -120,6 +120,31 @@ public class PaymentApplyService {
         return Outcome.STILL_PENDING; // pending / ongoing at Paystack: the caller retries later
     }
 
+    /**
+     * A charge the provider REFUSED (for example a 400) AND whose reference Paystack does not know: verified by the caller with
+     * {@code verify} (404), because a refusal alone never proves failure (billing.md 21 item 30, an earlier attempt may have
+     * succeeded). Marks an in-flight payment FAILED and hands the failure to the state machine exactly like a verified decline.
+     */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public Outcome applyRejectedCharge(BillingEnvironment env, String reference, BillingActor actor) {
+        Optional<Payment> peek = payments.find(env, reference);
+        if (peek.isEmpty()) {
+            return Outcome.UNKNOWN_REFERENCE;
+        }
+        subscriptions.lock(peek.get().tenantId());
+        Payment p = payments.lock(env, reference).orElseThrow();
+        if (!p.inFlight()) {
+            return Outcome.ALREADY_APPLIED;
+        }
+        Instant now = clock.now();
+        payments.markFailed(p.id(), "REJECTED", now);
+        audit.write(actor, p.tenantId(), p.tenantSlug(), "PAYMENT_FAILED", reference, "REJECTED",
+                Map.of("status", p.status()), Map.of("status", "FAILED"));
+        advanceOnFailure(p, actor, now);
+        events.publishEvent(new PaymentFailed(p.id(), p.tenantId(), reference, p.purpose(), "REJECTED"));
+        return Outcome.FAILED;
+    }
+
     private static String mismatch(Payment p, Transaction tx) {
         if (tx.amountPesewas() != p.amountPesewas()) {
             return "AMOUNT_MISMATCH";

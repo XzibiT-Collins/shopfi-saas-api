@@ -19,6 +19,9 @@ public class OnboardingRateLimiter {
     private final TokenBucketRateLimiter findStoreIp;
     private final TokenBucketRateLimiter findStoreSlug;
     private final TokenBucketRateLimiter plansIp;
+    private final TokenBucketRateLimiter cardInitIp;
+    private final TokenBucketRateLimiter cardInitToken;
+    private final TokenBucketRateLimiter cardVerifyIp;
 
     public OnboardingRateLimiter(OnboardingProperties p) {
         int max = p.getMaxTrackedKeys();
@@ -32,10 +35,26 @@ public class OnboardingRateLimiter {
         this.findStoreIp = build(p.getFindStoreIp(), max);
         this.findStoreSlug = build(p.getFindStoreSlug(), max);
         this.plansIp = build(p.getPlansIp(), max);
+        this.cardInitIp = build(p.getCardInitIp(), max);
+        this.cardInitToken = build(p.getCardInitToken(), max);
+        this.cardVerifyIp = build(p.getCardVerifyIp(), max);
     }
 
     private static TokenBucketRateLimiter build(OnboardingProperties.Limit l, int maxKeys) {
         return new TokenBucketRateLimiter(l.getCapacity(), Duration.ofSeconds(l.getPeriodSeconds()), maxKeys, System::nanoTime);
+    }
+
+    public void checkCardInitIp(String ip) {
+        check(cardInitIp, ip);
+    }
+
+    /** The key is the SHA-256 of the setup token (never the token itself), so the bucket map holds no secret. */
+    public void checkCardInitToken(String tokenDigest) {
+        check(cardInitToken, tokenDigest);
+    }
+
+    public void checkCardVerifyIp(String ip) {
+        check(cardVerifyIp, ip);
     }
 
     /** API-RD-04: on the request input only, BEFORE any lookup, so a 429 is identical for known and unknown stores. */

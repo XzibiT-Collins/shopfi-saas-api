@@ -49,7 +49,7 @@ class BackgroundCallerScanTest {
                 "ShopFloorStockHandler#handleShopFloorStockChange", "OTPEmailSendHandler#handleLoginOtpEvent",
                 "ForgotPasswordHandler#handlePasswordResetEvent", "OrderStatusHandler#handleOrderStatusChangeEvent",
                 "EntitlementCache#onPlansChanged", "EntitlementCache#onTenantSubscriptionChanged",
-                "CustomDomainReverifyScheduler#round", "OutboxDrainScheduler#start");
+                "CustomDomainReverifyScheduler#round", "OutboxDrainScheduler#start", "BillingRoundScheduler#start");
         assertThat(kinds.values()).as("today every background path is explicitly NOT gated").containsOnly("NotPlanGated");
         assertThat(kinds).hasSizeGreaterThanOrEqualTo(20);
         assertThat(scan.gatedNodes().stream().map(Object::toString)).contains("TaxServiceImpl#createTax",

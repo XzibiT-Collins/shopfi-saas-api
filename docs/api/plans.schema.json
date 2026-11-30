@@ -252,7 +252,8 @@
           "required": ["plans", "features"],
           "properties": {
             "plans": { "type": "array", "items": { "$ref": "#/$defs/PlanPublic" } },
-            "features": { "type": "array", "items": { "$ref": "#/$defs/Feature" } }
+            "features": { "type": "array", "items": { "$ref": "#/$defs/Feature" } },
+            "cardRequired": { "description": "BILL-02: present (true) only while the signup goes through the card step; absent otherwise.", "const": true }
           }
         }
       }

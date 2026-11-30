@@ -40,6 +40,10 @@ public class OnboardingProperties {
     private Limit findStoreSlug = new Limit(3, 3600);
     /** PLAN-01 public plan list ({@code GET /plans}): per client IP (plans.md section 12). */
     private Limit plansIp = new Limit(60, 60);
+    /** BILL-02 card step (billing.md section 18): checkout initialization per IP and per setup token, callback verify per IP. */
+    private Limit cardInitIp = new Limit(10, 600);
+    private Limit cardInitToken = new Limit(5, 600);
+    private Limit cardVerifyIp = new Limit(20, 600);
 
     /** {@code capacity} requests per {@code periodSeconds} (burst = capacity, continuous refill). */
     @Getter

@@ -168,6 +168,19 @@ public class PaystackPlatformClient {
         return call(env, "charge", true, "POST", "/transaction/charge_authorization", payload, PaystackPlatformClient::transaction, false);
     }
 
+    /**
+     * {@code POST /customer/deactivate_authorization} (billing.md 9.5.1). A 404 / "already inactive" answer is reported as
+     * {@link PaystackResult.Rejected}; the caller treats a rejection of an unknown or already inactive code as done.
+     */
+    public PaystackResult<Boolean> deactivateAuthorization(BillingEnvironment env, String authorizationCode) {
+        if (authorizationCode == null || authorizationCode.isBlank()) {
+            throw new IllegalArgumentException("authorization code is required");
+        }
+        ObjectNode payload = JSON.createObjectNode();
+        payload.put("authorization_code", authorizationCode);
+        return call(env, "deactivate", true, "POST", "/customer/deactivate_authorization", payload, d -> Boolean.TRUE, false);
+    }
+
     /** {@code POST /refund}: {@code merchant_note} carries our refund key so a refund event can be matched (12.5). */
     public PaystackResult<RefundResult> refund(BillingEnvironment env, RefundCommand cmd) {
         requireReference(cmd.transactionReference());

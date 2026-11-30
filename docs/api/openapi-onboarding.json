@@ -1,6 +1,105 @@
 {
   "components" : {
     "schemas" : {
+      "CardDisplay" : {
+        "properties" : {
+          "bank" : {
+            "type" : "string"
+          },
+          "brand" : {
+            "type" : "string"
+          },
+          "expMonth" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "expYear" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "expiringSoon" : {
+            "type" : "boolean"
+          },
+          "last4" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "CardSetupInitRequest" : {
+        "properties" : {
+          "slug" : {
+            "maxLength" : 40,
+            "minLength" : 2,
+            "type" : "string"
+          }
+        },
+        "required" : [ "slug" ],
+        "type" : "object"
+      },
+      "CardSetupView" : {
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "firstChargePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "plan" : {
+            "$ref" : "#/components/schemas/Plan"
+          },
+          "trialDays" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "trialEligible" : {
+            "type" : "boolean"
+          },
+          "trialEndsAtEstimate" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "verificationAmountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "Checkout" : {
+        "properties" : {
+          "checkoutUrl" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "reference" : {
+            "type" : "string"
+          },
+          "verificationAmountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "CustomApiResponseCheckout" : {
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/Checkout"
+          },
+          "description" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "CustomApiResponseOnboardingStatusResponse" : {
         "properties" : {
           "data" : {
@@ -16,6 +115,17 @@
         "properties" : {
           "data" : {
             "$ref" : "#/components/schemas/PublicPlansView"
+          },
+          "description" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "CustomApiResponseVerifyView" : {
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/VerifyView"
           },
           "description" : {
             "type" : "string"
@@ -69,6 +179,22 @@
           "adminLoginUrl" : {
             "type" : "string"
           },
+          "cardRequired" : {
+            "type" : "boolean"
+          },
+          "cardSetup" : {
+            "$ref" : "#/components/schemas/CardSetupView"
+          },
+          "cardSetupExpiresAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "cardSetupToken" : {
+            "type" : "string"
+          },
+          "phase" : {
+            "type" : "string"
+          },
           "slug" : {
             "type" : "string"
           },
@@ -76,6 +202,17 @@
             "type" : "string"
           },
           "storefrontUrl" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Plan" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "name" : {
             "type" : "string"
           }
         },
@@ -173,6 +310,9 @@
       },
       "PublicPlansView" : {
         "properties" : {
+          "cardRequired" : {
+            "type" : "boolean"
+          },
           "features" : {
             "items" : {
               "$ref" : "#/components/schemas/FeatureView"
@@ -268,6 +408,29 @@
         },
         "required" : [ "email", "otp", "slug" ],
         "type" : "object"
+      },
+      "VerifyView" : {
+        "properties" : {
+          "card" : {
+            "$ref" : "#/components/schemas/CardDisplay"
+          },
+          "cardRequired" : {
+            "type" : "boolean"
+          },
+          "phase" : {
+            "type" : "string"
+          },
+          "slug" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "trialGranted" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
       }
     }
   },
@@ -278,6 +441,106 @@
   },
   "openapi" : "3.1.0",
   "paths" : {
+    "/api/v1/platform/onboarding/card/callback-verify" : {
+      "get" : {
+        "operationId" : "callbackVerify",
+        "parameters" : [ {
+          "description" : "Single-use card setup token",
+          "in" : "header",
+          "name" : "X-Card-Setup-Token",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "reference",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CustomApiResponseVerifyView"
+                }
+              }
+            },
+            "description" : "New phase, card display data, trialGranted. Idempotent for 15 minutes after a success"
+          },
+          "400" : {
+            "description" : "CARD_AUTH_FAILED with retryAllowed and a reason"
+          },
+          "404" : {
+            "description" : "Token unknown, expired, replayed or of another signup (one body)"
+          },
+          "409" : {
+            "description" : "BILLING_NOT_CONFIGURED"
+          },
+          "429" : {
+            "description" : "Rate limit (Retry-After)"
+          },
+          "503" : {
+            "description" : "PROVIDER_UNAVAILABLE"
+          }
+        },
+        "summary" : "Verify the authorization after the hosted checkout, store the card and continue provisioning (token-gated)",
+        "tags" : [ "Tenant onboarding" ]
+      }
+    },
+    "/api/v1/platform/onboarding/card/initialize" : {
+      "post" : {
+        "operationId" : "initialize",
+        "parameters" : [ {
+          "description" : "Single-use card setup token",
+          "in" : "header",
+          "name" : "X-Card-Setup-Token",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CardSetupInitRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CustomApiResponseCheckout"
+                }
+              }
+            },
+            "description" : "Hosted checkout URL (allow-listed host) and the reference"
+          },
+          "404" : {
+            "description" : "Token unknown, expired, replayed or of another signup (one body)"
+          },
+          "409" : {
+            "description" : "BILLING_NOT_CONFIGURED"
+          },
+          "429" : {
+            "description" : "Rate limit or the per-e-mail daily cap (Retry-After)"
+          },
+          "503" : {
+            "description" : "CARD_SETUP_PAUSED or PROVIDER_UNAVAILABLE"
+          }
+        },
+        "summary" : "Start the hosted checkout of the card verification hold (token-gated)",
+        "tags" : [ "Tenant onboarding" ]
+      }
+    },
     "/api/v1/platform/onboarding/find-store" : {
       "post" : {
         "operationId" : "findStore",
@@ -482,6 +745,9 @@
   },
   "tags" : [ {
     "description" : "Public self-service signup. Contract: docs/api/onboarding.md. Error bodies are the CustomApiResponse envelope; 429 carries Retry-After (seconds).",
+    "name" : "Tenant onboarding"
+  }, {
+    "description" : "Card step of the signup. Contract: docs/api/billing.md section 5. 429 carries Retry-After.",
     "name" : "Tenant onboarding"
   } ]
 }

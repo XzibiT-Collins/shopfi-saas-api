@@ -50,6 +50,8 @@ public class TenantProvisioningService {
     private final com.example.perfume_budget.platform.plan.repository.PlanRepository planRepository;
     /** BILL-01b: the trial clock and the subscription row are written by the state service only. */
     private final com.example.perfume_budget.platform.billing.state.SubscriptionStateService stateService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.perfume_budget.platform.billing.card.SignupBilling signupBilling;
 
     public TenantProvisioningService(TenantRepository tenantRepository, TenantSchemaMigrator migrator,
                                      TenantSeeder tenantSeeder, PlatformTransactionManager transactionManager,
@@ -121,7 +123,11 @@ public class TenantProvisioningService {
                 }
                 // PLAN-01: the trial starts when provisioning FIRST completes; set only while null (Security L5), so a
                 // reprovision or a re-approve never resets it. Same transaction as the move to ACTIVE.
-                stateService.startTrialIfUnset(tenantId);
+                // BILL-02: a signup with a card on file gets its PAYSTACK subscription here (E1, same transaction); every other
+                // tenant keeps the pre-billing trial rule.
+                if (signupBilling == null || !signupBilling.onProvisioned(tenantId)) {
+                    stateService.startTrialIfUnset(tenantId);
+                }
             });
             log.info("Provisioned tenant {}", v.slug());
             return new ProvisioningResult(tenantId, v.slug(), v.schemaName(), TenantStatus.ACTIVE);

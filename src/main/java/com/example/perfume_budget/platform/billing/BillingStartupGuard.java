@@ -35,10 +35,57 @@ public class BillingStartupGuard {
             keyProblem("billing.card-fingerprint.key", env.getProperty("billing.card-fingerprint.key", ""), false, extra);
             problems = new ArrayList<>(problems);
             problems.addAll(extra);
+            problems.addAll(callbackProblems(env.getProperty("billing.callback-base-url", ""), env.getProperty("tenant.base-domain", ""),
+                    env.getProperty("tenant.platform-domains", "")));
         }
         if (!problems.isEmpty()) {
             throw new IllegalStateException("Refusing to start: " + String.join("; ", problems));
         }
+    }
+
+    /**
+     * The card-step callback origin (billing.md 5.3): outside dev/test it must be set EXPLICITLY (no fallback to the API base URL),
+     * {@code https}, an origin only (no path, query, fragment or user info) and its host must be the platform's own frontend host
+     * ({@code tenant.base-domain} or one of {@code tenant.platform-domains}): Paystack sends the buyer, with the checkout reference,
+     * to this URL. Pure and unit-tested; the messages never print the value.
+     */
+    public static List<String> callbackProblems(String raw, String baseDomain, String platformDomains) {
+        List<String> out = new ArrayList<>();
+        String name = "billing.callback-base-url";
+        if (raw == null || raw.isBlank()) {
+            out.add(name + " must be set (the platform frontend origin, https)");
+            return out;
+        }
+        java.net.URI u;
+        try {
+            u = new java.net.URI(raw.trim());
+        } catch (java.net.URISyntaxException e) {
+            out.add(name + " is not a valid URL");
+            return out;
+        }
+        if (!"https".equals(u.getScheme())) {
+            out.add(name + " must use https");
+        }
+        if (u.getRawUserInfo() != null || u.getRawQuery() != null || u.getRawFragment() != null
+                || (u.getRawPath() != null && !u.getRawPath().isEmpty() && !u.getRawPath().equals("/"))) {
+            out.add(name + " must be an origin only (no path, query, fragment or user info)");
+        }
+        String host = u.getHost() == null ? "" : u.getHost().toLowerCase(java.util.Locale.ROOT);
+        List<String> allowed = new ArrayList<>();
+        if (baseDomain != null && !baseDomain.isBlank()) {
+            allowed.add(baseDomain.trim().toLowerCase(java.util.Locale.ROOT));
+        }
+        if (platformDomains != null) {
+            for (String d : platformDomains.split(",")) {
+                if (!d.isBlank()) {
+                    allowed.add(d.trim().toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+        }
+        if (host.isEmpty() || !allowed.contains(host)) {
+            out.add(name + " host must be the platform frontend host (tenant.base-domain or tenant.platform-domains)");
+        }
+        return out;
     }
 
     /** Pure rule set, unit-tested directly. */

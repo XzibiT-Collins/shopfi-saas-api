@@ -9,6 +9,9 @@
 <p th:if="${vars['shopName']}" th:text="'Shop: ' + ${vars['shopName']}"></p>
 <p th:if="${vars['planName']}" th:text="'Plan: ' + ${vars['planName']}"></p>
 <p th:if="${vars['amount']}" th:text="'Amount: GHS ' + ${vars['amount']}"></p>
+<p th:if="${vars['trialEndsAt']}" th:text="'Trial ends: ' + ${vars['trialEndsAt']}"></p>
+<p th:if="${vars['daysLeft']}" th:text="'Days left: ' + ${vars['daysLeft']}"></p>
+<p th:if="${vars['cardLast4']}" th:text="'Card ending in ' + ${vars['cardLast4']}"></p>
 <p th:if="${vars['graceEndsAt']}" th:text="'Grace ends: ' + ${vars['graceEndsAt']}"></p>
 <p th:if="${vars['effectiveAt']}" th:text="'Effective: ' + ${vars['effectiveAt']}"></p>
 <p th:if="${vars['billingUrl']}" th:text="'Billing page: ' + ${vars['billingUrl']}"></p>

@@ -1281,6 +1281,8 @@ the wizard simply hides the "you start on ..." line (PLAN-05 AC8). The trial lin
 CORS stays the onboarding zone: tenant origins are **not** allowed here, so the tenant admin shell never calls this
 endpoint from the browser; it gets the same list as `publicPlans` of `GET /admin/subscription` (13).
 
+**`data.cardRequired` (BILL-02, optional).** `true` only while the signup would go through the card step ([billing.md](billing.md) section 5.1: billing enabled, `cardRequiredAtSignup`, active credentials verified); the key is ABSENT otherwise, so with billing off the body is byte-identical to before and every example below stays valid. The pricing page states the card requirement exactly when the key is `true`. It is composed per request and never cached with the plan list (the 60 s cache holds the plans only).
+
 `public-plans` is exactly the seed state (the same three plans as `platform-plans-list`, and the state every 402 and
 subscription example assumes):
 
