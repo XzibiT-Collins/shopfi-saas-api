@@ -19,10 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -75,14 +73,11 @@ public class DocumentIssuer {
     private final TenantLinkBuilder links;
     private final MeterRegistry meters;
     private final BillingAuditService audit;
-    private final TransactionTemplate nested;
 
     public DocumentIssuer(JdbcTemplate jdbc, BillingDocumentNumbers numbers, BillingSettingsService settings, BillingClock clock,
-                          BillingOutboxService outbox, TenantLinkBuilder links, MeterRegistry meters, BillingAuditService audit,
-                          PlatformTransactionManager txm) {
+                          BillingOutboxService outbox, TenantLinkBuilder links, MeterRegistry meters, BillingAuditService audit) {
         this.audit = audit;
-        this.nested = new TransactionTemplate(txm);
-        this.nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+
         this.jdbc = jdbc;
         this.numbers = numbers;
         this.settings = settings;
@@ -228,6 +223,31 @@ public class DocumentIssuer {
 
     private static final int MAX_NUMBER_ATTEMPTS = 50;
 
+    /** Runs {@code work} on the transaction's own connection under a JDBC savepoint (the JPA dialect offers none); a failure rolls back to it. */
+    private <T> T withSavepoint(java.util.function.Supplier<T> work) {
+        java.sql.Connection c = DataSourceUtils.getConnection(jdbc.getDataSource());
+        java.sql.Savepoint sp = null;
+        try {
+            sp = c.setSavepoint();
+            T result = work.get();
+            c.releaseSavepoint(sp);
+            return result;
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException("savepoint failed", e);
+        } catch (RuntimeException e) {
+            try {
+                if (sp != null) {
+                    c.rollback(sp);
+                }
+            } catch (java.sql.SQLException ex) {
+                e.addSuppressed(ex);
+            }
+            throw e;
+        } finally {
+            DataSourceUtils.releaseConnection(c, jdbc.getDataSource());
+        }
+    }
+
     /**
      * Takes the next number and inserts the document under a SAVEPOINT. A unique-number collision (a format without a year that met the
      * yearly counter reset, or a format that reuses another type's prefix: QA-H1) must NEVER block the payment: the insert rolls back to
@@ -239,7 +259,7 @@ public class DocumentIssuer {
         for (int attempt = 1; attempt <= MAX_NUMBER_ATTEMPTS; attempt++) {
             String number = numbers.allocate(type, year, format);
             try {
-                Long id = nested.execute(status -> insertWithNumber.apply(number));
+                Long id = withSavepoint(() -> insertWithNumber.apply(number));
                 return new Numbered(id == null ? -1 : id, number);
             } catch (DuplicateKeyException e) {
                 if (e.getMessage() == null || !e.getMessage().contains("uq_bdoc_number")) {
