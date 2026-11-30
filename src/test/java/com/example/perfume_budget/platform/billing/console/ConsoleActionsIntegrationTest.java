@@ -429,4 +429,22 @@ class ConsoleActionsIntegrationTest extends AbstractConsoleIntegrationTest {
         assertThat(t.get(0).get("actorType").asText()).isEqualTo("PLATFORM_ADMIN");
         assertThat(t.get(1).get("event").asText()).isEqualTo("ACCESS_RESTRICTED_MANUAL");
     }
+
+    @Test
+    void theTransitionLogIsInsertOnly_andAnIllegalActionLeavesNoRow() throws Exception {
+        assertThat(act("RESTRICT", null).getStatus()).isEqualTo(200);
+        long rows = scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", tenantId);
+        assertThat(rows).isEqualTo(1);
+        assertThat(act("RESTRICT", null).getStatus()).as("already restricted").isEqualTo(409);
+        assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", tenantId)).isEqualTo(rows);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> exec("UPDATE master.billing_subscription_transitions SET event = 'TRIAL_STARTED' WHERE tenant_id = ?", tenantId))
+                .hasMessageContaining("append-only");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> exec("DELETE FROM master.billing_subscription_transitions WHERE tenant_id = ?", tenantId))
+                .hasMessageContaining("append-only");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> exec("TRUNCATE master.billing_subscription_transitions")).hasMessageContaining("append-only");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> exec("INSERT INTO master.billing_subscription_transitions (tenant_id, at, event, to_state, actor_type) VALUES (?, now(), 'lowercase', '{}'::jsonb, 'SYSTEM')", tenantId))
+                .hasMessageContaining("ck_bst_event");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> exec("INSERT INTO master.billing_subscription_transitions (tenant_id, at, event, to_state, actor_type) VALUES (?, now(), 'SOMETHING', '{}'::jsonb, 'ROBOT')", tenantId))
+                .hasMessageContaining("ck_bst_actor");
+    }
 }

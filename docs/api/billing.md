@@ -3435,7 +3435,7 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
 <!-- example: action-billing-managed response BillingManagedEnvelope 409 -->
 ```json
 {
-  "description": "This store is billed through Paystack. Use the billing actions.",
+  "description": "This tenant is billed through Paystack; change it with the billing actions.",
   "data": {
     "code": "BILLING_MANAGED"
   }

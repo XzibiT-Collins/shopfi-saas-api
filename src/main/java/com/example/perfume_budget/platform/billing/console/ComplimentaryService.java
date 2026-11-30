@@ -134,7 +134,7 @@ public class ComplimentaryService {
                 throw BillingErrors.subscriptionVersionConflict(r.expectedVersion(), current);
             }
             if (before == null || !before.complimentary()) {
-                throw new ApiCodeException(HttpStatus.CONFLICT, "NOT_COMPLIMENTARY", "This subscription is not on a complimentary plan.");
+                throw new ApiCodeException(HttpStatus.CONFLICT, "NOT_COMPLIMENTARY", "This subscription is not complimentary.");
             }
             endLocked(before, clock.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS), admin, r.reason());
         });
