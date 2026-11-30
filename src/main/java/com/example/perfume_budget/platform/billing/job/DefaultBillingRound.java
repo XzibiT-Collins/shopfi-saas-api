@@ -54,13 +54,16 @@ public class DefaultBillingRound implements BillingRound {
     private final BillingClock clock;
     private final MeterRegistry meters;
     private final com.example.perfume_budget.platform.billing.console.ComplimentaryService terms;
+    private final com.example.perfume_budget.platform.billing.member.MemberIdempotency idempotency;
 
     public DefaultBillingRound(DataSource dataSource, BillingSettingsService settings, TrialEndService trialEnd, RenewalService renewals,
                                GraceReminders graceReminders, TrialReminders reminders, CardExpiryReminders cardExpiry,
                                AuthorizationCleanup cleanup, CardVerifyRefunds refunds, CardSetupRepository setups, CardStepLimits limits,
                                BillingClock clock, MeterRegistry meters,
-                               com.example.perfume_budget.platform.billing.console.ComplimentaryService terms) {
+                               com.example.perfume_budget.platform.billing.console.ComplimentaryService terms,
+                               com.example.perfume_budget.platform.billing.member.MemberIdempotency idempotency) {
         this.terms = terms;
+        this.idempotency = idempotency;
         this.dataSource = dataSource;
         this.settings = settings;
         this.trialEnd = trialEnd;
@@ -151,6 +154,7 @@ public class DefaultBillingRound implements BillingRound {
         step("authorization-cleanup", () -> cleanup.run(now, cfg, BATCH));
         step("card-refunds", () -> refunds.retryOwed(BATCH));
         step("housekeeping", () -> {
+            idempotency.purgeOld();
             limits.purgeOldEvents();
             setups.expireSuccessTokens(now.minus(Duration.ofMinutes(16)));
             return setups.deleteOrphansAndOld(now.minus(Duration.ofDays(7)));

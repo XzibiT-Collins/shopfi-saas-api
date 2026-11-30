@@ -383,4 +383,18 @@ class PlatformRefundIntegrationTest extends AbstractConsoleIntegrationTest {
                 .hasMessageContaining("append-only");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> exec("DELETE FROM master.billing_refunds WHERE payment_id = ?", p)).hasMessageContaining("never deleted");
     }
+
+    @Test
+    void refundsAreThrottledPerAdmin_429WithRetryAfter_afterTenInTenMinutes() throws Exception {
+        long p = refundable(1, 399000, now.minus(Duration.ofDays(2)));
+        fake.refundsAre("processed");
+        for (int i = 0; i < 10; i++) {
+            MockHttpServletResponse r = refund(p, 100);
+            assertThat(r.getStatus()).as("refund " + i).isEqualTo(200);
+        }
+        MockHttpServletResponse throttled = refund(p, 100);
+        assertThat(throttled.getStatus()).isEqualTo(429);
+        assertThat(Integer.parseInt(throttled.getHeader("Retry-After"))).isGreaterThanOrEqualTo(1);
+        assertThat(refundRows(p, null)).as("the throttled request wrote nothing").isEqualTo(10);
+    }
 }

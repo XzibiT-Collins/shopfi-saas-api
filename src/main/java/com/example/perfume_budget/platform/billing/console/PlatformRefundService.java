@@ -64,6 +64,10 @@ public class PlatformRefundService {
     }
 
     private record Prepared(long refundId, String key, Payment payment, long amount, BillingEnvironment env) {
+        @Override
+        public String toString() {
+            return "Prepared[refundId=" + refundId + "]";
+        }
     }
 
     private final JdbcTemplate jdbc;

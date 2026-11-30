@@ -284,6 +284,11 @@ public class RenewalService {
         return new Started(p.payment(), null, null);
     }
 
+    /** A flagged charge blocks every attempt unless the console RELEASED it (FAILED with a PAYMENT_RELEASED audit row, billing.md 11.10). */
+    private boolean isBlockingFlag(Payment p) {
+        return p.flagged() && !(p.status().equals("FAILED") && payments.countAudit(p.reference(), "PAYMENT_RELEASED") > 0);
+    }
+
     private Prepared prepareRetry(long tenantId, Instant now, boolean member, BillingSettingsData cfg) {
         SubState s = subscriptions.lockSkipLocked(tenantId).orElse(null);
         if (s == null || s.lifecycle() != LifecycleStatus.PAST_DUE || s.complimentary()
@@ -305,9 +310,9 @@ public class RenewalService {
         List<Payment> period = payments.forPeriod(tenantId, env, billed);
         // a flagged charge that is still in flight, or that was SETTLED (money may have been taken for this period), blocks every attempt; one the
         // console RELEASED (FAILED, billing.md 11.10) no longer does: the platform decided it was never going to settle
-        if (period.stream().anyMatch(p -> p.flagged() && (p.inFlight() || p.status().equals("SUCCESS")))) {
+        if (period.stream().anyMatch(p -> isBlockingFlag(p))) {
             // a flagged charge is never retried (Q-L6): ops resolves it; the member is told it is under review (billing.md 17.3)
-            return member ? new Prepared(Result.PENDING, period.stream().filter(p -> p.flagged() && (p.inFlight() || p.status().equals("SUCCESS"))).findFirst().orElse(null), false) : null;
+            return member ? new Prepared(Result.PENDING, period.stream().filter(p -> isBlockingFlag(p)).findFirst().orElse(null), false) : null;
         }
         Optional<Long> inFlight = payments.inFlightId(tenantId);
         if (inFlight.isPresent()) {

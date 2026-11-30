@@ -84,4 +84,10 @@ public class MemberIdempotency {
         tx.executeWithoutResult(st -> jdbc.update("DELETE FROM master.billing_idempotency_keys WHERE tenant_id = ? AND endpoint = ? AND idem_key = ? "
                 + "AND state = 'IN_PROGRESS'", tenantId, endpoint, key));
     }
+
+    /** The replay store is kept 24 hours (billing.md section 1): the billing round drops what is older, for both scopes (tenant and platform admin). */
+    public int purgeOld() {
+        Integer n = tx.execute(st -> jdbc.update("DELETE FROM master.billing_idempotency_keys WHERE created_at < now() - interval '24 hours'"));
+        return n == null ? 0 : n;
+    }
 }

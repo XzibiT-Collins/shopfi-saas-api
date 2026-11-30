@@ -246,6 +246,11 @@ class ConsoleActionsIntegrationTest extends AbstractConsoleIntegrationTest {
         assertThat(planCode()).isEqualTo("GROWTH");
         assertThat(subscriptionField("payment_status")).isEqualTo("CURRENT");
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        // an error answer is not stored: the key is free, the same request is a new attempt (and fails the same way), never a confusing 'in progress'
+        fake.script("sub-t-" + tenantId + "-up", FakeOutcome.DECLINED);
+        MockHttpServletResponse again = cPost("/subscriptions/" + slug + "/actions", json, key);
+        assertThat(again.getStatus()).as(again.getContentAsString()).isEqualTo(409);
+        assertThat(body(again).at("/data/code").asText()).as("re-evaluated (the version moved), not 'in progress' or 'reused'").isEqualTo("SUBSCRIPTION_VERSION_CONFLICT");
     }
 
     @Test
@@ -446,5 +451,16 @@ class ConsoleActionsIntegrationTest extends AbstractConsoleIntegrationTest {
                 .hasMessageContaining("ck_bst_event");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> exec("INSERT INTO master.billing_subscription_transitions (tenant_id, at, event, to_state, actor_type) VALUES (?, now(), 'SOMETHING', '{}'::jsonb, 'ROBOT')", tenantId))
                 .hasMessageContaining("ck_bst_actor");
+    }
+
+    @Test
+    void theReplayStoreIsKeptTwentyFourHours_theRoundDropsWhatIsOlder_forBothScopes() throws Exception {
+        exec("INSERT INTO master.billing_idempotency_keys (tenant_id, endpoint, idem_key, request_hash, created_at) VALUES (-77, 'pa:act:1', 'old-key-0000001', 'h', now() - interval '25 hours')");
+        exec("INSERT INTO master.billing_idempotency_keys (tenant_id, endpoint, idem_key, request_hash, created_at) VALUES (?, 'x', 'old-key-0000002', 'h', now() - interval '25 hours')", tenantId);
+        exec("INSERT INTO master.billing_idempotency_keys (tenant_id, endpoint, idem_key, request_hash, created_at) VALUES (-77, 'pa:act:1', 'new-key-0000001', 'h', now() - interval '23 hours')");
+        round.runOnce(now);
+        assertThat(scalar("SELECT count(*) FROM master.billing_idempotency_keys WHERE idem_key LIKE 'old-key-%'")).isZero();
+        assertThat(scalar("SELECT count(*) FROM master.billing_idempotency_keys WHERE idem_key = 'new-key-0000001'")).isEqualTo(1);
+        exec("DELETE FROM master.billing_idempotency_keys WHERE tenant_id = -77");
     }
 }
