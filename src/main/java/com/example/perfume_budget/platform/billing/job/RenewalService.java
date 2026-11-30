@@ -66,6 +66,9 @@ public class RenewalService {
 
     private static final Logger log = LoggerFactory.getLogger(RenewalService.class);
 
+    /** How long after the grace end an attempt still in flight may defer the restriction (billing.md 8.4): 24 hours. */
+    public static final java.time.Duration MAX_GRACE_DEFERRAL = java.time.Duration.ofHours(24);
+
     public enum Result { CHARGED, FAILED, PENDING, CANCELED, EXPIRED, BLOCKED, SKIPPED }
 
     private record Prepared(Result early, Payment payment, boolean send) {
@@ -393,7 +396,16 @@ public class RenewalService {
         if (inFlight.isPresent()) {
             Payment p = payments.findById(inFlight.get()).orElseThrow();
             if (!p.flagged()) {
-                return new Prepared(null, p, false);
+                if (now.isBefore(s.graceEndsAt().plus(MAX_GRACE_DEFERRAL))) { // it may still be paid: resolve it first, but only for a bounded time
+                    findings.raise(p.environment(), "STATUS_MISMATCH", p.reference(), "grace-expiry-deferred", p.tenantId(), p.tenantSlug(), p.status(),
+                            p.amountPesewas(), null, null, null);
+                    meters.counter("shopfi.billing.grace.expiry-deferred").increment();
+                    return new Prepared(null, p, false);
+                }
+                // a known-but-pending charge that never completes must not keep write access for ever: restrict anyway; a later verified success restores (E8)
+                findings.raise(p.environment(), "STATUS_MISMATCH", p.reference(), "grace-expiry-forced", p.tenantId(), p.tenantSlug(), p.status(),
+                        p.amountPesewas(), null, null, null);
+                meters.counter("shopfi.billing.grace.expiry-forced").increment();
             }
         }
         boolean cancelling = s.cancelAtPeriodEnd();

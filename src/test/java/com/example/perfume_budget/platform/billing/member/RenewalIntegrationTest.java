@@ -470,6 +470,50 @@ class RenewalIntegrationTest extends AbstractMemberBillingIntegrationTest {
         assertThat(paymentStatus(rn(1, 2))).isEqualTo("PENDING");
         runAt(day(7));
         assertThat(subscriptionField("access_state")).as("an unresolved attempt may still be paid: not restricted yet").isEqualTo("GRACE");
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE tenant_id = ? AND finding_key = 'grace-expiry-deferred'", tenantId)).isEqualTo(1);
+        runAt(day(7).plus(Duration.ofHours(23)));
+        assertThat(subscriptionField("access_state")).as("still inside the 24 h cap").isEqualTo("GRACE");
+        // QA-M1: a known-but-pending charge that never completes must not keep write access for ever
+        runAt(day(8).plusSeconds(1));
+        assertThat(subscriptionField("access_state")).isEqualTo("READ_ONLY");
+        assertThat(subscriptionField("payment_status")).as("E7 sets FAILED; the attempt row itself stays in flight").isEqualTo("FAILED");
+        assertThat(paymentStatus(rn(1, 2))).isEqualTo("PENDING");
+        assertThat(outbox("ACCESS_RESTRICTED")).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE tenant_id = ? AND finding_key = 'grace-expiry-forced'", tenantId)).isEqualTo(1);
+        assertThat(couponWrite()).isEqualTo(402);
+        runAt(day(30));
+        assertThat(subscriptionField("access_state")).isEqualTo("READ_ONLY");
+        // the attempt completes later: a verified success restores access (E8)
+        fake.seedTransaction(rn(1, 2), 39900, ownerEmail(), "success");
+        assertThat(signedHook(chargeBody("charge.success", 8301, rn(1, 2), 39900, "success")).getStatus()).isEqualTo(200);
+        drainWorker();
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("access_state")).isEqualTo("FULL");
+    }
+
+    @Test
+    void aLateDeclineOfAPaymentThatIsNoLongerTheInFlightOne_leavesAnActiveCurrentSubscriptionUnchanged() throws Exception {
+        putActive(GROWTH, "MONTHLY", 39900, now.minus(Duration.ofDays(5)));
+        String ref = "sub-t-" + tenantId + "-rn-5-1";
+        long id = insertPayment(ref, "RENEWAL", 39900, "PENDING", 1, "2027-01-15T09:00:00Z", "2027-02-15T09:00:00Z");
+        fake.seedTransaction(ref, 39900, ownerEmail(), "failed");
+        assertThat(signedHook(chargeBody("charge.failed", 8302, ref, 39900, "failed")).getStatus()).isEqualTo(200);
+        drainWorker();
+        assertThat(string("SELECT status FROM master.billing_payments WHERE id = ?", id)).isEqualTo("FAILED");
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("payment_status")).isEqualTo("CURRENT");
+        assertThat(subscriptionField("access_state")).isEqualTo("FULL");
+        assertThat(subscriptionField("grace_started_at")).isNull();
+        assertThat(outbox("PAYMENT_FAILED")).isZero();
+    }
+
+    @Test
+    void anInFlightRenewalOfAnOlderPeriod_blocksTheNextRenewal_withTheFinding() throws Exception {
+        insertPayment(rn(1, 1), "RENEWAL", 39900, "PENDING", 1, "2027-01-15T09:00:00Z", "2027-02-15T09:00:00Z");
+        runAt(now);
+        assertThat(chargeCalls()).isZero();
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND reference <> ?", tenantId, rn(1, 1))).isZero();
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE tenant_id = ? AND finding_key = 'in-flight-blocks-renewal'", tenantId)).isEqualTo(1);
     }
 
     @Test
