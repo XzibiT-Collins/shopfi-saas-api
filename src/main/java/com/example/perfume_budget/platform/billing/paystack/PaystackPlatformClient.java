@@ -122,11 +122,19 @@ public class PaystackPlatformClient {
 
     /** {@code POST /transaction/initialize}: channels from the settings, currency GHS, callback under the configured base. */
     public PaystackResult<InitializeResult> initialize(BillingEnvironment env, InitializeCommand cmd) {
+        return initialize(env, cmd, props.callbackBaseUrl());
+    }
+
+    /**
+     * As above for a callback under {@code trustedOrigin}: the TENANT's own origin read from the master tenant record by server code
+     * (never from a request), used by the member card update (billing.md 9.5). The callback must start with that origin and a slash.
+     */
+    public PaystackResult<InitializeResult> initialize(BillingEnvironment env, InitializeCommand cmd, String trustedOrigin) {
         requireReference(cmd.reference());
         if (cmd.amountPesewas() < 1) {
             throw new IllegalArgumentException("amount must be positive");
         }
-        if (cmd.callbackUrl() == null || !cmd.callbackUrl().startsWith(props.callbackBaseUrl() + "/")) {
+        if (cmd.callbackUrl() == null || !cmd.callbackUrl().startsWith(trustedOrigin + "/")) {
             throw new IllegalArgumentException("the callback URL must be built from the configured callback base");
         }
         ObjectNode payload = JSON.createObjectNode();

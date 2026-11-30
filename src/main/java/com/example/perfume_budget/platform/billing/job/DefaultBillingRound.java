@@ -44,6 +44,7 @@ public class DefaultBillingRound implements BillingRound {
     private final BillingSettingsService settings;
     private final TrialEndService trialEnd;
     private final TrialReminders reminders;
+    private final CardExpiryReminders cardExpiry;
     private final AuthorizationCleanup cleanup;
     private final CardVerifyRefunds refunds;
     private final CardSetupRepository setups;
@@ -51,13 +52,14 @@ public class DefaultBillingRound implements BillingRound {
     private final BillingClock clock;
     private final MeterRegistry meters;
 
-    public DefaultBillingRound(DataSource dataSource, BillingSettingsService settings, TrialEndService trialEnd, TrialReminders reminders,
+    public DefaultBillingRound(DataSource dataSource, BillingSettingsService settings, TrialEndService trialEnd, TrialReminders reminders, CardExpiryReminders cardExpiry,
                                AuthorizationCleanup cleanup, CardVerifyRefunds refunds, CardSetupRepository setups, CardStepLimits limits,
                                BillingClock clock, MeterRegistry meters) {
         this.dataSource = dataSource;
         this.settings = settings;
         this.trialEnd = trialEnd;
         this.reminders = reminders;
+        this.cardExpiry = cardExpiry;
         this.cleanup = cleanup;
         this.refunds = refunds;
         this.setups = setups;
@@ -113,6 +115,9 @@ public class DefaultBillingRound implements BillingRound {
                 meters.counter("shopfi.billing.job.failures", "job", "reminders").increment();
                 log.error("Reminder scheduling failed ({})", e.getClass().getSimpleName());
             }
+        }
+        if (cfg.billingEnabled()) {
+            step("card-expiry", () -> cardExpiry.schedule(now, cfg.activeEnvironment(), BATCH));
         }
         step("authorization-cleanup", () -> cleanup.run(now, cfg, BATCH));
         step("card-refunds", () -> refunds.retryOwed(BATCH));

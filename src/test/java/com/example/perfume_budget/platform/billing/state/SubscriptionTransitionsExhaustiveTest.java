@@ -160,8 +160,8 @@ class SubscriptionTransitionsExhaustiveTest {
     void theContractTableIsParsed_everyEventHasARow() throws Exception {
         Map<BillingEventType, DocRow> doc = docTable();
         for (BillingEventType t : BillingEventType.values()) {
-            if (t.tableId().equals("BRIDGE") || t == BillingEventType.TRIAL_STARTED) {
-                continue;
+            if (t.tableId().equals("BRIDGE") || t.tableId().equals("BILL03") || t == BillingEventType.TRIAL_STARTED) {
+                continue; // BILL03 events are not rows of the contract table: SelfServiceTransitionsTest owns them
             }
             assertThat(doc).as("row of " + t).containsKey(t);
             if (t != BillingEventType.CANCEL_REVERSED && t != BillingEventType.COMPLIMENTARY_GRANTED) { // "as E9", "any live or ended state"
@@ -182,7 +182,7 @@ class SubscriptionTransitionsExhaustiveTest {
         long legalPairs = 0;
         long illegalPairs = 0;
         for (BillingEventType t : BillingEventType.values()) {
-            if (t == BillingEventType.TRIAL_STARTED) {
+            if (t == BillingEventType.TRIAL_STARTED || t.tableId().equals("BILL03")) {
                 continue;
             }
             for (SubState s : states) {
@@ -472,7 +472,9 @@ class SubscriptionTransitionsExhaustiveTest {
         assertThat(r.environment()).isEqualTo(s.environment());
         assertThat(r.authorizationReference()).isEqualTo(s.authorizationReference());
         assertThat(r.changeSequence()).isEqualTo(s.changeSequence());
+        // BILL-03: a cancellation (7.4) and an applied plan change (E14: the pending change is spent or superseded) clear the pending change
         boolean clears = (t == BillingEventType.COMPLIMENTARY_GRANTED || t == BillingEventType.CANCEL_EFFECTIVE || t == BillingEventType.RESUBSCRIBED
+                || t == BillingEventType.CANCEL_REQUESTED || (t == BillingEventType.PLAN_CHANGED && e.planId() != null)
                 || t == BillingEventType.GRACE_EXPIRED || t == BillingEventType.TERM_ENDED || t == BillingEventType.BRIDGE_ACTIVATED
                 || t == BillingEventType.BRIDGE_CANCELED || t == BillingEventType.BRIDGE_TRIAL_SET)
                 && !(t == BillingEventType.GRACE_EXPIRED && r.lifecycle() == LifecycleStatus.PAST_DUE);

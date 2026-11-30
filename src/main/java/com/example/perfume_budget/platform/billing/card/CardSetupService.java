@@ -211,7 +211,7 @@ public class CardSetupService {
     }
 
     /** The reason code of a verification that must be refused, or null when every rule of 5.4 holds. */
-    private String rejection(Transaction t, String reference, String ownerEmail, BillingSettingsData cfg) {
+    public String rejection(Transaction t, String reference, String ownerEmail, BillingSettingsData cfg) {
         if (!reference.equals(t.reference())) {
             return "UNKNOWN";
         }

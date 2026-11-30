@@ -11,7 +11,16 @@ public enum BillingEventType {
     BRIDGE_ACTIVATED("BRIDGE"),
     BRIDGE_CANCELED("BRIDGE"),
     /** Bridge trial extension: TRIALING (revives a CANCELED trial). */
-    BRIDGE_TRIAL_SET("BRIDGE");
+    BRIDGE_TRIAL_SET("BRIDGE"),
+    /**
+     * BILL-03 (billing.md 7.6, 7.7; not rows of the E1..E20 table, which stays as the contract has it): the plan-change charge.
+     * {@code UPGRADE_CHARGE_STARTED} is E3 for an upgrade (payment PENDING, the change sequence moves so a retry never reuses a
+     * reference), {@code CHARGE_RELEASED} puts the payment status back when that charge failed (no grace, no plan change, 8.8),
+     * {@code UPGRADE_APPLIED} is E14 of a VERIFIED upgrade (plan, interval and lock change, payment CURRENT again, pending
+     * change cleared), {@code PENDING_CHANGE_SET} / {@code PENDING_CHANGE_CLEARED} record and clear the ONE pending change.
+     */
+    UPGRADE_CHARGE_STARTED("BILL03"), CHARGE_RELEASED("BILL03"), UPGRADE_APPLIED("BILL03"), PENDING_CHANGE_SET("BILL03"),
+    PENDING_CHANGE_CLEARED("BILL03");
 
     private final String tableId;
 

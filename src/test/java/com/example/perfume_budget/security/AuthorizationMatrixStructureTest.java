@@ -96,6 +96,8 @@ class AuthorizationMatrixStructureTest {
         expect(ADMIN, "OrderController", "getAllOrders", "updateOrderStatus", "acknowledgeRefund", "receiveReturn", "returnDeliveredOrder",
                 "getAuditEvents");
         expect(ADMIN, "PaymentSettingsController", "get", "update", "rotateWebhookToken");
+        // BILL-03: the member billing money routes are the tenant OWNER's only (billing.md 9, authorization-matrix 3c)
+        expect(ADMIN, "MemberBillingController", "card", "cardInitialize", "cardVerify", "preview", "change", "cancel", "reactivate");
         expect(ADMIN, "TenantCustomDomainController", "getCustomDomain", "requestCustomDomain", "verifyCustomDomain",
                 "removeCustomDomain"); // DOMAIN-02
         expect(ADMIN, "ProductController", "createProduct", "updateProduct",
@@ -125,6 +127,7 @@ class AuthorizationMatrixStructureTest {
         expect(FRONT_DESK, "StockTransferController", "transfer", "history");
         expect(FRONT_DESK, "StorageLocationController", "list", "get");
         expect(FRONT_DESK, "SubscriptionController", "current"); // PLAN-02: own tenant's plan / status / usage
+        expect(FRONT_DESK, "MemberBillingController", "summary"); // BILL-03: ADMIN full view, FRONT_DESK banner subset (billing.md 9.1)
         expect(FRONT_DESK, "WalkInOrderController", "placeWalkInOrder", "quoteWalkInOrder", "searchCustomersByBody", "searchCustomers", "getWalkInOrders", "getWalkInOrder",
                 "markReceiptPrinted");
 
@@ -609,6 +612,7 @@ class AuthorizationMatrixStructureTest {
         assertThat(frontDesk).containsExactlyInAnyOrder(
                 "AuthController#updateProfile", "AuthController#changePassword", // API-RD-08 self-service, every tenant role
                 "SubscriptionController#current", // PLAN-02: the subscription hook of the admin shell
+                "MemberBillingController#summary", // BILL-03: the banner subset for FRONT_DESK
                 "InventoryManagementController#getProductStockByLocation",
                 // PERM-BE: the three routes of PRODUCT_VIEW_STOCK_SUMMARY / PRODUCT_VIEW_ADMIN_CATALOG (service check on top)
                 "InventoryManagementController#getProductInventorySummary",

@@ -80,4 +80,10 @@ public record SubState(long tenantId, long planId, BillingInterval interval, Lif
                 access, mode, manualRestriction, pastDueReason, environment, periodStart, periodEnd, trialEndsAt, lockedPricePesewas,
                 planId, interval, effectiveAt, changeSequence, graceEndsAt, nextBillingAt, authorizationReference, version);
     }
+    /** E3 of an upgrade charge: the per-subscription change sequence of the next {@code up} reference. */
+    public SubState withChangeSequence(int seq) {
+        return new SubState(tenantId, planId, interval, lifecycle, cancelAtPeriodEnd, complimentary, complimentaryUntil, payment,
+                access, mode, manualRestriction, pastDueReason, environment, periodStart, periodEnd, trialEndsAt, lockedPricePesewas,
+                pendingPlanId, pendingInterval, pendingEffectiveAt, seq, graceEndsAt, nextBillingAt, authorizationReference, version);
+    }
 }

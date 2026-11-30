@@ -543,16 +543,37 @@ class WebhookProcessingIntegrationTest extends AbstractLedgerIntegrationTest {
     }
 
     @Test
-    void anUpgradeCharge_withARealPeriod_isRecorded_changesNoDatesAndIsNotFlagged() throws Exception {
+    void anUpgradeCharge_withARealPeriod_isRecorded_appliesItsSnapshotPlan_changesNoDatesAndIsNotFlagged() throws Exception {
         putSubscription("ACTIVE", "CURRENT", "FULL", "PAYSTACK");
-        exec("UPDATE master.tenant_subscriptions SET period_start = ?::timestamptz, period_end = ?::timestamptz, next_billing_at = ?::timestamptz WHERE tenant_id = ?", T0, T1, T1, tenantId);
+        exec("UPDATE master.tenant_subscriptions SET plan_id = 2, billing_interval = 'MONTHLY', locked_price_pesewas = 39900, period_start = ?::timestamptz, "
+                + "period_end = ?::timestamptz, next_billing_at = ?::timestamptz WHERE tenant_id = ?", T0, T1, T1, tenantId);
         String up = ref("up", 1, 1);
-        long id = insertPayment(up, "UPGRADE", 5000, "PENDING", 1, T0, T1);
+        // BILL-03: an upgrade payment carries the plan snapshot it was made for (the apply path never reads the live catalog)
+        long id = scalar("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, "
+                + "status, attempt_no, customer_email, period_start, period_end, plan_id, plan_code, plan_name, plan_interval, plan_price_pesewas) "
+                + "VALUES (?,?,?, 'TEST', ?, 'UPGRADE', 5000, 'PENDING', 1, ?, ?::timestamptz, ?::timestamptz, 3, 'SCALE', 'Scale', 'MONTHLY', 99900) RETURNING id",
+                tenantId, slug, ownerEmail(), up, ownerEmail(), T0, T1);
         success(up, 66, 5000);
         assertThat(paymentStatus(up)).isEqualTo("SUCCESS");
         assertThat(string("SELECT flagged::text FROM master.billing_payments WHERE id = ?", id)).isEqualTo("false");
+        assertThat(subscriptionField("plan_id")).isEqualTo("3");
+        assertThat(subscriptionField("locked_price_pesewas")).isEqualTo("99900");
         assertThat(subscriptionField("period_end")).startsWith("2027-02-01");
         assertThat(subscriptionField("next_billing_at")).startsWith("2027-02-01");
+    }
+
+    @Test
+    void anUpgradeSuccessThatNoLongerFitsTheSubscription_isFlagged_nothingChanges() throws Exception {
+        putSubscription("ACTIVE", "CURRENT", "FULL", "PAYSTACK");
+        exec("UPDATE master.tenant_subscriptions SET plan_id = 2, period_start = ?::timestamptz, period_end = ?::timestamptz, next_billing_at = ?::timestamptz "
+                + "WHERE tenant_id = ?", T0, T1, T1, tenantId);
+        String up = ref("up", 2, 1);
+        // a payment row with NO snapshot (a row from before BILL-03): money taken, nothing may change, refund review
+        long id = insertPayment(up, "UPGRADE", 5000, "PENDING", 1, T0, T1);
+        success(up, 67, 5000);
+        assertThat(paymentStatus(up)).isEqualTo("SUCCESS");
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE id = ?", id)).isEqualTo("STATE_MISMATCH");
+        assertThat(subscriptionField("plan_id")).isEqualTo("2");
     }
 
     @Test

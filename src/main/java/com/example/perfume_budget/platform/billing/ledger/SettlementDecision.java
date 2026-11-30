@@ -90,6 +90,36 @@ public final class SettlementDecision {
         }
     }
 
+    /**
+     * BILL-03: what a VERIFIED successful UPGRADE charge does (billing.md 7.6): the plan changes ONLY when the subscription is
+     * still the live, billed, ACTIVE one the charge was made for (same environment, same current period, plan not already the
+     * target); otherwise the money is taken and nothing changes: flagged for refund review, never silent (item 43).
+     *
+     * @param otherInFlight another payment of the subscription is in flight (its PENDING marker must survive)
+     */
+    public static Result decideUpgrade(SubState s, String paymentEnvironment, Instant periodStart, PlanSnapshot target, boolean otherInFlight) {
+        if (target == null) {
+            return flag(STATE_MISMATCH);
+        }
+        if (s.environment() != null && !s.environment().equals(paymentEnvironment)) {
+            return flag(ENVIRONMENT_MISMATCH);
+        }
+        if (s.complimentary() || s.mode() != BillingMode.PAYSTACK
+                || s.lifecycle() != com.example.perfume_budget.platform.billing.state.LifecycleStatus.ACTIVE) {
+            return flag(STATE_MISMATCH); // ended, past due, trialing, manual or complimentary: nothing may change
+        }
+        if (periodStart == null || !periodStart.equals(s.periodStart())) {
+            return flag(PERIOD_MISMATCH); // the period moved on (a renewal) since the charge: refund review
+        }
+        if (s.planId() == target.planId() && s.interval() == target.interval()) {
+            return flag(DUPLICATE_PERIOD); // already on the target (a second success of the same upgrade)
+        }
+        if (s.payment() == PaymentStatus.PENDING && !otherInFlight) {
+            return ok(BillingEventType.UPGRADE_APPLIED);
+        }
+        return ok(BillingEventType.PLAN_CHANGED);
+    }
+
     private static Result ok(BillingEventType t) {
         return new Result(t, null);
     }

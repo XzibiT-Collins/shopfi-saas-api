@@ -51,12 +51,43 @@ public class BillingPaymentRepository {
     public long insertInitiated(long tenantId, String tenantSlug, String ownerEmail, BillingEnvironment env, String reference,
                                 String purpose, long amountPesewas, int attemptNo, String customerEmail, Instant periodStart,
                                 Instant periodEnd) {
+        return insertInitiated(tenantId, tenantSlug, ownerEmail, env, reference, purpose, amountPesewas, attemptNo, customerEmail,
+                periodStart, periodEnd, null);
+    }
+
+    /** As above with the plan snapshot of the payment (BILL-03; null for a card verification hold). */
+    public long insertInitiated(long tenantId, String tenantSlug, String ownerEmail, BillingEnvironment env, String reference,
+                                String purpose, long amountPesewas, int attemptNo, String customerEmail, Instant periodStart,
+                                Instant periodEnd, PlanSnapshot plan) {
         Long id = jdbc.queryForObject("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, "
-                        + "reference, purpose, amount_pesewas, attempt_no, customer_email, period_start, period_end) "
-                        + "VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id", Long.class, tenantId, tenantSlug, ownerEmail, env.name(),
-                reference, purpose, amountPesewas, attemptNo, customerEmail,
-                periodStart == null ? null : Timestamp.from(periodStart), periodEnd == null ? null : Timestamp.from(periodEnd));
+                        + "reference, purpose, amount_pesewas, attempt_no, customer_email, period_start, period_end, plan_id, plan_code, "
+                        + "plan_name, plan_interval, plan_price_pesewas) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id", Long.class,
+                tenantId, tenantSlug, ownerEmail, env.name(), reference, purpose, amountPesewas, attemptNo, customerEmail,
+                periodStart == null ? null : Timestamp.from(periodStart), periodEnd == null ? null : Timestamp.from(periodEnd),
+                plan == null ? null : plan.planId(), plan == null ? null : plan.code(), plan == null ? null : plan.name(),
+                plan == null ? null : plan.interval().name(), plan == null ? null : plan.pricePesewas());
         return id == null ? -1 : id;
+    }
+
+    /** The plan snapshot of a payment; empty for a payment without one (a card hold, or a row from before BILL-03 that had no subscription). */
+    public Optional<PlanSnapshot> snapshot(long paymentId) {
+        return jdbc.query("SELECT plan_id, plan_code, plan_name, plan_interval, plan_price_pesewas FROM master.billing_payments "
+                        + "WHERE id = ? AND plan_id IS NOT NULL", (rs, i) -> new PlanSnapshot(rs.getLong(1), rs.getString(2), rs.getString(3),
+                        com.example.perfume_budget.platform.billing.state.BillingInterval.valueOf(rs.getString(4)), rs.getLong(5)), paymentId)
+                .stream().findFirst();
+    }
+
+    /** True when another payment of the tenant (not a card hold) is INITIATED or PENDING: at most one is, by the partial unique index. */
+    public boolean otherInFlight(long tenantId, long exceptPaymentId) {
+        Integer n = jdbc.queryForObject("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND id <> ? "
+                + "AND status IN ('INITIATED','PENDING') AND purpose <> 'CARD_VERIFY'", Integer.class, tenantId, exceptPaymentId);
+        return n != null && n > 0;
+    }
+
+    /** The in-flight payment of the tenant, if any (member reads: the id a client polls). */
+    public Optional<Long> inFlightId(long tenantId) {
+        return jdbc.queryForList("SELECT id FROM master.billing_payments WHERE tenant_id = ? AND status IN ('INITIATED','PENDING') "
+                + "AND purpose <> 'CARD_VERIFY'", Long.class, tenantId).stream().findFirst();
     }
 
     public void markPending(long id) {
