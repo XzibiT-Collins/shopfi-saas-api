@@ -31,6 +31,6 @@ public final class FakePaystackEnvironmentPostProcessor implements EnvironmentPo
                 // a dedicated billing key (LIVE activation requires one); the missing-key tests blank it for one call
                 "billing.encryption.key", "a-dedicated-billing-key-for-tests-0123456789",
                 "billing.webhook-base-url", "https://api.shopfi.test",
-                "billing.callback-base-url", "https://api.shopfi.test")));
+                "billing.callback-base-url", "https://shopfi.test")));
     }
 }

@@ -71,6 +71,10 @@ public class OnboardingCardController {
             @io.swagger.v3.oas.annotations.Parameter(description = "Single-use card setup token", schema = @io.swagger.v3.oas.annotations.media.Schema(type = "string"))
             @RequestHeader(value = TOKEN_HEADER, required = false) com.example.perfume_budget.platform.billing.card.SetupToken setupToken, @RequestParam("reference") String reference,
             HttpServletRequest http) {
+        if ("HEAD".equalsIgnoreCase(http.getMethod())) { // a HEAD must never run the side effects of the GET (Security S-L1)
+            throw new com.example.perfume_budget.exception.ApiCodeException(org.springframework.http.HttpStatus.METHOD_NOT_ALLOWED,
+                    "METHOD_NOT_ALLOWED", "Use GET.");
+        }
         rejectTokenInQuery(http);
         String token = setupToken == null ? null : setupToken.value();
         limiter.checkCardVerifyIp(ClientIps.rateLimitKey(http));

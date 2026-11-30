@@ -329,6 +329,11 @@ class TrialChargeIntegrationTest extends AbstractCardIntegrationTest {
     @Test
     void aSubscriptionOfAnotherEnvironment_isNotChargedWithTheActiveKeys() throws Exception {
         exec("UPDATE master.tenant_subscriptions SET environment = 'LIVE' WHERE tenant_id = ?", tenantId);
+        // a usable LIVE card exists: only the environment filter keeps the job away from it
+        String liveCode = fake.mintAuthorization(FakeCard.SUCCESS, ownerEmail());
+        new org.springframework.transaction.support.TransactionTemplate(cardTxm).executeWithoutResult(st -> authorizations.storeDefault(tenantId,
+                BillingEnvironment.LIVE, "sub-card-l-livecardlivecardlivecard", new com.example.perfume_budget.platform.billing.paystack.PaystackModels.Authorization(
+                        liveCode, "SIG_LIVE", "visa", "4081", "12", "2030", "B", "card", true)));
         run();
         assertThat(fake.requests("POST", "/transaction/charge_authorization")).isEmpty();
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
@@ -354,5 +359,32 @@ class TrialChargeIntegrationTest extends AbstractCardIntegrationTest {
         run();
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
         assertThat(ts("period_start")).isEqualTo(future.toString());
+    }
+
+    // ------------------------------------------------------------------------------------------ Q-M1: verified amount / currency mismatch
+
+    private void mismatchLeavesTheTrial(FakeOutcome outcome, String flag) throws Exception {
+        fake.script("sub-t-" + tenantId + "-tc", outcome);
+        run();
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE reference = ?", ref())).isEqualTo(flag);
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE reference = ? AND type = 'STATUS_MISMATCH'", ref())).isEqualTo(1);
+        assertThat(subscriptionField("lifecycle_status")).as("no endless free trial").isEqualTo("PAST_DUE");
+        assertThat(subscriptionField("access_state")).isEqualTo("GRACE");
+        int verifies = fake.requests("GET", "/transaction/verify/").size();
+        run();
+        run();
+        assertThat(fake.requests("GET", "/transaction/verify/")).as("no more verify calls every round").hasSize(verifies);
+        assertThat(fake.chargesCreated(ref())).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE reference = ?", ref())).isEqualTo(1);
+    }
+
+    @Test
+    void aVerifiedWrongAmount_raisesAFinding_leavesTheTrialIntoGrace_andIsNotVerifiedAgain() throws Exception {
+        mismatchLeavesTheTrial(FakeOutcome.WRONG_AMOUNT, "AMOUNT_MISMATCH");
+    }
+
+    @Test
+    void aVerifiedWrongCurrency_raisesAFinding_leavesTheTrialIntoGrace_andIsNotVerifiedAgain() throws Exception {
+        mismatchLeavesTheTrial(FakeOutcome.WRONG_CURRENCY, "CURRENCY_MISMATCH");
     }
 }

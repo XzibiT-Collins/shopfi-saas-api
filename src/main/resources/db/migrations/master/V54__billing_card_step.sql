@@ -24,6 +24,7 @@ CREATE TABLE billing_card_setups
     CONSTRAINT ck_bcs_status CHECK (status IN ('AWAITING_CARD', 'CARD_ON_FILE')),
     CONSTRAINT ck_bcs_env CHECK (environment IN ('TEST', 'LIVE')),
     CONSTRAINT ck_bcs_token_hash CHECK (token_hash IS NULL OR token_hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT ck_bcs_email_hmac CHECK (email_hmac ~ '^[0-9a-f]{64}$'),
     CONSTRAINT ck_bcs_on_file CHECK (status <> 'CARD_ON_FILE' OR (authorization_id IS NOT NULL AND success_at IS NOT NULL))
 );
 CREATE UNIQUE INDEX uq_bcs_token ON billing_card_setups (token_hash) WHERE token_hash IS NOT NULL;
@@ -62,7 +63,8 @@ CREATE TABLE billing_card_step_events
     email_hmac VARCHAR(64),
     created_at TIMESTAMP WITH TIME ZONE                NOT NULL DEFAULT now(),
     CONSTRAINT pk_billing_card_step_events PRIMARY KEY (id),
-    CONSTRAINT ck_bcse_kind CHECK (kind IN ('ATTEMPT', 'DECLINE'))
+    CONSTRAINT ck_bcse_kind CHECK (kind IN ('ATTEMPT', 'DECLINE')),
+    CONSTRAINT ck_bcse_email_hmac CHECK (email_hmac IS NULL OR email_hmac ~ '^[0-9a-f]{64}$')
 );
 CREATE INDEX idx_bcse_kind_time ON billing_card_step_events (kind, created_at);
 CREATE INDEX idx_bcse_email_time ON billing_card_step_events (email_hmac, created_at) WHERE kind = 'ATTEMPT';

@@ -80,12 +80,14 @@ public class TrialEndService {
     private final BillingClock clock;
     private final JdbcTemplate jdbc;
     private final MeterRegistry meters;
+    private final com.example.perfume_budget.platform.billing.ledger.FindingService findings;
     private final TransactionTemplate tx;
 
     public TrialEndService(SubscriptionRepository subscriptions, BillingPaymentRepository payments, AuthorizationStore authorizations,
                            SubscriptionStateService state, PaystackPlatformClient paystack, PaymentApplyService paymentApply,
                            BillingOutboxService outbox, BillingClock clock, JdbcTemplate jdbc, MeterRegistry meters,
-                           PlatformTransactionManager txManager) {
+                           PlatformTransactionManager txManager, com.example.perfume_budget.platform.billing.ledger.FindingService findings) {
+        this.findings = findings;
         this.subscriptions = subscriptions;
         this.payments = payments;
         this.authorizations = authorizations;
@@ -207,7 +209,7 @@ public class TrialEndService {
         }
         PaystackResult<Transaction> v = paystack.verify(env, pay.reference());
         if (v instanceof PaystackResult.Ok<Transaction> ok && ok.value() != null) {
-            return applyVerified(env, ok.value());
+            return applyVerified(env, ok.value(), cfg);
         }
         if (v instanceof PaystackResult.Rejected<Transaction> rej && rej.httpStatus() == 404) {
             if (refused) { // refused AND unknown to Paystack: the charge never existed
@@ -231,16 +233,37 @@ public class TrialEndService {
                 pay.reference()));
     }
 
-    private Result applyVerified(BillingEnvironment env, Transaction t) {
+    private Result applyVerified(BillingEnvironment env, Transaction t, BillingSettingsData cfg) {
         PaymentApplyService.Outcome o = tx.execute(s -> paymentApply.applyVerifiedCharge(env, t, BillingActor.SYSTEM));
         if (o == null) {
             return Result.STILL_PENDING;
+        }
+        if (o == PaymentApplyService.Outcome.VERIFY_MISMATCH) {
+            return mismatched(env, t, cfg);
         }
         return switch (o) {
             case SUCCEEDED, ALREADY_APPLIED -> t.status().equals("success") ? Result.CHARGED : Result.FAILED;
             case FAILED -> Result.FAILED;
             default -> Result.STILL_PENDING;
         };
+    }
+
+    /**
+     * Paystack's verified answer for the first charge disagrees with our row (amount or currency): the payment is flagged (by the apply
+     * path), a STATUS_MISMATCH finding is raised for ops and refund review, and the subscription LEAVES the trial (E5, grace per the
+     * failure policy) so it can neither stay free for ever nor be verified again every round.
+     */
+    private Result mismatched(BillingEnvironment env, Transaction t, BillingSettingsData cfg) {
+        tx.executeWithoutResult(s -> payments.find(env, t.reference()).ifPresent(p -> {
+            findings.raise(env, "STATUS_MISMATCH", p.reference(), "verify-mismatch", p.tenantId(), p.tenantSlug(), p.status(),
+                    p.amountPesewas(), t.status(), t.amountPesewas(), null);
+            Instant now = clock.now();
+            state.submitIfLegal(p.tenantId(), BillingEvent.of(BillingEventType.CHARGE_FAILED, now).withGraceEnabled(FailurePolicy.graceEnabled(cfg))
+                    .withRetryScheduled(false).withGraceEndsAt(FailurePolicy.graceEnd(cfg, now)), BillingActor.SYSTEM, p.reference(),
+                    "first charge verified with a different amount or currency");
+        }));
+        meters.counter("shopfi.billing.charge.verify-mismatch").increment();
+        return Result.FAILED;
     }
 
     static Instant addInterval(Instant start, BillingInterval interval) {

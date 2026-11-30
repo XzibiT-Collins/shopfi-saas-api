@@ -336,6 +336,39 @@ class CardStepIntegrationTest extends AbstractCardIntegrationTest {
     }
 
     @Test
+    void headOnTheCallback_isRefused_andRunsNoSideEffect() throws Exception {
+        Signup s = newSignup();
+        String token = signupAndVerify(s).get("cardSetupToken").asText();
+        String reference = checkout(s, token, FakeCard.SUCCESS);
+        MockHttpServletResponse r = call(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head(ONB + "/card/callback-verify")
+                .param("reference", reference).header(TOKEN_HEADER, token));
+        assertThat(r.getStatus()).isEqualTo(405);
+        assertThat(scalar("SELECT count(*) FROM master.billing_authorizations")).isZero();
+        assertThat(callback(reference, token).getStatus()).as("the GET still works").isEqualTo(200);
+    }
+
+    @Test
+    void twoConcurrentCallbacks_storeOneCardAndRefundOnce() throws Exception {
+        Signup s = newSignup();
+        String token = signupAndVerify(s).get("cardSetupToken").asText();
+        String reference = checkout(s, token, FakeCard.SUCCESS);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var go = new java.util.concurrent.CountDownLatch(1);
+        try {
+            var f1 = pool.submit(() -> { go.await(); return callback(reference, token).getStatus(); });
+            var f2 = pool.submit(() -> { go.await(); return callback(reference, token).getStatus(); });
+            go.countDown();
+            assertThat(f1.get()).isEqualTo(200);
+            assertThat(f2.get()).isEqualTo(200);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(scalar("SELECT count(*) FROM master.billing_authorizations")).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_refunds")).isEqualTo(1);
+        assertThat(fake.requests("POST", "/refund")).hasSize(1);
+    }
+
+    @Test
     void checkoutUrlOnAnotherHost_isRefused_nothingIsHandedOut() throws Exception {
         Signup s = newSignup();
         String token = signupAndVerify(s).get("cardSetupToken").asText();
