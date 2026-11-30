@@ -29,6 +29,7 @@ class PlanChangeIntegrationTest extends AbstractMemberBillingIntegrationTest {
     static final long GROWTH = TestPlans.GROWTH_ID;
     static final long SCALE = TestPlans.SCALE_ID;
     static final long STARTER = TestPlans.STARTER_ID;
+    @org.springframework.beans.factory.annotation.Autowired com.example.perfume_budget.platform.billing.documents.DocumentIssuer documentIssuer;
     Instant periodStart;
     Instant periodEnd;
 
@@ -218,6 +219,9 @@ class PlanChangeIntegrationTest extends AbstractMemberBillingIntegrationTest {
                 + "AND actor_id = ?", tenantId, adminUserId)).isEqualTo(1);
         assertThat(EventSink.tenantEvictions(tenantId)).as("TenantSubscriptionChangedEvent reached an AFTER_COMMIT listener").isGreaterThanOrEqualTo(1);
         assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'UPGRADE_APPLIED' AND tenant_id = ?", tenantId)).isEqualTo(1);
+        // BILL-05 documents of the upgrade charge name the plan the payment was made for (its snapshot) and are listed on the payment
+        assertThat(scalar("SELECT count(*) FROM master.billing_documents WHERE tenant_id = ? AND payment_id IS NOT NULL AND plan_code = 'SCALE'", tenantId)).isEqualTo(2);
+        assertThat(d.at("/payment/documents")).hasSize(2);
         // the token of a charged upgrade is spent: reusing it under a NEW key is an invalid token (not a version conflict)
         assertThat(code(applyChange(p.get("previewToken").asText(), idem()), 400)).isEqualTo("PREVIEW_TOKEN_INVALID");
         assertThat(fake.totalChargesCreated()).isEqualTo(1);
@@ -235,6 +239,58 @@ class PlanChangeIntegrationTest extends AbstractMemberBillingIntegrationTest {
         MockHttpServletResponse r = applyChange(p.get("previewToken").asText(), idem());
         assertThat(r.getStatus()).isEqualTo(200);
         assertThat(fake.requests("POST", "/transaction/charge_authorization").get(0).amount()).isEqualTo(expected);
+    }
+
+    @Test
+    void upgrade_aServerErrorWithAnUnknownReference_staysPending_neverAbortedNeverRetriedAsNew_lateSuccessSettlesExactlyOnce() throws Exception {
+        storeCard(tenantId, FakeCard.SERVER_ERROR); // HTTP 500 on the charge, verify says the reference is unknown
+        JsonNode p = preview(SCALE, "MONTHLY");
+        MockHttpServletResponse r = applyChange(p.get("previewToken").asText(), idem());
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(202);
+        assertThat(body(r).at("/data/outcome").asText()).isEqualTo("PAYMENT_PENDING");
+        assertThat(paymentStatus(upRef(1))).isEqualTo("PENDING");
+        assertThat(subscriptionField("payment_status")).isEqualTo("PENDING");
+        assertThat(planCode()).isEqualTo("GROWTH");
+        // the member cannot start a second attempt (a new reference) while the first is unresolved
+        MockHttpServletResponse again = adminPost("/changes/preview", "{\"planId\":" + SCALE + ",\"interval\":\"MONTHLY\"}");
+        assertThat(again.getStatus()).isEqualTo(409);
+        assertThat(body(again).at("/data/code").asText()).isEqualTo("PAYMENT_PENDING");
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND purpose = 'UPGRADE'", tenantId)).isEqualTo(1);
+        // Paystack confirms the FIRST charge later: it settles exactly once and the plan changes
+        long amount = scalar("SELECT amount_pesewas FROM master.billing_payments WHERE reference = ?", upRef(1));
+        fake.seedTransaction(upRef(1), amount, ownerEmail(), "success");
+        assertThat(signedHook(chargeBody("charge.success", 7003, upRef(1), amount, "success")).getStatus()).isEqualTo(200);
+        drainWorker();
+        assertThat(paymentStatus(upRef(1))).isEqualTo("SUCCESS");
+        assertThat(planCode()).isEqualTo("SCALE");
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND flagged", tenantId)).isZero();
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND purpose = 'UPGRADE'", tenantId)).isEqualTo(1);
+    }
+
+    @Test
+    void classification_isAgainstThePriceLock_aCatalogPriceEditCannotTurnADowngradeIntoAnUpgrade() throws Exception {
+        // the member pays 39900 (lock) on Growth; the catalog price of Growth is edited up to 120000, above Scale's 99900
+        exec("UPDATE master.plans SET monthly_price_pesewas = 120000 WHERE id = ?", GROWTH);
+        publicPlanCache.evict();
+        try {
+            JsonNode p = preview(SCALE, "MONTHLY");
+            assertThat(p.get("classification").asText()).as("Scale costs more than the 39900 the member pays").isEqualTo("UPGRADE");
+        } finally {
+            exec("UPDATE master.plans SET monthly_price_pesewas = 39900 WHERE id = ?", GROWTH);
+            publicPlanCache.evict();
+        }
+    }
+
+    @Test
+    void documentsNameThePlanOfThePaymentSnapshot_notTheSubscriptionsCurrentPlan() throws Exception {
+        // the subscription is on SCALE now, but this payment (a late / flagged one) was made for GROWTH: its invoice says GROWTH
+        putActive(SCALE, "MONTHLY", 99900, periodStart);
+        long id = scalar("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, "
+                + "status, attempt_no, customer_email, period_start, period_end, paid_at, verified_at, plan_id, plan_code, plan_name, plan_interval, plan_price_pesewas) "
+                + "VALUES (?,?,?, 'TEST', ?, 'UPGRADE', 5000, 'SUCCESS', 1, ?, ?::timestamptz, ?::timestamptz, now(), now(), 2, 'GROWTH', 'Growth', 'MONTHLY', 39900) RETURNING id",
+                tenantId, slug, ownerEmail(), upRef(9), ownerEmail(), periodStart.toString(), periodEnd.toString());
+        new org.springframework.transaction.support.TransactionTemplate(cardTxm).executeWithoutResult(st -> documentIssuer.issueForPayment(id));
+        assertThat(scalar("SELECT count(*) FROM master.billing_documents WHERE payment_id = ? AND plan_code = 'GROWTH'", id)).isEqualTo(2);
     }
 
     @Test

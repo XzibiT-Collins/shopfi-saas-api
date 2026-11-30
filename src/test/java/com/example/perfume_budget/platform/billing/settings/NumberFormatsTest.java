@@ -34,7 +34,7 @@ class NumberFormatsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"SUB-{YYYY}-{NNNNNN}", "INV/{YYYY}/{NNNNNN}", "{NNNNNN}", "{NNNNNN}-ABC", "A_B.C-{NNNNNN}", "ABCDEF{NNNNNN}"})
+    @ValueSource(strings = {"SUB-{YYYY}-{NNNNNN}", "INV/{YYYY}/{NNNNNN}", "{YYYY}{NNNNNN}", "{NNNNNN}-ABC-{YYYY}", "A_B.C-{YYYY}-{NNNNNN}", "ABCDEF{NNNNNN}{YYYY}"})
     void acceptsValidFormats(String f) {
         assertThat(NumberFormats.isValid(f)).as(f).isTrue();
     }
@@ -42,6 +42,7 @@ class NumberFormatsTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "INV-{YYYY}",                 // no counter
+            "INV-{NNNNNN}", "{NNNNNN}", "../../{NNNNNN}", // no year: the yearly counter reset would repeat a number (QA-H1)
             "INV {NNNNNN}",               // space
             "INV-%s-{NNNNNN}", "INV-$1-{NNNNNN}", "INV-\\-{NNNNNN}", "INV-(x)-{NNNNNN}", "INV-*-{NNNNNN}", // outside the charset
             "INV-{MM}-{NNNNNN}", "INV-{}-{NNNNNN}", "INV-{YYYY-{NNNNNN}", "INV-}-{NNNNNN}", // stray braces

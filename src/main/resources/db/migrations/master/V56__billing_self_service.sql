@@ -5,7 +5,7 @@
 -- ---------------------------------------------------------------------------------------------------------- plan snapshot
 -- The plan, interval and FINAL price a payment was made for (billing.md 9.7: history shows plan fields; BILL-05 invoices read
 -- them). Written when the payment row is inserted, before the Paystack call, and never changed afterwards. Rows written before
--- this migration are backfilled best-effort from the subscription row (their plan is the plan the subscription still has).
+-- this migration are backfilled best-effort from the subscription row. NOTE: the snapshot of such a row is the subscription's CURRENT plan and lock, which can differ from what an old payment bought (history display only; BILL-05 documents of old payments keep their own snapshot).
 ALTER TABLE billing_payments
     ADD COLUMN plan_id            BIGINT,
     ADD COLUMN plan_code          VARCHAR(40),

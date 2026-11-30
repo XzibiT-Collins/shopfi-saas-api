@@ -7,7 +7,10 @@ import org.springframework.stereotype.Service;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
+import com.example.perfume_budget.notification.MailAttachment;
+
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -30,17 +33,27 @@ public class BillingMailService {
     }
 
     public void send(String kind, String to, Map<String, String> variables) {
+        send(kind, to, variables, List.of());
+    }
+
+    /** As {@link #send(String, String, Map)} with attached files (BILL-05: the document PDF when {@code attachPdfToEmail} is on). */
+    public void send(String kind, String to, Map<String, String> variables, List<MailAttachment> attachments) {
         Map<String, String> clean = new LinkedHashMap<>();
         variables.forEach((k, v) -> clean.put(k, stripControl(v)));
-        String subject = subject(kind, clean.get("shopName"));
+        String subject = subject(kind, clean.get("shopName"), clean.get("documentType"), clean.get("invoiceNumber"));
         Context ctx = new Context();
         ctx.setVariable("subject", subject);
         ctx.setVariable("vars", clean);
-        transport.send(new MailMessage(from, to, subject, templates.process("billing-notification", ctx)));
+        transport.send(new MailMessage(from, to, subject, templates.process("billing-notification", ctx), attachments));
     }
 
     static String subject(String kind, String shopName) {
+        return subject(kind, shopName, null, null);
+    }
+
+    static String subject(String kind, String shopName, String documentType, String number) {
         String base = switch (kind) {
+            case "INVOICE_AVAILABLE" -> (documentLabel(documentType)) + (number == null || number.isBlank() ? " available" : " " + number + " available");
             case "PAYMENT_SUCCEEDED" -> "Payment received";
             case "PAYMENT_FAILED" -> "Payment failed";
             case "ACCESS_RESTRICTED" -> "Your plan is now read-only";
@@ -61,6 +74,14 @@ public class BillingMailService {
             default -> "Subscription update (" + kind.toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ")";
         };
         return shopName == null || shopName.isBlank() ? base : base + " - " + shopName;
+    }
+
+    private static String documentLabel(String type) {
+        return switch (type == null ? "" : type) {
+            case "RECEIPT" -> "Receipt";
+            case "CREDIT_NOTE" -> "Credit note";
+            default -> "Invoice";
+        };
     }
 
     /** Removes every ISO control character (CR, LF, tabs, NUL ...) and the Unicode line / paragraph separators. */

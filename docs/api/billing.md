@@ -275,9 +275,9 @@ The seed (migration) is the **Default** column; identity fields are `null` until
 | `graceReminderOffsetsDays` | integer[] | `[1,3,5]` | 0..6 distinct values 1..60, days after the first failure (default: the retry days) | `must be at most 6 distinct values between 1 and 60` |
 | `graceEndingReminderDaysBefore` | integer[] | `[1]` | 0..3 distinct values 1..60, days before grace ends (the board's "plus 1 day before grace ends"; split out so it survives a `graceDays` change) | `must be at most 3 distinct values between 1 and 60` |
 | `emailEnabled` | object | every key `true` | exactly one boolean per `NotificationKind` (section 16); in-app banners are not affected | `must contain exactly the notification kinds` |
-| `invoiceNumberFormat` | string | `SUB-{YYYY}-{NNNNNN}` | 8..40 chars of `A-Za-z0-9 / _ . - { }` (no spaces), must contain `{NNNNNN}`; tokens `{YYYY}` (year of issue, UTC) and `{NNNNNN}` (counter, zero-padded to 6, grows beyond 6 digits when needed); no other braces | `must contain {NNNNNN} and only letters, digits and - / _ . { }` |
+| `invoiceNumberFormat` | string | `SUB-{YYYY}-{NNNNNN}` | 8..40 chars of `A-Za-z0-9 / _ . - { }` (no spaces), must contain `{YYYY}` AND `{NNNNNN}` (the counter resets each year, so a format without the year would issue the same number again every January); tokens `{YYYY}` (year of issue, UTC) and `{NNNNNN}` (counter, zero-padded to 6, grows beyond 6 digits when needed); no other braces | `must contain {YYYY} and {NNNNNN} and only letters, digits and - / _ . { }` |
 | `receiptNumberFormat` | string | `REC-{YYYY}-{NNNNNN}` | same | same |
-| `creditNoteNumberFormat` | string | `CN-{YYYY}-{NNNNNN}` | same; the three formats must differ in their literal part (so numbers never collide) | `formats must differ` |
+| `creditNoteNumberFormat` | string | `CN-{YYYY}-{NNNNNN}` | same; the three formats must differ in their literal part (so numbers never collide); a format that CHANGES must not match any number already issued as another document type | `formats must differ`, `would reuse numbers already issued as another document type` |
 | `businessName` | string \| null | `null` | plain text 1..120 (blank is stored as `null`) | `must be 1 to 120 characters of plain text` |
 | `businessAddress` | string \| null | `null` | plain text 1..300 | same style |
 | `businessTin` | string \| null | `null` | plain text 1..40 | same style |
@@ -1283,6 +1283,16 @@ Invalid requests (each is rejected by the schema and by the server with `400`, n
   "cardDeclineAlertThresholdPerHour": 20,
   "cardSetupStopThresholdPerHour": 100,
   "refundConfirmThresholdPesewas": 100000,
+  "version": 0
+}
+```
+
+<!-- example: settings-invalid-number-format-no-year invalid BillingSettingsRequest 400 -->
+```json
+{
+  "invoiceNumberFormat": "INV-{NNNNNN}",
+  "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
+  "creditNoteNumberFormat": "CN-{YYYY}-{NNNNNN}",
   "version": 0
 }
 ```
@@ -5457,7 +5467,7 @@ Errors of `POST /changes` (precedence: 401, 403, 400 body and `Idempotency-Key`,
 
 ### 9.7 Billing history (FR-17)
 
-`GET /api/v1/admin/billing/payments?page&size` (ADMIN): every charge attempt of the tenant, newest first: date, amount, plan, reference, status, billing period, failure code, refunded amount and the document ids. Failed and pending attempts appear (status shown) but NEVER with a document (BR-04). Verification holds (`CARD_VERIFY`) are not listed to members. `GET /payments/{id}` returns one attempt (404 for another tenant's id).
+`GET /api/v1/admin/billing/payments?page&size` (ADMIN): every charge attempt of the tenant, newest first: date, amount, plan, reference, status, billing period, failure code, refunded amount and the document ids. Failed and pending attempts appear (status shown) but NEVER with a document (BR-04). Verification holds (`CARD_VERIFY`) are not listed to members (by id they are a `404`). `GET /payments/{id}` returns one attempt (404 for another tenant's id). `planCode`, `planName` and `interval` are the plan snapshot of the payment's invoice; a payment without an invoice (failed, pending) shows the tenant's CURRENT plan until the charging code snapshots the plan on the payment row (open item for BILL-02/03). `size` is 1..100 (default 20, larger values are cut to 100), `page` >= 0; anything else is a `400` field error. `documents` lists the invoice and the receipt (a credit note is listed with the documents).
 
 <!-- example: payments-page response PaymentPageEnvelope 200 -->
 ```json
@@ -5829,6 +5839,8 @@ In the story: `SUB-2026-000001` / `REC-2026-000001` for the first charge, `SUB-2
 ### 10.3 Immutable snapshot, identity, tax
 
 A document is immutable (a trigger refuses `UPDATE` and `DELETE`, S6; a tenant purge never deletes documents) and carries snapshots taken AT ISSUE: the plan (code, name, interval), the period, the line items, the amounts (`netPesewas`, `taxPesewas`, `totalPesewas`, `taxRateBps`, `taxInclusive`, `taxLabel`), the **business identity** (settings `businessName`, `businessAddress`, `businessTin`, `businessEmail`, `businessPhone`, `invoiceFooterText`) and the **member identity** (shop name, owner name, owner e-mail, billing address if any).
+The member `billingAddress` is part of the snapshot only when the platform holds one for the tenant; today no stored address exists, so it is absent (the key is reserved by the contract and rendered when present). A document number collision (impossible with the validated formats unless the database was edited by hand) never blocks a payment: the document insert runs under a savepoint, the colliding number stays consumed, the next number is taken, and a `DOCUMENT_NUMBER_COLLISION` audit row and the metric `shopfi.billing.document.number.collision` record it. `ownerName` is never stored today (no master data source; the tenant schema is not read inside the money transaction).
+A **line description** is `<plan> plan, <monthly|annual>, <d MMM yyyy> to <d MMM yyyy>` for a charge, `Upgrade from <old plan> to <plan>, prorated <paid date> to <period end>` for an upgrade (`Upgrade to <plan>` when there is no earlier invoice or the plan is unchanged), `Refund of invoice <number>` / `Refund of part of invoice <number>` for a credit note, at most 200 characters; dates are UTC. The plan snapshot is the subscription's plan at the moment the payment settles. A credit note takes plan, period, `taxRateBps`, `taxInclusive` and `taxLabel` from the invoice it credits (a refund of a payment that has no invoice gets a stand-alone credit note without tax) and its business and member snapshots from the moment it is issued.
 Later setting or member edits never alter an issued document. **Empty identity fields are ABSENT** from `business` (not `null`, not an empty string) and are rendered as absent in the PDF: no blank labels, no `TIN:` line when there is no TIN. The tax line (and `taxRateBps`, `taxInclusive`, `taxLabel` non-null) exists only when `taxRateBps` was set at issue; amounts follow 6.6 (`net + tax = total`).
 
 <!-- example: document-invoice response BillingDocumentEnvelope 200 -->
@@ -6044,16 +6056,20 @@ A credit note for the partial refund of section 7.10 (negative amounts, referenc
 | `X-Content-Type-Options` | `nosniff` |
 
 Rendering rules (S9): programmatic layout from the row only (no HTML-to-PDF renderer, no external fetch, no URL loaded: SSRF), every text escaped, fonts embedded, **deterministic bytes** for the same document (no render timestamp; the PDF creation date is `issuedAt`), `INVOICE`, `RECEIPT` and `CREDIT NOTE` have visibly different titles, the receipt shows "PAID". A test extracts the text library-agnostically and asserts number, total, period and reference.
-**The renderer library is decided (O18, owner YES, section 20.2):** OpenPDF or Apache PDFBox, chosen and justified by BILL-05. The endpoint, headers, determinism and content rules above are final.
+**The renderer library is decided (O18, owner YES, section 20.2): Apache PDFBox 3** (BILL-05, justification in section 20.2). The fonts are embedded subsets of Liberation Sans (SIL OFL 1.1); a character the font cannot draw is printed as `?`, a control character as a space. The trailer ID is a hash of the document's identity and both PDF dates are `issuedAt`, so two renders of one row are byte-identical. The endpoint, headers, determinism and content rules above are final.
+
+Layout (BILL-05, informative): the issuer identity top left (only the lines that exist), the title (`INVOICE`, `RECEIPT`, `CREDIT NOTE`), number, date and status top right, a `BILLED TO` block (the member snapshot, or `Personal data redacted` after a redaction) beside a `DETAILS` block (payment reference, period, plan), one table of line items, the totals (`Subtotal (excluding tax)` and the tax line only when `taxRateBps` is set; `Total`, `Total paid` on a receipt, `Total credited` on a credit note; credit amounts print as `-GHS 100.00`), a closing sentence (the receipt says `PAID`) and the footer text. A document with more than one page worth of text is cut, never paginated (identity fields and line items are length-bounded).
 
 ### 10.5 Delivery
 
-`INVOICE_AVAILABLE` is e-mailed once per document (dedupe key `invoice-available:<documentId>`, section 16) to the tenant owner e-mail with a link to `/admin/settings/billing` on the tenant host; no PDF is attached unless `attachPdfToEmail` is on (O18); the in-app banner `INVOICE_AVAILABLE` shows for 7 days. The member can re-send a document (`POST /documents/{id}/resend`, throttled) and the console can too.
+The trigger is the in-process event of the ledger transaction (`PaymentSucceeded`, `PaymentRefunded`): the issuing listener is synchronous and joins that transaction, so a failure to issue rolls the ledger change back and the verified event is retried by the worker (a payment without its documents cannot be committed). Issuing locks the payment row, looks for the documents that already exist and only then takes numbers, so a replay, a second worker or a requeued event issues nothing and burns no number. The counter table refuses (trigger) any update but `+1`, any delete and truncate.
+
+`INVOICE_AVAILABLE` is e-mailed once per document (dedupe key `invoice-available:<documentId>`, section 16) to the tenant owner e-mail with a link to `/admin/settings/billing` on the tenant host; no PDF is attached unless `attachPdfToEmail` is on (O18); the in-app banner `INVOICE_AVAILABLE` shows for 7 days. The member can re-send a document (`POST /documents/{id}/resend`, `admin-document-resend`: 5 per hour per tenant, `429` with `Retry-After`) and the console can too (`POST /api/v1/platform/billing/documents/{id}/resend`, `platform-action`); a resend is a NEW mail with its own dedupe key (`invoice-available:<documentId>:resend:<n>`), `202 {queued: true}`, and renders the same PDF rule. The attachment is rendered at send time from the immutable row (redaction overlay included) and only when the document belongs to the tenant of the outbox row. The subject is `Invoice <number> available - <shop>` (`Receipt`, `Credit note`), with control characters stripped; the number is a rendered number format, so it is also reduced to the file-name charset in the attachment name.
 
 ### 10.6 Erasure: personal-data redaction at render time (Security L7; answers O20's default)
 
 Documents and ledger rows are kept (BR-08, 4.5), but a member can ask for their personal data to be erased. The stored rows are NEVER changed (immutability, S6); instead a **redaction overlay** is applied when a document is READ or RENDERED:
-`POST /api/v1/platform/billing/tenants/{slug}/personal-data-redaction` `{reason}` (SUPER_ADMIN, `Idempotency-Key`, throttled, audited as `PERSONAL_DATA_REDACTED` with the reason; irreversible) records a redaction for the tenant. From then on `member` of every document of that tenant (JSON and PDF, member and platform views) renders as `{ "redacted": true }` (no shop name, owner name, owner e-mail or billing address), the tenant name and owner e-mail snapshots of the ledger and audit rows are shown as `redacted` in the console, and the owner e-mail is removed from the billing outbox rows. Business identity, amounts, numbers, dates and references are unaffected (they are the issuer's records). A tenant purge triggers nothing by itself; the retention period of the records remains the owner's call (O20), this is the mechanism for a specific erasure request.
+`POST /api/v1/platform/billing/tenants/{slug}/personal-data-redaction` `{reason}` (SUPER_ADMIN, `Idempotency-Key`, throttled, audited as `PERSONAL_DATA_REDACTED` with the reason; irreversible) records a redaction for the tenant (one row, insert-only; the key is stored with it). **Idempotent**: the same key and reason answers the stored result; another key on a tenant that is already redacted answers the stored result too (nothing more to do, no second audit row); a key already used for another tenant or another reason is `409 IDEMPOTENCY_KEY_REUSED`; a missing or malformed key is `400 IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID`; the body is `{reason}` only (unknown fields are a `400` field error). `documentsRedacted` and `adjustmentsRedacted` are the counts of the tenant's rows at that moment. From then on `member` of every document of that tenant (JSON and PDF, member and platform views) renders as `{ "redacted": true }` (no shop name, owner name, owner e-mail or billing address), the tenant name and owner e-mail snapshots of the ledger and audit rows are shown as `redacted` in the console, and the owner e-mail is removed from the billing outbox rows. Business identity, amounts, numbers, dates and references are unaffected (they are the issuer's records). A tenant purge triggers nothing by itself; the retention period of the records remains the owner's call (O20), this is the mechanism for a specific erasure request.
 
 <!-- example: redaction-request valid RedactionRequest -->
 ```json
@@ -8394,7 +8410,7 @@ Billing data is MASTER data, so billing notifications do not use the tenant outb
 | `CANCELLATION_SCHEDULED` | non-renewal was scheduled | E, B | event (E9) | effectiveAt | `cancellation-scheduled:{tenantId}:{eventId}` |
 | `CANCELLATION_REVERSED` | reactivated | E | event (E10) | planName | `cancellation-reversed:{tenantId}:{eventId}` |
 | `SUBSCRIPTION_ENDED` | the subscription ended (E11 after a period, E12) | E, B | event | effectiveAt | `subscription-ended:{tenantId}:{endedAtEpoch}` |
-| `INVOICE_AVAILABLE` | a document was issued | E, B | event | invoiceNumber, documentType, billingUrl | `invoice-available:{documentId}` |
+| `INVOICE_AVAILABLE` | a document was issued (invoice, receipt or credit note, one mail each) | E, B | event | invoiceNumber, documentType, billingUrl, shopName | `invoice-available:{documentId}` |
 | `REFUND_ISSUED` | a refund completed | E | event | amount, invoiceNumber | `refund-issued:{refundId}` |
 | `PRICE_CHANGE_NOTICE` | a price change notice was created | E, B | at the plan save; applies `priceChangeNoticeDays` later | planName, oldAmount, newAmount, effectiveAt | `price-change:{tenantId}:{noticeId}` |
 | `COMPLIMENTARY_STARTED` | a complimentary plan was granted | E | event (E16) | planName, effectiveAt (the end, if any) | `complimentary-started:{tenantId}:{eventId}` |
@@ -8597,7 +8613,7 @@ Recurring plan fees are charged automatically to a reusable CARD authorization o
 
 ### 20.2 O18: PDF library (FINAL: YES, owner answer 2026-11-28)
 
-A PDF library is added; BILL-05 picks OpenPDF or Apache PDFBox (programmatic layout, no HTML-to-PDF renderer that fetches URLs) and justifies the choice in its PR. The PDF endpoints, headers and behaviour of 10.4 are final: rendered on demand from the immutable invoice row, nothing stored, deterministic. `attachPdfToEmail` stays a setting, default `false`.
+A PDF library is added: **Apache PDFBox 3.0.x** (picked by BILL-05; Apache-2.0, an Apache Software Foundation project with regular releases, no network access in the creation path, no JavaScript or form engine involved when only creating documents, programmatic layout, no HTML-to-PDF renderer that fetches URLs; OpenPDF is LGPL/MPL, a fork of iText 4 with a smaller community). Memory: an in-memory stream cache (no temp files), at most 4 renders at once, a document is a few KB plus the font subsets (about 25 KB). The PDF endpoints, headers and behaviour of 10.4 are final: rendered on demand from the immutable invoice row, nothing stored, deterministic. `attachPdfToEmail` stays a setting, default `false`.
 
 ### 20.3 Decisions made by this contract (the board or the PO brief was silent or ambiguous; change here first)
 

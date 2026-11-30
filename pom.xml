@@ -115,6 +115,13 @@
 			<artifactId>json-schema-validator</artifactId>
 			<version>1.5.6</version>
 		</dependency>
+		<!-- BILL-05: Apache PDFBox (Apache-2.0) renders the billing PDFs from the immutable document row (programmatic layout, embedded
+		     Liberation Sans subset, no network, no JavaScript, no forms). See the BILL-05 PR for the library decision. -->
+		<dependency>
+			<groupId>org.apache.pdfbox</groupId>
+			<artifactId>pdfbox</artifactId>
+			<version>3.0.8</version>
+		</dependency>
 		<!-- THEME-02: CommonMark parser (no HTML rendering) used only to inspect rich-text Markdown AST and
 		     link destinations after entity decoding; the parsed output is never rendered or stored. -->
 		<dependency>

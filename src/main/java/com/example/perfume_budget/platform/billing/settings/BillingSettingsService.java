@@ -100,6 +100,7 @@ public class BillingSettingsService {
         BillingSettings row = repository.lockRow();
         Map<String, String> errors = new LinkedHashMap<>(parsed.errors());
         stateRules(parsed, row, errors);
+        formatCollisions(parsed, row, errors);
         if (!errors.isEmpty()) {
             throw new PlanValidationException(errors);
         }
@@ -144,6 +145,31 @@ public class BillingSettingsService {
         boolean liveEnabled = target == BillingEnvironment.LIVE && Boolean.TRUE.equals(parsed.billingEnabled()) && !row.isBillingEnabled();
         if ((liveActivated || liveEnabled) && !cipher.hasDedicatedKey()) {
             errors.putIfAbsent(liveActivated ? "activeEnvironment" : "billingEnabled", LIVE_KEY_MESSAGE);
+        }
+    }
+
+    /**
+     * QA-H1: a NEW format must not produce numbers that documents of ANOTHER type already carry (numbers are unique across all
+     * documents; a format that reuses the old prefix of another type would collide as soon as the counters meet). Checked only for
+     * a format that changes, against the issued documents.
+     */
+    private void formatCollisions(BillingSettingsParser.Parsed parsed, BillingSettings row, Map<String, String> errors) {
+        if (parsed.data() == null) {
+            return;
+        }
+        BillingSettingsData now = row.toData();
+        String[][] formats = {{"invoiceNumberFormat", "INVOICE", parsed.data().invoiceNumberFormat(), now.invoiceNumberFormat()},
+                {"receiptNumberFormat", "RECEIPT", parsed.data().receiptNumberFormat(), now.receiptNumberFormat()},
+                {"creditNoteNumberFormat", "CREDIT_NOTE", parsed.data().creditNoteNumberFormat(), now.creditNoteNumberFormat()}};
+        for (String[] f : formats) {
+            if (f[2] == null || f[2].equals(f[3]) || errors.containsKey(f[0])) {
+                continue;
+            }
+            Number others = (Number) em.createNativeQuery("SELECT count(*) FROM master.billing_documents WHERE type <> ?1 AND number ~ ?2")
+                    .setParameter(1, f[1]).setParameter(2, NumberFormats.postgresRegex(f[2])).getSingleResult();
+            if (others.longValue() > 0) {
+                errors.put(f[0], NumberFormats.COLLISION_MESSAGE);
+            }
         }
     }
 

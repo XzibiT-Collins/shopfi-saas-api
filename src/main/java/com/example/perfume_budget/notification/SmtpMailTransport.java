@@ -30,6 +30,9 @@ public class SmtpMailTransport implements MailTransport {
             helper.setSubject(message.subject());
             setFrom(helper);
             helper.setText(message.html(), true);
+            for (MailAttachment a : message.attachments()) {
+                helper.addAttachment(a.filename(), new org.springframework.core.io.ByteArrayResource(a.content()), a.contentType());
+            }
             javaMailSender.send(mimeMessage);
         } catch (MessagingException | UnsupportedEncodingException e) {
             throw new MailDeliveryException("Failed to send email via SMTP", e);

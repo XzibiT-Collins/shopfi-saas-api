@@ -237,8 +237,10 @@ public class PlanChangeService {
             throw BillingErrors.changeNotAllowed("NOT_ACTIVE");
         }
         CatalogPlan current = catalog.find(sub.planId()).orElseThrow(() -> new IllegalStateException("the subscription's plan does not exist"));
-        Classification cls = ChangeMath.classify(sub.planId(), sub.interval(), current.monthlyPricePesewas(), target.id(), interval,
-                target.monthlyPricePesewas());
+        // classified against what the member PAYS (the price lock) and what the target costs at the same interval, not against the
+        // live catalog price of the current plan (a price edit must not turn a downgrade into an upgrade)
+        Classification cls = ChangeMath.classify(sub.planId(), sub.interval(), lockOf(sub, current), target.id(), interval,
+                target.price(sub.interval()));
         if (cls != Classification.SAME && target.id() != sub.planId() && !(target.active() && target.isPublic())) {
             throw BillingErrors.changeNotAllowed("PLAN_NOT_PURCHASABLE");
         }
@@ -413,7 +415,6 @@ public class PlanChangeService {
         Payment pay = prep.payment();
         BillingEnvironment env = prep.env();
         boolean refused = false;
-        boolean ambiguous = false;
         PaystackResult<Transaction> r = sendCharge(env, pay);
         if (r instanceof PaystackResult.KeyRejected<Transaction> || r instanceof PaystackResult.NotConfigured<Transaction>) {
             abortNotSent(pay, caller.actor());
@@ -425,7 +426,8 @@ public class PlanChangeService {
                 abortNotSent(pay, caller.actor());
                 throw BillingErrors.providerUnavailable(); // nothing was sent: retry freely
             }
-            ambiguous = true; // a 5xx or a rate limit: the charge may have been processed, so verify decides
+            // a 5xx or a rate limit: the charge MAY have been processed. It is never aborted here, not even when verify says the reference is
+            // unknown (billing.md 21 item 30): it stays PENDING (202), blocks every other change, and the webhook / reconciliation decide
         }
         refused = r instanceof PaystackResult.Rejected<Transaction>;
         PaystackResult<Transaction> v = paystack.verify(env, pay.reference());
@@ -436,10 +438,6 @@ public class PlanChangeService {
             if (refused) { // refused AND unknown to Paystack: the charge never existed (billing.md 21 item 30)
                 tx.executeWithoutResult(s -> paymentApply.applyRejectedCharge(env, pay.reference(), caller.actor()));
                 throw BillingErrors.paymentFailed(failedView(caller.tenantId(), pay));
-            }
-            if (ambiguous) {
-                abortNotSent(pay, caller.actor());
-                throw BillingErrors.providerUnavailable();
             }
         }
         meters.counter("shopfi.billing.charge.unresolved").increment();

@@ -4,6 +4,7 @@ import com.example.perfume_budget.platform.billing.BillingClock;
 import com.example.perfume_budget.platform.billing.BillingEnvironment;
 import com.example.perfume_budget.platform.billing.audit.BillingActor;
 import com.example.perfume_budget.platform.billing.audit.BillingAuditService;
+import com.example.perfume_budget.platform.billing.documents.DocumentIssuer;
 import com.example.perfume_budget.platform.billing.events.PaymentRefunded;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult;
 import com.example.perfume_budget.platform.billing.state.SubscriptionRepository;
@@ -39,9 +40,11 @@ public class RefundApplyService {
     private final BillingClock clock;
     private final ApplicationEventPublisher events;
     private final MeterRegistry meters;
+    private final DocumentIssuer documents;
 
     public RefundApplyService(JdbcTemplate jdbc, BillingPaymentRepository payments, SubscriptionRepository subscriptions,
-                              BillingAuditService audit, BillingClock clock, ApplicationEventPublisher events, MeterRegistry meters) {
+                              BillingAuditService audit, BillingClock clock, ApplicationEventPublisher events, MeterRegistry meters, DocumentIssuer documents) {
+        this.documents = documents;
         this.jdbc = jdbc;
         this.payments = payments;
         this.subscriptions = subscriptions;
@@ -98,6 +101,9 @@ public class RefundApplyService {
             after.put("amountPesewas", r.amount());
             audit.write(actor, r.tenantId(), p.tenantSlug(), "REFUND_COMPLETED", p.reference(), null, null, after);
             events.publishEvent(new PaymentRefunded(r.id(), adj == null ? -1 : adj, p.id(), r.tenantId(), r.refundKey(), r.amount()));
+            if (adj != null) {
+                documents.issueCreditNote(adj); // BILL-05: the credit note in THIS transaction (billing.md 10.1)
+            }
             return Outcome.COMPLETED;
         }
         if (!remote.equals("failed")) {

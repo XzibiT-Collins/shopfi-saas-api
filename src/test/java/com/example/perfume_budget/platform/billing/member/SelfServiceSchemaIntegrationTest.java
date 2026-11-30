@@ -109,4 +109,22 @@ class SelfServiceSchemaIntegrationTest extends AbstractLedgerIntegrationTest {
         assertThatThrownBy(() -> exec("INSERT INTO master.billing_card_checkouts (reference, tenant_id, environment, expires_at) VALUES ('not-a-reference', ?, 'TEST', now())",
                 tenantId)).hasMessageContaining("ck_bcc_reference");
     }
+
+    /** L1: V56 re-declares billing_payments_guard() in full; the deployed function must keep EVERY rule of the V53 definition. */
+    @Test
+    void theDeployedPaymentGuardKeepsEveryRuleOfTheOriginalDefinition() throws Exception {
+        String v53 = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/db/migrations/master/V53__billing_ledger.sql"));
+        String guard = v53.substring(v53.indexOf("CREATE FUNCTION billing_payments_guard()"));
+        guard = guard.substring(0, guard.indexOf("$$ LANGUAGE plpgsql;"));
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("RAISE EXCEPTION '([^']+)'").matcher(guard);
+        String deployed = string("SELECT pg_get_functiondef('master.billing_payments_guard'::regproc)");
+        int rules = 0;
+        while (m.find()) {
+            rules++;
+            assertThat(deployed).as("rule lost by V56: " + m.group(1)).contains(m.group(1));
+        }
+        assertThat(rules).isGreaterThanOrEqualTo(6);
+        assertThat(deployed).contains("the plan snapshot never changes");
+        assertThat(deployed).contains("NEW.updated_at = now()");
+    }
 }
