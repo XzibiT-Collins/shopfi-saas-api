@@ -81,12 +81,15 @@ public class PlanAdminService {
     private final EntityManager em;
     private final Clock clock;
     private final PublicPlanCache publicPlanCache;
+    private final com.example.perfume_budget.platform.billing.member.PriceChangeService priceChanges;
     private final ObjectMapper json = new ObjectMapper();
 
     public PlanAdminService(PlanRepository plans, PlanEntitlementRepository entitlementRepository,
                             PlanAuditLogRepository auditRepository, PlanService planService,
                             ApplicationEventPublisher events, EntityManager em, Clock systemClock,
-                            PublicPlanCache publicPlanCache) {
+                            PublicPlanCache publicPlanCache,
+                            com.example.perfume_budget.platform.billing.member.PriceChangeService priceChanges) {
+        this.priceChanges = priceChanges;
         this.publicPlanCache = publicPlanCache;
         this.plans = plans;
         this.entitlementRepository = entitlementRepository;
@@ -325,6 +328,7 @@ public class PlanAdminService {
         // ---- every check passed: write. The plan losing the default flag is flushed FIRST (one-default unique index).
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         Set<Long> changedIds = new LinkedHashSet<>();
+        Map<Long, long[]> priceMoves = new LinkedHashMap<>(); // BILL-03 AC7: planId -> {old monthly, old discount, new monthly, new discount}
         List<Target> clearing = new ArrayList<>(); // plans that lose the default flag: written and flushed first
         if (moved != null) {
             clearing.add(moved);
@@ -335,7 +339,7 @@ public class PlanAdminService {
             }
         }
         for (Target t : clearing) {
-            persist(t, stored.get(t.plan.getId()), now, actor, t == moved ? movedAction : action, changedIds);
+            persist(t, stored.get(t.plan.getId()), now, actor, t == moved ? movedAction : action, changedIds, priceMoves);
         }
         em.flush();
         for (Target t : requested) {
@@ -343,12 +347,14 @@ public class PlanAdminService {
                 continue;
             }
             Map<PlanFeature, EntitlementView> before = t.plan.getId() == null ? null : stored.get(t.plan.getId());
-            persist(t, before, now, actor, t == freshTarget ? PlanAuditAction.PLAN_CREATE : action, changedIds);
+            persist(t, before, now, actor, t == freshTarget ? PlanAuditAction.PLAN_CREATE : action, changedIds, priceMoves);
         }
         em.flush();
         if (!changedIds.isEmpty()) {
             events.publishEvent(new PlansChangedEvent(Set.copyOf(changedIds))); // PLAN-02 entitlement cache seam
             publicPlanCache.evictAfterCommit();
+            // BR-09 (billing.md 6.4): a price change creates the price change notices in THIS transaction (atomic with the save)
+            priceChanges.onPlansSaved(priceMoves, now);
         }
         return changedIds;
     }
@@ -455,7 +461,7 @@ public class PlanAdminService {
 
     /** Writes one plan (when anything differs) with its entitlements and its audit row. */
     private void persist(Target t, Map<PlanFeature, EntitlementView> beforeEnts, Instant now, PlatformPrincipal actor,
-                         PlanAuditAction action, Set<Long> changedIds) {
+                         PlanAuditAction action, Set<Long> changedIds, Map<Long, long[]> priceMoves) {
         boolean creating = t.plan.getId() == null;
         Map<String, Object> beforeFields = creating ? null : PlanFields.of(t.plan).asJson();
         Map<String, Object> afterFields = t.fields.asJson();
@@ -484,6 +490,13 @@ public class PlanAdminService {
         }
         if (diff.isEmpty()) {
             return; // equal to the stored values: version-checked, nothing written
+        }
+        if (!creating) {
+            PlanFields was = PlanFields.of(t.plan);
+            if (was.monthlyPricePesewas() != t.fields.monthlyPricePesewas() || was.annualDiscountPercent() != t.fields.annualDiscountPercent()) {
+                priceMoves.put(t.plan.getId(), new long[]{was.monthlyPricePesewas(), was.annualDiscountPercent(),
+                        t.fields.monthlyPricePesewas(), t.fields.annualDiscountPercent()});
+            }
         }
         t.fields.applyTo(t.plan);
         t.plan.setVersion(creating ? 0 : t.plan.getVersion() + 1);

@@ -70,7 +70,7 @@ public final class SubscriptionTransitions {
                 return adopt(from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted).withReason(null), e, null);
             case CANCEL_REQUESTED: // E9
                 require(LIVE.contains(l), t, from);
-                return from.withFlags(true, from.complimentary(), from.manualRestriction(), from.mode());
+                return from.withFlags(true, from.complimentary(), from.manualRestriction(), from.mode()).withoutPendingChange(); // 7.4: clears a pending change
             case CANCEL_REVERSED: // E10
                 require(LIVE.contains(l) && from.cancelAtPeriodEnd(), t, from);
                 return from.withFlags(false, from.complimentary(), from.manualRestriction(), from.mode());
@@ -89,7 +89,7 @@ public final class SubscriptionTransitions {
             case PLAN_CHANGED: // E14
                 require(l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE || (l == LifecycleStatus.PAST_DUE && e.viaAdmin()), t, from);
                 return e.planId() == null ? from : from.withPlan(e.planId(), e.interval() == null ? from.interval() : e.interval(),
-                        e.lockedPricePesewas() != null ? e.lockedPricePesewas() : from.lockedPricePesewas());
+                        e.lockedPricePesewas() != null ? e.lockedPricePesewas() : from.lockedPricePesewas()).withoutPendingChange();
             case ACCESS_RESTRICTED_MANUAL: // E15
                 require(LIVE.contains(l), t, from);
                 return from.with(l, from.payment(), AccessState.READ_ONLY).withFlags(from.cancelAtPeriodEnd(), false, true, from.mode());
@@ -120,12 +120,40 @@ public final class SubscriptionTransitions {
             case CARD_ATTACHED: { // E19
                 require((l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE) && from.mode() == BillingMode.MANUAL, t, from);
                 PaymentStatus p = from.payment() == PaymentStatus.NONE && !from.complimentary() ? PaymentStatus.CURRENT : from.payment();
-                return from.with(l, p, from.access()).withFlags(from.cancelAtPeriodEnd(), from.complimentary(), from.manualRestriction(), BillingMode.PAYSTACK);
+                SubState r = from.with(l, p, from.access()).withFlags(from.cancelAtPeriodEnd(), from.complimentary(), from.manualRestriction(), BillingMode.PAYSTACK);
+                if (e.environment() != null && l == LifecycleStatus.TRIALING) {
+                    // BILL-03 (7.12): the conversion of a MANUAL trial carries what the trial-end job needs to charge it at its end
+                    r = r.withEnvironment(e.environment());
+                    if (e.lockedPricePesewas() != null) {
+                        r = r.withPlan(r.planId(), r.interval(), e.lockedPricePesewas());
+                    }
+                    if (e.nextBillingAt() != null) {
+                        r = r.withDates(r.periodStart(), r.periodEnd(), r.trialEndsAt(), r.graceEndsAt(), e.nextBillingAt());
+                    }
+                }
+                return r;
             }
             case TRIAL_NO_CARD_REACHED: // E20
                 require(l == LifecycleStatus.TRIALING && from.mode() == BillingMode.MANUAL, t, from);
                 return from.with(LifecycleStatus.PAST_DUE, PaymentStatus.FAILED, AccessState.GRACE).withReason("NO_CARD")
                         .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), e.graceEndsAt(), null);
+            case UPGRADE_CHARGE_STARTED: // E3 of an upgrade: only a settled, billed (PAYSTACK) ACTIVE subscription
+                require(l == LifecycleStatus.ACTIVE && from.mode() == BillingMode.PAYSTACK && from.payment() == PaymentStatus.CURRENT, t, from);
+                return from.with(l, PaymentStatus.PENDING, from.access()).withChangeSequence(from.changeSequence() + 1);
+            case CHARGE_RELEASED: // the plan-change charge failed: back to CURRENT, nothing else moves (8.8)
+                require(l == LifecycleStatus.ACTIVE && from.payment() == PaymentStatus.PENDING, t, from);
+                return from.with(l, PaymentStatus.CURRENT, from.access());
+            case UPGRADE_APPLIED: // E14 of a verified upgrade
+                require(l == LifecycleStatus.ACTIVE && from.payment() == PaymentStatus.PENDING && e.planId() != null
+                        && e.interval() != null && e.lockedPricePesewas() != null, t, from);
+                return from.with(l, PaymentStatus.CURRENT, from.access()).withPlan(e.planId(), e.interval(), e.lockedPricePesewas())
+                        .withoutPendingChange();
+            case PENDING_CHANGE_SET:
+                require(l == LifecycleStatus.ACTIVE && e.planId() != null && e.interval() != null && e.effectiveAt() != null, t, from);
+                return from.withPending(e.planId(), e.interval(), e.effectiveAt());
+            case PENDING_CHANGE_CLEARED:
+                require(LIVE.contains(l) && from.pendingPlanId() != null, t, from);
+                return from.withoutPendingChange();
             case BRIDGE_ACTIVATED:
                 requireBridge(from, t);
                 return from.with(LifecycleStatus.ACTIVE, PaymentStatus.NONE, AccessState.FULL)

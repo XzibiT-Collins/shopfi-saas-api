@@ -266,8 +266,15 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
         assertThat(signedHook(BODY).getStatus()).as("the redelivery is accepted").isEqualTo(200);
     }
 
-    private static long dbTransactions() {
-        return scalar("SELECT xact_commit + xact_rollback FROM pg_stat_database WHERE datname = current_database()");
+    /**
+     * L6: reads of the two tables a signature check needs (settings for the allow-list, credentials for the secret). Counting
+     * transactions of the whole shared database also counted every other JVM and scheduler; these counters are specific to what the
+     * test is about. Statistics are flushed asynchronously, hence the pause.
+     */
+    private static long dbTransactions() throws InterruptedException {
+        Thread.sleep(1600);
+        return scalar("SELECT coalesce(sum(coalesce(seq_scan,0) + coalesce(idx_scan,0)), 0) FROM pg_stat_all_tables WHERE schemaname = 'master' "
+                + "AND relname IN ('billing_settings', 'billing_paystack_credentials')");
     }
 
     @Test
@@ -287,7 +294,7 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
         }
         long used = dbTransactions() - before;
         assertThat(invalidCount() - invalidBefore).isEqualTo(150);
-        assertThat(used).as("150 bad-header requests must cost (almost) no database transactions").isLessThan(5);
+        assertThat(used).as("150 bad-header requests must read neither the settings nor the credentials").isZero();
     }
 
     @Test

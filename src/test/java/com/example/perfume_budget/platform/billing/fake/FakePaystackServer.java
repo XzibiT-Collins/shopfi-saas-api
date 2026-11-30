@@ -256,6 +256,18 @@ public final class FakePaystackServer implements AutoCloseable {
     }
 
     /** Mints a reusable authorization for a card without going through the checkout (test setup). Returns the code. */
+    /** The callback URL the platform sent when it initialized {@code reference} (BILL-03: it must come from config / the tenant record). */
+    public String callbackUrlOf(String reference) {
+        Tx t = byReference.get(reference);
+        return t == null ? null : t.callbackUrl;
+    }
+
+    /** The customer e-mail the platform sent when it initialized {@code reference}. */
+    public String emailOf(String reference) {
+        Tx t = byReference.get(reference);
+        return t == null ? null : t.email;
+    }
+
     public String mintAuthorization(FakeCard card, String email) {
         Auth a = new Auth(card, email);
         auths.put(a.code, a);

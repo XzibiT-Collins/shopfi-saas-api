@@ -82,11 +82,14 @@ public class TrialEndService {
     private final MeterRegistry meters;
     private final com.example.perfume_budget.platform.billing.ledger.FindingService findings;
     private final TransactionTemplate tx;
+    private final com.example.perfume_budget.platform.billing.ledger.BillingPlanCatalog planCatalog;
 
     public TrialEndService(SubscriptionRepository subscriptions, BillingPaymentRepository payments, AuthorizationStore authorizations,
                            SubscriptionStateService state, PaystackPlatformClient paystack, PaymentApplyService paymentApply,
                            BillingOutboxService outbox, BillingClock clock, JdbcTemplate jdbc, MeterRegistry meters,
-                           PlatformTransactionManager txManager, com.example.perfume_budget.platform.billing.ledger.FindingService findings) {
+                           PlatformTransactionManager txManager, com.example.perfume_budget.platform.billing.ledger.FindingService findings,
+                           com.example.perfume_budget.platform.billing.ledger.BillingPlanCatalog planCatalog) {
+        this.planCatalog = planCatalog;
         this.findings = findings;
         this.subscriptions = subscriptions;
         this.payments = payments;
@@ -157,7 +160,8 @@ public class TrialEndService {
         Map<String, Object> t = jdbc.queryForMap("SELECT slug, owner_email FROM master.tenants WHERE id = ?", tenantId);
         long amount = withTax(price, cfg);
         long id = payments.insertInitiated(tenantId, (String) t.get("slug"), (String) t.get("owner_email"), env, reference,
-                "TRIAL_CONVERSION", amount, 1, (String) t.get("owner_email"), s.trialEndsAt(), periodEnd);
+                "TRIAL_CONVERSION", amount, 1, (String) t.get("owner_email"), s.trialEndsAt(), periodEnd,
+                planCatalog.snapshot(s.planId(), s.interval(), price));
         state.submit(tenantId, BillingEvent.of(BillingEventType.CHARGE_STARTED, now), BillingActor.SYSTEM, reference, null);
         payments.markPending(id);
         return new Prepared(null, payments.findById(id).orElseThrow(), true, env.name(), tenantId);

@@ -13,7 +13,12 @@
 <p th:if="${vars['invoiceNumber']}" th:text="'Number: ' + ${vars['invoiceNumber']}"></p>
 <p th:if="${vars['trialEndsAt']}" th:text="'Trial ends: ' + ${vars['trialEndsAt']}"></p>
 <p th:if="${vars['daysLeft']}" th:text="'Days left: ' + ${vars['daysLeft']}"></p>
+<p th:if="${vars['interval']}" th:text="'Billing interval: ' + ${vars['interval']}"></p>
+<p th:if="${vars['oldAmount']}" th:text="'Current price: GHS ' + ${vars['oldAmount']}"></p>
+<p th:if="${vars['newAmount']}" th:text="'New price: GHS ' + ${vars['newAmount']}"></p>
+<p th:if="${vars['cardBrand']}" th:text="'Card: ' + ${vars['cardBrand']}"></p>
 <p th:if="${vars['cardLast4']}" th:text="'Card ending in ' + ${vars['cardLast4']}"></p>
+<p th:if="${vars['cardExpiry']}" th:text="'Card expires: ' + ${vars['cardExpiry']}"></p>
 <p th:if="${vars['graceEndsAt']}" th:text="'Grace ends: ' + ${vars['graceEndsAt']}"></p>
 <p th:if="${vars['effectiveAt']}" th:text="'Effective: ' + ${vars['effectiveAt']}"></p>
 <p th:if="${vars['billingUrl']}" th:text="'Billing page: ' + ${vars['billingUrl']}"></p>

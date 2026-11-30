@@ -63,6 +63,14 @@ public class BillingMailService {
             case "TRIAL_ENDED" -> "Your free trial has ended";
             case "TRIAL_NOT_GRANTED" -> "Your subscription has started";
             case "GRACE_STARTED" -> "Action needed: add a payment card";
+            case "UPGRADE_APPLIED" -> "Your plan was upgraded";
+            case "DOWNGRADE_SCHEDULED" -> "Your plan change is scheduled";
+            case "DOWNGRADE_APPLIED" -> "Your plan has changed";
+            case "CANCELLATION_SCHEDULED" -> "Your subscription will not renew";
+            case "CANCELLATION_REVERSED" -> "Your subscription will continue";
+            case "PRICE_CHANGE_NOTICE" -> "Your plan price is changing";
+            case "CARD_EXPIRING" -> "Your payment card expires soon";
+            case "CARD_UPDATED" -> "Your payment card was updated";
             default -> "Subscription update (" + kind.toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ")";
         };
         return shopName == null || shopName.isBlank() ? base : base + " - " + shopName;

@@ -61,4 +61,100 @@ public final class BillingErrors {
     public static ResourceNotFoundException unknownEnvironment() {
         return new ResourceNotFoundException("Not found");
     }
+
+    // ------------------------------------------------------------------------------------------ BILL-03 member codes (billing.md 17.3)
+
+    /** 409 BILLING_NOT_CONFIGURED: billing is switched off or the active environment has no verified keys. */
+    public static ApiCodeException billingNotConfigured() {
+        return new ApiCodeException(HttpStatus.CONFLICT, "BILLING_NOT_CONFIGURED", "Billing is not enabled for this platform.");
+    }
+
+    /** 409 CARD_REQUIRED: the action needs a card on file. */
+    public static ApiCodeException cardRequired() {
+        return new ApiCodeException(HttpStatus.CONFLICT, "CARD_REQUIRED", "Add a card first.");
+    }
+
+    /** 409 PAYMENT_PENDING: a charge is already in flight for the subscription. */
+    public static ApiCodeException paymentPending(Long paymentId) {
+        java.util.Map<String, Object> extra = new java.util.LinkedHashMap<>();
+        if (paymentId != null) {
+            extra.put("paymentId", paymentId);
+        }
+        return new ApiCodeException(HttpStatus.CONFLICT, "PAYMENT_PENDING", "A payment is already being processed. Try again in a moment.", extra);
+    }
+
+    /** 409 CHANGE_NOT_ALLOWED with the reason enum of the contract. */
+    public static ApiCodeException changeNotAllowed(String reason) {
+        String text = switch (reason) {
+            case "PAYMENT_OVERDUE" -> "Pay the overdue amount before changing plan.";
+            case "MANUAL_MODE" -> "Add a card before changing plan.";
+            case "ENDED" -> "This subscription has ended. Subscribe again.";
+            case "COMPLIMENTARY" -> "A complimentary plan cannot be changed here.";
+            case "PLAN_NOT_PURCHASABLE" -> "This plan is not available.";
+            case "UPGRADE_WITH_INTERVAL_CHANGE" -> "Upgrade first, then change the billing interval.";
+            case "TRIAL_ENDED" -> "Your trial has ended.";
+            case "NOTHING_DUE" -> "There is nothing to pay right now.";
+            default -> "This change is not allowed right now.";
+        };
+        return new ApiCodeException(HttpStatus.CONFLICT, "CHANGE_NOT_ALLOWED", text, java.util.Map.of("reason", reason));
+    }
+
+    /** 409 PRICE_CHANGED: the preview is stale (price or plan availability); re-preview with the new numbers. */
+    public static ApiCodeException priceChanged(String reason, Long newPricePesewas, Long chargeNowPesewas) {
+        java.util.Map<String, Object> extra = new java.util.LinkedHashMap<>();
+        extra.put("reason", reason);
+        if (newPricePesewas != null) {
+            extra.put("newPricePesewas", newPricePesewas);
+        }
+        if (chargeNowPesewas != null) {
+            extra.put("chargeNowPesewas", chargeNowPesewas);
+        }
+        return new ApiCodeException(HttpStatus.CONFLICT, "PRICE_CHANGED", "The price changed since you previewed it. Review the new amount.", extra);
+    }
+
+    /** 400 PREVIEW_TOKEN_INVALID: missing, malformed, tampered, expired, used or another tenant's token. */
+    public static ApiCodeException previewTokenInvalid() {
+        return new ApiCodeException(HttpStatus.BAD_REQUEST, "PREVIEW_TOKEN_INVALID", "This preview is invalid or has expired. Preview the change again.");
+    }
+
+    /** 409 SUBSCRIPTION_VERSION_CONFLICT. */
+    public static ApiCodeException subscriptionVersionConflict(long expected, long current) {
+        return new ApiCodeException(HttpStatus.CONFLICT, "SUBSCRIPTION_VERSION_CONFLICT",
+                "The subscription changed since you loaded it. Reload and review.",
+                java.util.Map.of("expectedVersion", expected, "currentVersion", current));
+    }
+
+    /** 409 PENDING_CHANGE_CONFLICT: a concurrent write won the one-pending-change slot. */
+    public static ApiCodeException pendingChangeConflict() {
+        return new ApiCodeException(HttpStatus.CONFLICT, "PENDING_CHANGE_CONFLICT", "Another change was made at the same time. Review the subscription and try again.");
+    }
+
+    /** 409 USE_SUBSCRIBE: reactivate after the subscription ended. */
+    public static ApiCodeException useSubscribe() {
+        return new ApiCodeException(HttpStatus.CONFLICT, "USE_SUBSCRIBE", "This subscription has ended. Subscribe again.");
+    }
+
+    /** 409 PAYMENT_FAILED: the plan-change charge was declined; nothing changed, no grace (BR-07). */
+    public static ApiCodeException paymentFailed(Object paymentView) {
+        return new ApiCodeException(HttpStatus.CONFLICT, "PAYMENT_FAILED", "The payment was declined. The plan was not changed. Update your card and try again.",
+                java.util.Map.of("payment", paymentView));
+    }
+
+    public static ApiCodeException idempotencyKeyRequired() {
+        return new ApiCodeException(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key header is required.");
+    }
+
+    public static ApiCodeException idempotencyKeyInvalid() {
+        return new ApiCodeException(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_INVALID",
+                "Idempotency-Key must be 8 to 64 characters of letters, digits and . _ : -");
+    }
+
+    public static ApiCodeException idempotencyKeyReused() {
+        return new ApiCodeException(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was already used with a different request.");
+    }
+
+    /** 404 with the SAME body as a missing record (S5). */
+    public static ResourceNotFoundException notFound() {
+        return new ResourceNotFoundException("Billing record not found");
+    }
 }

@@ -2,6 +2,9 @@ package com.example.perfume_budget.platform.billing.ledger;
 
 import com.example.perfume_budget.platform.billing.BillingClock;
 import com.example.perfume_budget.platform.billing.BillingEnvironment;
+import com.example.perfume_budget.platform.billing.NotificationKind;
+import com.example.perfume_budget.platform.billing.outbox.BillingOutboxService;
+import com.example.perfume_budget.platform.billing.outbox.NoticeVariables;
 import com.example.perfume_budget.platform.billing.audit.BillingActor;
 import com.example.perfume_budget.platform.billing.audit.BillingAuditService;
 import com.example.perfume_budget.platform.billing.documents.DocumentIssuer;
@@ -49,11 +52,16 @@ public class PaymentApplyService {
     private final ApplicationEventPublisher events;
     private final MeterRegistry meters;
     private final FindingService findings;
+    private final BillingOutboxService outbox;
+    private final NoticeVariables notices;
     private final DocumentIssuer documents;
 
     public PaymentApplyService(BillingPaymentRepository payments, SubscriptionRepository subscriptions, SubscriptionStateService state,
                                BillingAuditService audit, BillingSettingsService settings, BillingClock clock,
-                               ApplicationEventPublisher events, MeterRegistry meters, FindingService findings, DocumentIssuer documents) {
+                               ApplicationEventPublisher events, MeterRegistry meters, FindingService findings, BillingOutboxService outbox,
+                               NoticeVariables notices, DocumentIssuer documents) {
+        this.outbox = outbox;
+        this.notices = notices;
         this.documents = documents;
         this.findings = findings;
         this.payments = payments;
@@ -168,6 +176,10 @@ public class PaymentApplyService {
             return;
         }
         SubState s = sub.get();
+        if (p.purpose().equals("UPGRADE")) {
+            applyUpgradeSuccess(p, s, actor, now);
+            return;
+        }
         String kind = BillingReferences.parse(p.reference()).map(BillingReferences.Parsed::kind).orElse("");
         SettlementDecision.Result d = SettlementDecision.decide(s, p.purpose(), kind, p.environment().name(), p.periodStart());
         if (d.flagReason() != null) {
@@ -181,6 +193,29 @@ public class PaymentApplyService {
         if (state.submitIfLegal(p.tenantId(), e, actor, p.reference(), null).isEmpty()) {
             flagSettled(p, SettlementDecision.STATE_MISMATCH, actor); // the table refused the event: still never silent
         }
+    }
+
+    /**
+     * A verified upgrade charge (billing.md 7.6): E14 with the plan, interval and price the payment row snapshotted BEFORE the
+     * charge (never the live catalog, never the request), or a flag when the subscription no longer fits.
+     */
+    private void applyUpgradeSuccess(Payment p, SubState s, BillingActor actor, Instant now) {
+        PlanSnapshot snap = payments.snapshot(p.id()).orElse(null);
+        SettlementDecision.Result d = SettlementDecision.decideUpgrade(s, p.environment().name(), p.periodStart(), snap,
+                payments.otherInFlight(p.tenantId(), p.id()));
+        if (d.flagReason() != null) {
+            flagSettled(p, d.flagReason(), actor);
+            return;
+        }
+        BillingEvent e = BillingEvent.of(d.event(), now).withPlan(snap.planId(), snap.interval()).withLockedPrice(snap.pricePesewas());
+        if (state.submitIfLegalAs(p.tenantId(), e, actor, p.reference(), null, "PLAN_UPGRADED").isEmpty()) {
+            flagSettled(p, SettlementDecision.STATE_MISMATCH, actor); // the table refused the event: still never silent
+            return;
+        }
+        Map<String, String> vars = new LinkedHashMap<>(notices.shop(p.tenantId()));
+        vars.put("planName", snap.name());
+        vars.put("amount", NoticeVariables.amount(p.amountPesewas()));
+        outbox.enqueue(NotificationKind.UPGRADE_APPLIED, "upgrade-applied:" + p.id(), p.tenantId(), vars);
     }
 
     /** The money was taken but nothing may change: flag (once), audit with the REAL reason, meter, and a finding for refund review. */
@@ -197,8 +232,15 @@ public class PaymentApplyService {
 
     private void advanceOnFailure(Payment p, BillingActor actor, Instant now) {
         var sub = subscriptions.find(p.tenantId());
+        if (sub.isPresent() && p.purpose().equals("UPGRADE")) {
+            // an upgrade charge that fails starts no grace and changes no plan (8.8, BR-07): only the in-flight marker goes back
+            if (!payments.otherInFlight(p.tenantId(), p.id())) {
+                state.submitIfLegal(p.tenantId(), BillingEvent.of(BillingEventType.CHARGE_RELEASED, now), actor, p.reference(), null);
+            }
+            return;
+        }
         if (sub.isEmpty() || !(p.purpose().equals("TRIAL_CONVERSION") || p.purpose().equals("RENEWAL") || p.purpose().equals("RETRY"))) {
-            return; // an upgrade charge that fails starts no grace (8.8); card holds belong to the signup
+            return; // card holds belong to the signup
         }
         SubState s = sub.get();
         BillingSettingsData cfg = settings.current();

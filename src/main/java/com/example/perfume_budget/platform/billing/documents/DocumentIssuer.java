@@ -117,7 +117,7 @@ public class DocumentIssuer {
         BillingSettingsData cfg = settings.current();
         Instant now = clock.now().truncatedTo(ChronoUnit.SECONDS);
         int year = now.atZone(ZoneOffset.UTC).getYear();
-        PlanSnapshot plan = plan(p.tenantId());
+        PlanSnapshot plan = paymentPlan(p).orElseGet(() -> plan(p.tenantId()));
         Integer rate = cfg.taxRateBps() != null && cfg.taxRateBps() > 0 ? cfg.taxRateBps() : null;
         DocumentMath.Split split = DocumentMath.split(p.amount(), rate);
         String taxLabel = rate == null ? null : (cfg.taxLabel() == null || cfg.taxLabel().isBlank() ? "Tax" : cfg.taxLabel().strip());
@@ -302,6 +302,17 @@ public class DocumentIssuer {
         vars.put("documentType", type);
         links.origin(slug).ifPresent(o -> vars.put("billingUrl", o + "/admin/settings/billing"));
         outbox.enqueue(NotificationKind.INVOICE_AVAILABLE, "invoice-available:" + documentId, tenantId, vars);
+    }
+
+    /**
+     * BILL-03: the plan the PAYMENT was made for (its immutable snapshot) wins over the subscription's current plan, so the
+     * invoice of an upgrade names the target plan and a late or flagged payment never shows a plan it did not buy. The period is the
+     * payment's own period (an upgrade is charged inside the current period).
+     */
+    private Optional<PlanSnapshot> paymentPlan(PaymentRow p) {
+        return jdbc.query("SELECT plan_code, plan_name, plan_interval FROM master.billing_payments WHERE id = ? AND plan_id IS NOT NULL",
+                (rs, i) -> new PlanSnapshot(rs.getString(1), rs.getString(2), rs.getString(3), p.periodStart(), p.periodEnd()), p.id())
+                .stream().findFirst();
     }
 
     private PlanSnapshot plan(long tenantId) {

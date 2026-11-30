@@ -68,6 +68,18 @@ public class SubscriptionStateService {
         return persist(before, next, event.type(), actor, reference, reason, auditAction(event.type()));
     }
 
+    /** As {@link #submit} with the audit action of the CALLER's flow (for example {@code PLAN_CHANGE_APPLIED} for a scheduled change). */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public Applied submitAs(long tenantId, BillingEvent event, BillingActor actor, String reference, String reason, String auditAction) {
+        SubState before = lockOrCreateManual(tenantId);
+        SubState next = SubscriptionTransitions.apply(before, event);
+        List<String> broken = StateInvariants.violations(next);
+        if (!broken.isEmpty()) {
+            throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
+        }
+        return persist(before, next, event.type(), actor, reference, reason, auditAction);
+    }
+
     /**
      * As {@link #submit} but an event that is illegal for the current state is NOT thrown through the transactional proxy (that
      * would mark the caller's transaction rollback-only): it is reported as an empty result and nothing is written. Used by
@@ -75,13 +87,21 @@ public class SubscriptionStateService {
      */
     @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
     public java.util.Optional<Applied> submitIfLegal(long tenantId, BillingEvent event, BillingActor actor, String reference, String reason) {
+        return submitIfLegalAs(tenantId, event, actor, reference, reason, null);
+    }
+
+    /** As {@link #submitIfLegal} with the audit action of the caller's flow ({@code null} = the event's default action). */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public java.util.Optional<Applied> submitIfLegalAs(long tenantId, BillingEvent event, BillingActor actor, String reference,
+                                                       String reason, String auditAction) {
         SubState before = lockOrCreateManual(tenantId);
         try {
             SubscriptionTransitions.apply(before, event);
         } catch (IllegalBillingTransitionException e) {
             return java.util.Optional.empty();
         }
-        return java.util.Optional.of(submit(tenantId, event, actor, reference, reason));
+        return java.util.Optional.of(auditAction == null ? submit(tenantId, event, actor, reference, reason)
+                : submitAs(tenantId, event, actor, reference, reason, auditAction));
     }
 
     /** E1: creates the subscription of a tenant that has none (BILL-02 provisioning with a card). */
@@ -261,6 +281,11 @@ public class SubscriptionStateService {
         m.put("trialEndsAt", str(s.trialEndsAt()));
         m.put("graceEndsAt", str(s.graceEndsAt()));
         m.put("nextBillingAt", str(s.nextBillingAt()));
+        m.put("lockedPricePesewas", s.lockedPricePesewas());
+        m.put("pendingPlanId", s.pendingPlanId());
+        m.put("pendingInterval", s.pendingInterval() == null ? null : s.pendingInterval().name());
+        m.put("pendingEffectiveAt", str(s.pendingEffectiveAt()));
+        m.put("changeSequence", s.changeSequence());
         return m;
     }
 
@@ -305,6 +330,11 @@ public class SubscriptionStateService {
             case CARD_ATTACHED -> "CARD_AUTHORIZED";
             case TRIAL_NO_CARD_REACHED -> "GRACE_STARTED";
             case BRIDGE_ACTIVATED, BRIDGE_CANCELED, BRIDGE_TRIAL_SET -> "MANUAL_STATUS_BRIDGE";
+            case UPGRADE_CHARGE_STARTED -> "PAYMENT_ATTEMPTED";
+            case CHARGE_RELEASED -> "PAYMENT_FAILED";
+            case UPGRADE_APPLIED -> "PLAN_UPGRADED";
+            case PENDING_CHANGE_SET -> "DOWNGRADE_SCHEDULED";
+            case PENDING_CHANGE_CLEARED -> "PENDING_CHANGE_CLEARED";
         };
     }
 }
