@@ -94,25 +94,23 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
     }
 
     @Test
-    void theListenersRunInTheCallersTransaction_aFailureRollsTheLedgerChangeBack_andReturnsTheNumbers() throws Exception {
+    void anIssuingFailureThatIsNotANumberCollision_rollsTheLedgerChangeBack_andReturnsTheNumbers() throws Exception {
         String ref = chargeInFlight();
-        // a stranger row already holds the number the invoice would take: the insert fails, so the WHOLE apply must roll back
-        long other = payment(tenantId, slug, ownerEmail(), ref("rn", 9, 1), "RENEWAL", 100, "SUCCESS", null, null);
-        exec("ALTER TABLE master.billing_documents DISABLE TRIGGER USER");
-        exec("INSERT INTO master.billing_documents (type, number, tenant_id, payment_id, issued_at, net_pesewas, total_pesewas, line_items) "
-                + "VALUES ('INVOICE', 'SUB-2026-000001', ?, ?, now(), 100, 100, '[]'::jsonb)", tenantId, other);
-        exec("ALTER TABLE master.billing_documents ENABLE TRIGGER USER");
-        assertThat(signedHook(chargeBody("charge.success", 11, ref, 39900, "success")).getStatus()).isEqualTo(200);
-        drainWorker();
-        assertThat(paymentStatus(ref)).as("the ledger change rolled back with the failed issuing").isEqualTo("PENDING");
-        assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
-        assertThat(documents("payment_id = (SELECT id FROM master.billing_payments WHERE reference = ?)", ref)).isZero();
-        assertThat(scalar("SELECT count(*) FROM master.billing_document_counters WHERE type = 'RECEIPT'")).as("no number leaked").isZero();
-        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'INVOICE_AVAILABLE'")).isZero();
-        // the stranger goes away: the retry succeeds and takes the very same number
-        exec("ALTER TABLE master.billing_documents DISABLE TRIGGER USER");
-        exec("DELETE FROM master.billing_documents WHERE payment_id = ?", other);
-        exec("ALTER TABLE master.billing_documents ENABLE TRIGGER USER");
+        // any other failure of the insert (here a trigger that refuses it) must roll the WHOLE apply back: payment PENDING, no number leaked
+        exec("CREATE OR REPLACE FUNCTION master.bill05_refuse() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'bill05 test: insert refused'; END; $$ LANGUAGE plpgsql");
+        exec("CREATE TRIGGER trg_bill05_refuse BEFORE INSERT ON master.billing_documents FOR EACH ROW EXECUTE FUNCTION master.bill05_refuse()");
+        try {
+            assertThat(signedHook(chargeBody("charge.success", 11, ref, 39900, "success")).getStatus()).isEqualTo(200);
+            drainWorker();
+            assertThat(paymentStatus(ref)).as("the ledger change rolled back with the failed issuing").isEqualTo("PENDING");
+            assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+            assertThat(documents("tenant_id = ?", tenantId)).isZero();
+            assertThat(scalar("SELECT count(*) FROM master.billing_document_counters")).as("no number leaked").isZero();
+            assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'INVOICE_AVAILABLE'")).isZero();
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_bill05_refuse ON master.billing_documents");
+        }
+        // the cause goes away: the retry succeeds and takes the very first number
         exec("UPDATE master.billing_webhook_events SET status = 'RECEIVED', next_attempt_at = now(), attempts = 0");
         drainWorker();
         assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");

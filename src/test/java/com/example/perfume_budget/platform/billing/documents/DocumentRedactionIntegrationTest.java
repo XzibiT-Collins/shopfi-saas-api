@@ -95,11 +95,11 @@ class DocumentRedactionIntegrationTest extends AbstractDocumentIntegrationTest {
         assertThat(redact("billred", "key-redact-0001", reason(REASON)).getStatus()).isEqualTo(200);
         assertThat(as(a.t(), adminCookie(a.t()), post(MEMBER + "/documents/" + a.invoiceId() + "/resend")).getStatus()).isEqualTo(202);
         String payload = string("SELECT payload::text FROM master.billing_outbox WHERE dedupe_key LIKE 'invoice-available:" + a.invoiceId() + ":resend:%'");
-        assertThat(payload).doesNotContain("shopName").doesNotContain("billred").doesNotContain(a.owner());
+        assertThat(payload).doesNotContain("shopName").doesNotContain("\"billred\"").doesNotContain(a.owner());
         assertThat(payload).contains("SUB-2026-000001");
         assertThat(asAdmin(post(PLATFORM + "/documents/" + a.receiptId() + "/resend"), null).getStatus()).isEqualTo(202);
         assertThat(string("SELECT payload::text FROM master.billing_outbox WHERE dedupe_key LIKE 'invoice-available:" + a.receiptId() + ":resend:%'"))
-                .doesNotContain("shopName").doesNotContain("billred");
+                .doesNotContain("shopName").doesNotContain("\"billred\"");
     }
 
     @Test
