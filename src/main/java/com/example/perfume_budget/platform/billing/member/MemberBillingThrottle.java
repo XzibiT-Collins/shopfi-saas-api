@@ -20,6 +20,8 @@ public class MemberBillingThrottle {
     private final TokenBucketRateLimiter preview;
     private final TokenBucketRateLimiter change;
     private final TokenBucketRateLimiter cancel;
+    private final TokenBucketRateLimiter retry;
+    private final TokenBucketRateLimiter retrySpacing;
 
     public MemberBillingThrottle(
             @Value("${billing.rate.admin-card-init.capacity:5}") int cardInitCapacity,
@@ -31,12 +33,17 @@ public class MemberBillingThrottle {
             @Value("${billing.rate.admin-change.capacity:6}") int changeCapacity,
             @Value("${billing.rate.admin-change.period-seconds:600}") int changePeriod,
             @Value("${billing.rate.admin-cancel.capacity:10}") int cancelCapacity,
-            @Value("${billing.rate.admin-cancel.period-seconds:600}") int cancelPeriod) {
+            @Value("${billing.rate.admin-cancel.period-seconds:600}") int cancelPeriod,
+            @Value("${billing.rate.admin-retry.capacity:3}") int retryCapacity,
+            @Value("${billing.rate.admin-retry.period-seconds:600}") int retryPeriod,
+            @Value("${billing.rate.admin-retry.min-spacing-seconds:60}") int retrySpacingSeconds) {
         this.cardInit = bucket(cardInitCapacity, cardInitPeriod);
         this.cardVerify = bucket(cardVerifyCapacity, cardVerifyPeriod);
         this.preview = bucket(previewCapacity, previewPeriod);
         this.change = bucket(changeCapacity, changePeriod);
         this.cancel = bucket(cancelCapacity, cancelPeriod);
+        this.retry = bucket(retryCapacity, retryPeriod);
+        this.retrySpacing = bucket(1, retrySpacingSeconds);
     }
 
     private static TokenBucketRateLimiter bucket(int capacity, int periodSeconds) {
@@ -64,6 +71,12 @@ public class MemberBillingThrottle {
         take(cancel, tenantId);
     }
 
+    /** {@code admin-retry}: at most 3 per 10 minutes and at least 60 seconds apart (billing.md 18, 8.6). */
+    public void retry(long tenantId) {
+        take(retrySpacing, tenantId);
+        take(retry, tenantId);
+    }
+
     private static void take(TokenBucketRateLimiter limiter, long tenantId) {
         long wait = limiter.tryAcquire("tenant:" + tenantId);
         if (wait > 0) {
@@ -78,5 +91,7 @@ public class MemberBillingThrottle {
         preview.reset();
         change.reset();
         cancel.reset();
+        retry.reset();
+        retrySpacing.reset();
     }
 }

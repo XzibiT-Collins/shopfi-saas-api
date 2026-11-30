@@ -47,6 +47,23 @@ public final class BillingReferences {
         return Optional.empty();
     }
 
+    /** The period index {@code n} of a {@code tc} / {@code rn} reference; empty for any other kind or format. */
+    public static java.util.OptionalInt parseIndex(String reference) {
+        if (reference == null) {
+            return java.util.OptionalInt.empty();
+        }
+        Matcher m = CHARGE.matcher(reference);
+        if (m.matches() && (m.group(3).equals("tc") || m.group(3).equals("rn"))) {
+            return java.util.OptionalInt.of(Integer.parseInt(m.group(4)));
+        }
+        return java.util.OptionalInt.empty();
+    }
+
+    /** {@code sub-<t|l>-<tenantId>-<kind>-<n>-<attempt>} */
+    public static String charge(BillingEnvironment env, long tenantId, String kind, int n, int attempt) {
+        return PREFIX + letter(env) + "-" + tenantId + "-" + kind + "-" + n + "-" + attempt;
+    }
+
     /** True when the reference has the billing format AND its environment letter is the one of {@code env}. */
     public static boolean matchesEnvironment(String reference, BillingEnvironment env) {
         return parse(reference).map(p -> p.environment() == env).orElse(false);

@@ -86,6 +86,7 @@ public class MemberCardService {
     private final BillingOutboxService outbox;
     private final NoticeVariables notices;
     private final MemberSummaryService summaries;
+    private final MemberRecoveryService recovery;
     private final BillingPlanCatalog catalog;
     private final TenantLinkBuilder links;
     private final BillingProperties props;
@@ -99,7 +100,7 @@ public class MemberCardService {
                              PaystackPlatformClient paystack, CardSetupService cardRules, PaymentApplyService paymentApply,
                              BillingPaymentRepository payments, CardVerifyRefunds refunds, FindingService findings,
                              SubscriptionStateService state, SubscriptionRepository subscriptions, BillingAuditService audit,
-                             BillingOutboxService outbox, NoticeVariables notices, MemberSummaryService summaries, BillingPlanCatalog catalog,
+                             BillingOutboxService outbox, NoticeVariables notices, MemberSummaryService summaries, MemberRecoveryService recovery, BillingPlanCatalog catalog,
                              TenantLinkBuilder links, BillingProperties props, BillingClock clock, JdbcTemplate jdbc, MeterRegistry meters,
                              PlatformTransactionManager txManager) {
         this.gate = gate;
@@ -117,6 +118,7 @@ public class MemberCardService {
         this.outbox = outbox;
         this.notices = notices;
         this.summaries = summaries;
+        this.recovery = recovery;
         this.catalog = catalog;
         this.links = links;
         this.props = props;
@@ -177,6 +179,10 @@ public class MemberCardService {
         if (co.consumed()) { // the same reference again: the same result, no side effect
             return replay(caller, reference, co.env());
         }
+        Long inFlight = recovery.inFlightWhilePastDue(caller.tenantId());
+        if (inFlight != null) {
+            throw BillingErrors.paymentPending(inFlight); // a charge is already in flight: the card is not replaced under it (8.6)
+        }
         PaystackResult<Transaction> res = paystack.verify(co.env(), reference);
         if (res instanceof PaystackResult.NotConfigured<Transaction> || res instanceof PaystackResult.KeyRejected<Transaction>) {
             throw BillingErrors.billingNotConfigured();
@@ -236,7 +242,13 @@ public class MemberCardService {
         boolean refunded = !"FAILED".equals(jdbc.queryForObject("SELECT status FROM master.billing_refunds WHERE id = ?", String.class, done.refundId()));
         meters.counter("shopfi.billing.card.member.accepted").increment();
         Card card = MemberSummaryService.card(authorizations.byId(done.authId()).orElseThrow(), clock.now());
-        return new CardVerifyResult(card, refunded, null, summaries.full(caller.tenantId()));
+        MemberViews.PaymentView retry = null;
+        try { // 8.6: while PAST_DUE the new card is charged ONCE now (the next attempt number; never while one is in flight)
+            retry = recovery.attemptAfterCardUpdate(caller, cfg);
+        } catch (ApiCodeException e) {
+            // an in-flight charge that appeared after the check above: the card is stored, no attempt is started
+        }
+        return new CardVerifyResult(card, refunded, retry, summaries.full(caller.tenantId()));
     }
 
     /**

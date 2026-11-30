@@ -55,11 +55,13 @@ public class PaymentApplyService {
     private final BillingOutboxService outbox;
     private final NoticeVariables notices;
     private final DocumentIssuer documents;
+    private final FailureHandler failures;
 
     public PaymentApplyService(BillingPaymentRepository payments, SubscriptionRepository subscriptions, SubscriptionStateService state,
                                BillingAuditService audit, BillingSettingsService settings, BillingClock clock,
                                ApplicationEventPublisher events, MeterRegistry meters, FindingService findings, BillingOutboxService outbox,
-                               NoticeVariables notices, DocumentIssuer documents) {
+                               NoticeVariables notices, DocumentIssuer documents, FailureHandler failures) {
+        this.failures = failures;
         this.outbox = outbox;
         this.notices = notices;
         this.documents = documents;
@@ -190,8 +192,31 @@ public class PaymentApplyService {
             return;
         }
         BillingEvent e = BillingEvent.of(d.event(), now).withPeriod(p.periodStart(), p.periodEnd()).withNextBillingAt(p.periodEnd());
+        if (d.event() == BillingEventType.RESUBSCRIBED) { // a new subscription: the plan, interval and price the charge was made for
+            PlanSnapshot snap = payments.snapshot(p.id()).orElse(null);
+            if (snap != null) {
+                e = e.withPlan(snap.planId(), snap.interval()).withLockedPrice(snap.pricePesewas());
+            }
+            e = e.withEnvironment(p.environment().name());
+        }
+        if (d.event() == BillingEventType.PAYMENT_SETTLED && s.mode() == com.example.perfume_budget.platform.billing.state.BillingMode.MANUAL) {
+            // a NO_CARD grace paid by a card added during it: the subscription becomes a billed one (8.7)
+            e = e.withEnvironment(p.environment().name());
+            Long price = payments.snapshot(p.id()).map(PlanSnapshot::pricePesewas).orElse(null);
+            if (price != null) {
+                e = e.withLockedPrice(price);
+            }
+        }
         if (state.submitIfLegal(p.tenantId(), e, actor, p.reference(), null).isEmpty()) {
             flagSettled(p, SettlementDecision.STATE_MISMATCH, actor); // the table refused the event: still never silent
+            return;
+        }
+        Map<String, String> vars = new LinkedHashMap<>(notices.shop(p.tenantId()));
+        vars.put("amount", NoticeVariables.amount(p.amountPesewas()));
+        payments.snapshot(p.id()).ifPresent(snap -> vars.put("planName", snap.name()));
+        outbox.enqueue(NotificationKind.PAYMENT_SUCCEEDED, "payment-succeeded:" + p.id(), p.tenantId(), vars);
+        if (d.event() == BillingEventType.PAYMENT_SETTLED) { // access returns to FULL in the same transaction (8.5)
+            outbox.enqueue(NotificationKind.ACCESS_RESTORED, "access-restored:" + p.tenantId() + ":" + p.id(), p.tenantId(), vars);
         }
     }
 
@@ -231,31 +256,6 @@ public class PaymentApplyService {
     }
 
     private void advanceOnFailure(Payment p, BillingActor actor, Instant now) {
-        var sub = subscriptions.find(p.tenantId());
-        if (sub.isPresent() && p.purpose().equals("UPGRADE")) {
-            // an upgrade charge that fails starts no grace and changes no plan (8.8, BR-07): only the in-flight marker goes back
-            if (!payments.otherInFlight(p.tenantId(), p.id())) {
-                state.submitIfLegal(p.tenantId(), BillingEvent.of(BillingEventType.CHARGE_RELEASED, now), actor, p.reference(), null);
-            }
-            return;
-        }
-        if (sub.isEmpty() || !(p.purpose().equals("TRIAL_CONVERSION") || p.purpose().equals("RENEWAL") || p.purpose().equals("RETRY"))) {
-            return; // card holds belong to the signup
-        }
-        SubState s = sub.get();
-        BillingSettingsData cfg = settings.current();
-        BillingEvent e;
-        if (s.lifecycle() == LifecycleStatus.TRIALING || s.lifecycle() == LifecycleStatus.ACTIVE) {
-            if (s.payment() != PaymentStatus.PENDING) { // only the charge in flight (E3) can fail the subscription; a stale one cannot
-                return;
-            }
-            e = BillingEvent.of(BillingEventType.CHARGE_FAILED, now).withGraceEnabled(FailurePolicy.graceEnabled(cfg))
-                    .withRetryScheduled(FailurePolicy.retryScheduled(cfg, p.attemptNo())).withGraceEndsAt(FailurePolicy.graceEnd(cfg, now));
-        } else if (s.lifecycle() == LifecycleStatus.PAST_DUE) {
-            e = BillingEvent.of(BillingEventType.RETRY_FAILED, now).withRetryScheduled(FailurePolicy.retryScheduled(cfg, p.attemptNo()));
-        } else {
-            return;
-        }
-        state.submitIfLegal(p.tenantId(), e, actor, p.reference(), null);
+        failures.onChargeFailed(p, actor, now);
     }
 }

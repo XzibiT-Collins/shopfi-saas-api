@@ -129,6 +129,11 @@ public final class BillingErrors {
         return new ApiCodeException(HttpStatus.CONFLICT, "PENDING_CHANGE_CONFLICT", "Another change was made at the same time. Review the subscription and try again.");
     }
 
+    /** 409 ALREADY_SUBSCRIBED: {@code subscribe} while a live subscription exists (7.5). */
+    public static ApiCodeException alreadySubscribed() {
+        return new ApiCodeException(HttpStatus.CONFLICT, "ALREADY_SUBSCRIBED", "You already have a subscription.");
+    }
+
     /** 409 USE_SUBSCRIBE: reactivate after the subscription ended. */
     public static ApiCodeException useSubscribe() {
         return new ApiCodeException(HttpStatus.CONFLICT, "USE_SUBSCRIBE", "This subscription has ended. Subscribe again.");

@@ -22,7 +22,7 @@ public class SubscriptionRepository {
     private static final String COLS = "tenant_id, plan_id, billing_interval, lifecycle_status, cancel_at_period_end, complimentary, "
             + "complimentary_until, payment_status, access_state, billing_mode, manual_restriction, past_due_reason, environment, "
             + "period_start, period_end, trial_ends_at, locked_price_pesewas, pending_plan_id, pending_interval, pending_effective_at, "
-            + "change_sequence, grace_ends_at, next_billing_at, authorization_reference, version";
+            + "change_sequence, grace_ends_at, next_billing_at, authorization_reference, anchor_at, grace_started_at, retry_schedule, version";
 
     private static final RowMapper<SubState> MAPPER = SubscriptionRepository::map;
 
@@ -49,7 +49,7 @@ public class SubscriptionRepository {
     }
 
     void insert(SubState s) {
-        jdbc.update("INSERT INTO master.tenant_subscriptions (" + COLS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        jdbc.update("INSERT INTO master.tenant_subscriptions (" + COLS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 args(s, 0));
     }
 
@@ -60,12 +60,13 @@ public class SubscriptionRepository {
                         + "complimentary=?, complimentary_until=?, payment_status=?, access_state=?, billing_mode=?, manual_restriction=?, "
                         + "past_due_reason=?, environment=?, period_start=?, period_end=?, trial_ends_at=?, locked_price_pesewas=?, "
                         + "pending_plan_id=?, pending_interval=?, pending_effective_at=?, change_sequence=?, grace_ends_at=?, "
-                        + "next_billing_at=?, authorization_reference=?, version=?, updated_at=now() WHERE tenant_id=?",
+                        + "next_billing_at=?, authorization_reference=?, anchor_at=?, grace_started_at=?, retry_schedule=?, version=?, updated_at=now() WHERE tenant_id=?",
                 s.planId(), s.interval().name(), s.lifecycle().name(), s.cancelAtPeriodEnd(), s.complimentary(), ts(s.complimentaryUntil()),
                 s.payment().name(), s.access().name(), s.mode().name(), s.manualRestriction(), s.pastDueReason(), s.environment(),
                 ts(s.periodStart()), ts(s.periodEnd()), ts(s.trialEndsAt()), s.lockedPricePesewas(), s.pendingPlanId(),
                 s.pendingInterval() == null ? null : s.pendingInterval().name(), ts(s.pendingEffectiveAt()), s.changeSequence(),
-                ts(s.graceEndsAt()), ts(s.nextBillingAt()), s.authorizationReference(), next, s.tenantId());
+                ts(s.graceEndsAt()), ts(s.nextBillingAt()), s.authorizationReference(), ts(s.anchorAt()), ts(s.graceStartedAt()),
+                scheduleText(s.retrySchedule()), next, s.tenantId());
         return next;
     }
 
@@ -85,7 +86,20 @@ public class SubscriptionRepository {
                 ts(s.complimentaryUntil()), s.payment().name(), s.access().name(), s.mode().name(), s.manualRestriction(),
                 s.pastDueReason(), s.environment(), ts(s.periodStart()), ts(s.periodEnd()), ts(s.trialEndsAt()), s.lockedPricePesewas(),
                 s.pendingPlanId(), s.pendingInterval() == null ? null : s.pendingInterval().name(), ts(s.pendingEffectiveAt()),
-                s.changeSequence(), ts(s.graceEndsAt()), ts(s.nextBillingAt()), s.authorizationReference(), version};
+                s.changeSequence(), ts(s.graceEndsAt()), ts(s.nextBillingAt()), s.authorizationReference(), ts(s.anchorAt()),
+                ts(s.graceStartedAt()), scheduleText(s.retrySchedule()), version};
+    }
+
+    /** The retry schedule is stored as comma separated ISO-8601 UTC instants (attempts 2..n); null when empty. */
+    static String scheduleText(List<Instant> schedule) {
+        return schedule == null || schedule.isEmpty() ? null : schedule.stream().map(Instant::toString).collect(java.util.stream.Collectors.joining(","));
+    }
+
+    static List<Instant> parseSchedule(String text) {
+        if (text == null || text.isBlank()) {
+            return List.of();
+        }
+        return java.util.Arrays.stream(text.split(",")).map(Instant::parse).toList();
     }
 
     private static Timestamp ts(Instant i) {
@@ -110,6 +124,7 @@ public class SubscriptionRepository {
                 rs.getBoolean("manual_restriction"), rs.getString("past_due_reason"), rs.getString("environment"),
                 inst(rs, "period_start"), inst(rs, "period_end"), inst(rs, "trial_ends_at"), lockedBox, pendingBox,
                 pi == null ? null : BillingInterval.valueOf(pi), inst(rs, "pending_effective_at"), rs.getInt("change_sequence"),
-                inst(rs, "grace_ends_at"), inst(rs, "next_billing_at"), rs.getString("authorization_reference"), rs.getInt("version"));
+                inst(rs, "grace_ends_at"), inst(rs, "next_billing_at"), rs.getString("authorization_reference"), inst(rs, "anchor_at"),
+                inst(rs, "grace_started_at"), parseSchedule(rs.getString("retry_schedule")), rs.getInt("version"));
     }
 }

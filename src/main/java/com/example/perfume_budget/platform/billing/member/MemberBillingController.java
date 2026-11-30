@@ -9,6 +9,8 @@ import com.example.perfume_budget.platform.billing.member.MemberViews.CancelResu
 import com.example.perfume_budget.platform.billing.member.MemberViews.CardCheckout;
 import com.example.perfume_budget.platform.billing.member.MemberViews.CardVerifyResult;
 import com.example.perfume_budget.platform.billing.member.MemberViews.CardView;
+import com.example.perfume_budget.platform.billing.member.MemberViews.RetryPaymentResult;
+import com.example.perfume_budget.platform.billing.member.MemberViews.SubscribeResult;
 import com.example.perfume_budget.platform.billing.member.MemberViews.ChangePreview;
 import com.example.perfume_budget.platform.billing.state.BillingInterval;
 import com.example.perfume_budget.platform.plan.PlainText;
@@ -40,24 +42,27 @@ import org.springframework.web.bind.annotation.RestController;
 public class MemberBillingController {
 
     private static final String CHANGES = "changes";
+    private static final String SUBSCRIBE = "subscribe";
 
     private final MemberCaller callers;
     private final MemberSummaryService summaries;
     private final PlanChangeService changes;
     private final MemberLifecycleService lifecycle;
     private final MemberCardService cards;
+    private final MemberRecoveryService recovery;
     private final MemberBillingThrottle throttle;
     private final MemberIdempotency idempotency;
     private final ObjectMapper json;
 
     public MemberBillingController(MemberCaller callers, MemberSummaryService summaries, PlanChangeService changes,
-                                   MemberLifecycleService lifecycle, MemberCardService cards, MemberBillingThrottle throttle,
+                                   MemberLifecycleService lifecycle, MemberCardService cards, MemberRecoveryService recovery, MemberBillingThrottle throttle,
                                    MemberIdempotency idempotency, ObjectMapper json) {
         this.callers = callers;
         this.summaries = summaries;
         this.changes = changes;
         this.lifecycle = lifecycle;
         this.cards = cards;
+        this.recovery = recovery;
         this.throttle = throttle;
         this.idempotency = idempotency;
         this.json = json;
@@ -79,6 +84,9 @@ public class MemberBillingController {
     }
 
     public record CancelBody(String reason) {
+    }
+
+    public record SubscribeBody(Long planId, BillingInterval interval) {
     }
 
     private static final java.util.regex.Pattern REFERENCE = java.util.regex.Pattern.compile("^sub-card-[tl]-[a-z0-9]{24}$");
@@ -188,6 +196,58 @@ public class MemberBillingController {
 
     private static ResponseEntity<String> raw(int status, String body) {
         return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).cacheControl(CacheControl.noStore()).body(body);
+    }
+
+    // ------------------------------------------------------------------------------------------------------ recovery
+
+    /** One charge attempt now with the card on file (8.6): 202, throttled (3 per 10 minutes, 60 seconds apart). */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping("/retry-payment")
+    public ResponseEntity<CustomApiResponse<RetryPaymentResult>> retryPayment() {
+        MemberCaller.Caller c = callers.caller();
+        throttle.retry(c.tenantId());
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(CustomApiResponse.success(recovery.retryNow(c)));
+    }
+
+    /** A new subscription after the previous one ended (7.5): charged now, 200 APPLIED / 202 PAYMENT_PENDING, a decline is 409 PAYMENT_FAILED. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping("/subscribe")
+    public ResponseEntity<String> subscribe(@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+                                            @RequestBody(required = false) SubscribeBody body) throws JsonProcessingException {
+        String key = MemberIdempotency.requireKey(idempotencyKey);
+        Map<String, String> errors = new LinkedHashMap<>();
+        if (body == null || body.planId() == null) {
+            errors.put("planId", "must not be null");
+        }
+        if (body == null || body.interval() == null) {
+            errors.put("interval", "must not be null");
+        }
+        failIfAny(errors);
+        MemberCaller.Caller c = callers.caller();
+        throttle.change(c.tenantId());
+        Optional<MemberIdempotency.Stored> replay = idempotency.begin(c.tenantId(), SUBSCRIBE, key,
+                CardHasher.sha256(body.planId() + ":" + body.interval().name()));
+        if (replay.isPresent()) {
+            return raw(replay.get().status(), replay.get().body());
+        }
+        try {
+            SubscribeResult r = recovery.subscribe(c, body.planId(), body.interval());
+            String out = json.writeValueAsString(CustomApiResponse.success(r));
+            int status = "APPLIED".equals(r.outcome()) ? 200 : 202;
+            idempotency.complete(c.tenantId(), SUBSCRIBE, key, status, out);
+            return raw(status, out);
+        } catch (ApiCodeException e) {
+            if ("PAYMENT_FAILED".equals(e.getCode())) { // a charge was attempted and declined: replay THIS answer, never charge again
+                String out = json.writeValueAsString(CustomApiResponse.error(e.getMessage(), e.body()));
+                idempotency.complete(c.tenantId(), SUBSCRIBE, key, e.getStatus().value(), out);
+                return raw(e.getStatus().value(), out);
+            }
+            idempotency.abandon(c.tenantId(), SUBSCRIBE, key);
+            throw e;
+        } catch (RuntimeException e) {
+            idempotency.abandon(c.tenantId(), SUBSCRIBE, key);
+            throw e;
+        }
     }
 
     // ------------------------------------------------------------------------------------------------------ cancel

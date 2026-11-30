@@ -114,8 +114,8 @@ public class MemberSummaryService {
         long lock = sub.lockedPricePesewas() != null ? sub.lockedPricePesewas() : plan.price(sub.interval());
         Instant cancelEffectiveAt = cancelEffectiveAt(sub);
         Optional<PriceChangeNotices.Notice> notice = noticeFor(tenantId, sub);
-        NextBilling next = nextBilling(sub, plan, cfg, notice);
-        Grace grace = grace(tenantId, sub, cfg);
+        Grace grace = grace(tenantId, sub, cfg, env);
+        NextBilling next = nextBilling(sub, plan, cfg, notice, grace);
         PendingChange pending = pending(sub, cfg);
         Long inFlight = payments.inFlightId(tenantId).orElse(null);
         Actions actions = actions(sub, enabled, cardRow.isPresent(), inFlight != null);
@@ -155,7 +155,7 @@ public class MemberSummaryService {
         return new SubState(tenantId, ((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY, l, false, false, null,
                 PaymentStatus.NONE, l == LifecycleStatus.CANCELED ? AccessState.READ_ONLY
                 : AccessState.FULL, BillingMode.MANUAL, false, null, null, null, null,
-                trial == null ? null : ((java.sql.Timestamp) trial).toInstant(), null, null, null, null, 0, null, null, null, 0);
+                trial == null ? null : ((java.sql.Timestamp) trial).toInstant(), null, null, null, null, 0, null, null, null, null, null, List.of(), 0);
     }
 
     private static Instant sec(Instant i) {
@@ -182,10 +182,17 @@ public class MemberSummaryService {
         };
     }
 
-    private NextBilling nextBilling(SubState s, CatalogPlan plan, BillingSettingsData cfg, Optional<PriceChangeNotices.Notice> notice) {
-        if (s.mode() != BillingMode.PAYSTACK || s.cancelAtPeriodEnd() || s.complimentary() || !s.lifecycle().live()
-                || s.lifecycle() == LifecycleStatus.PAST_DUE) {
-            return null; // PAST_DUE: the retry schedule is BILL-04's (the summary reports it when that ticket stores it)
+    private NextBilling nextBilling(SubState s, CatalogPlan plan, BillingSettingsData cfg, Optional<PriceChangeNotices.Notice> notice, Grace grace) {
+        if (s.lifecycle() == LifecycleStatus.PAST_DUE) { // the next scheduled retry attempt, while one is scheduled (9.1)
+            if (s.mode() != BillingMode.PAYSTACK || s.complimentary() || grace == null || grace.nextRetryAt() == null
+                    || s.access() != AccessState.GRACE || s.payment() == PaymentStatus.FAILED) {
+                return null;
+            }
+            long owed = s.lockedPricePesewas() != null ? s.lockedPricePesewas() : plan.price(s.interval());
+            return new NextBilling(grace.nextRetryAt(), ChangeMath.charged(owed, cfg), plan.code(), s.interval().name(), "RETRY");
+        }
+        if (s.mode() != BillingMode.PAYSTACK || s.cancelAtPeriodEnd() || s.complimentary() || !s.lifecycle().live()) {
+            return null;
         }
         long lock = s.lockedPricePesewas() != null ? s.lockedPricePesewas() : plan.price(s.interval());
         if (s.lifecycle() == LifecycleStatus.TRIALING) {
@@ -225,21 +232,25 @@ public class MemberSummaryService {
     }
 
     /**
-     * The grace block while PAST_DUE. {@code startedAt} is the instant of the failure (read from the billing audit: the last
-     * PAYMENT_FAILED / GRACE_STARTED row); the retry schedule belongs to BILL-04 (billing.md 8.2) and is reported here only
-     * when that ticket stores it, so {@code nextRetryAt} is null and {@code retriesRemaining} 0 until then.
+     * The grace block while PAST_DUE (9.1): the instant of the first failure and the grace end as STORED at that failure (a settings edit
+     * does not move them), the next scheduled attempt and how many scheduled attempts are still to be made. An attempt already made
+     * (scheduled, or one the member started) uses its slot; a charge in flight counts as made. {@code nextRetryAt} is null and
+     * {@code retriesRemaining} 0 when no attempt is scheduled (retries used up, no card, grace over).
      */
-    private Grace grace(long tenantId, SubState s, BillingSettingsData cfg) {
+    private Grace grace(long tenantId, SubState s, BillingSettingsData cfg, BillingEnvironment env) {
         if (s.lifecycle() != LifecycleStatus.PAST_DUE || s.graceEndsAt() == null) {
             return null;
         }
-        Instant started = jdbc.query("SELECT max(occurred_at) FROM master.billing_audit_log WHERE tenant_id = ? AND action IN "
-                + "('PAYMENT_FAILED', 'GRACE_STARTED') AND occurred_at <= ?", rs -> rs.next() && rs.getTimestamp(1) != null
-                ? rs.getTimestamp(1).toInstant() : null, tenantId, java.sql.Timestamp.from(s.graceEndsAt()));
-        if (started == null) {
-            started = s.graceEndsAt().minus(Duration.ofDays(Math.max(cfg.graceDays(), 0)));
+        Instant started = s.graceStartedAt() != null ? s.graceStartedAt() : s.graceEndsAt().minus(Duration.ofDays(Math.max(cfg.graceDays(), 0)));
+        Instant next = null;
+        int remaining = 0;
+        Instant billed = s.periodEnd() != null ? s.periodEnd() : s.trialEndsAt();
+        if (s.access() == AccessState.GRACE && s.payment() != PaymentStatus.FAILED && !s.retrySchedule().isEmpty() && billed != null) {
+            int last = Math.max(1, payments.lastAttemptNo(tenantId, env, billed));
+            remaining = Math.max(0, s.retrySchedule().size() - (last - 1));
+            next = remaining > 0 ? s.nextRetryAt(last) : null;
         }
-        return new Grace(sec(started), sec(s.graceEndsAt()), null, 0, "NO_CARD".equals(s.pastDueReason()) ? "NO_CARD" : "PAYMENT_FAILED");
+        return new Grace(sec(started), sec(s.graceEndsAt()), sec(next), remaining, "NO_CARD".equals(s.pastDueReason()) ? "NO_CARD" : "PAYMENT_FAILED");
     }
 
     private static Actions actions(SubState s, boolean enabled, boolean hasCard, boolean inFlight) {
@@ -273,7 +284,7 @@ public class MemberSummaryService {
         }
         if (s.access() == AccessState.GRACE) {
             out.add(new Banner("PAYMENT_FAILED_GRACE", "WARNING", false, BannerParams.builder().graceEndsAt(sec(s.graceEndsAt()))
-                    .amount(owed).build()));
+                    .nextRetryAt(grace == null ? null : grace.nextRetryAt()).amount(owed).build()));
         }
         if (s.payment() == PaymentStatus.PENDING) {
             long amount = inFlight == null ? owed : payments.findById(inFlight).map(p -> p.amountPesewas()).orElse(owed);
