@@ -501,7 +501,12 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
         JsonNode paths = filtered.get("paths");
         assertEquals(Set.of("/api/v1/platform/onboarding/signup", "/api/v1/platform/onboarding/verify",
                 "/api/v1/platform/onboarding/resend", "/api/v1/platform/onboarding/status",
-                "/api/v1/platform/onboarding/find-store", "/api/v1/platform/onboarding/plans"), fieldNames(paths));
+                "/api/v1/platform/onboarding/find-store", "/api/v1/platform/onboarding/plans",
+                "/api/v1/platform/onboarding/card/initialize", "/api/v1/platform/onboarding/card/callback-verify"), fieldNames(paths));
+        assertTrue(paths.get(BASE + "/card/initialize").get("post").get("responses").has("200")); // BILL-02
+        assertTrue(paths.get(BASE + "/card/initialize").get("post").get("responses").has("429"));
+        assertTrue(paths.get(BASE + "/card/callback-verify").get("get").get("responses").has("400"));
+        assertTrue(paths.get(BASE + "/card/callback-verify").get("get").get("responses").has("503"));
         assertTrue(paths.get(BASE + "/plans").get("get").get("responses").has("200")); // PLAN-01
         assertTrue(paths.get(BASE + "/plans").get("get").get("responses").has("429"));
         assertTrue(paths.get(BASE + "/find-store").get("post").get("responses").has("202"));

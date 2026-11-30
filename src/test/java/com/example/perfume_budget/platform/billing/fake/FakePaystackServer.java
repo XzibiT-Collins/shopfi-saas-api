@@ -812,7 +812,7 @@ public final class FakePaystackServer implements AutoCloseable {
             a.put("country_code", "GH");
             a.put("brand", tx.auth.card.brand);
             a.put("reusable", tx.auth.card.reusable);
-            a.put("signature", "SIG_" + tx.auth.code.substring(5));
+            a.put("signature", "SIG_" + tx.auth.card.name()); // one fingerprint per physical (fake) card, like Paystack
             a.putNull("account_name");
         } else {
             d.putObject("authorization");

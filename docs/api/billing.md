@@ -64,6 +64,7 @@ Roles: "ADMIN" = tenant `hasRole('ADMIN')`; "FRONT_DESK" = `hasAnyRole('ADMIN','
 |---|---|---|---|
 | `POST /api/v1/platform/onboarding/card/initialize` | public, header `X-Card-Setup-Token` | 200 | start the hosted card authorization for a signup |
 | `GET /api/v1/platform/onboarding/card/callback-verify?reference=` | public, header `X-Card-Setup-Token` | 200 | verify the authorization server side, store the card, continue provisioning |
+| `GET /api/v1/platform/billing/card-setup`, `POST .../card-setup/resume` | SUPER_ADMIN | 200 | the platform-wide card-step stop: state, and the audited resume (5.8) |
 
 **Member (tenant host, section 9)**
 
@@ -300,9 +301,9 @@ The seed (migration) is the **Default** column; identity fields are `null` until
 | `refundConfirmThresholdPesewas` | integer | `100000` (GHS 1,000) | 0..100,000,000: a refund ABOVE this amount needs the second confirmation `confirmAmountPesewas` (the amount typed again, 7.10); 0 = every refund | `must be between 0 and 100000000` |
 | `cardTokenRetentionDaysAfterEnd` | integer | `7` | 0..365: days after a subscription ENDS before its card authorization is deactivated at Paystack and its encrypted code erased (9.5.1) | `must be between 0 and 365` |
 | `oneTrialPerCard` | boolean | `true` | a card (hash of the Paystack fingerprint) or owner e-mail that already had a trial in the same environment gets NO free trial (5.7) | |
-| `cardAttemptsPerEmailPerDay` | integer | `5` | 1..50: card authorization attempts per owner e-mail per UTC day on the public card step (5.8) | `must be between 1 and 50` |
+| `cardAttemptsPerEmailPerDay` | integer | `5` | 1..50: checkout initializations per owner e-mail per UTC day on the public card step (5.8) | `must be between 1 and 50` |
 | `cardDeclineAlertThresholdPerHour` | integer | `20` | 1..10,000: platform-wide `CARD_AUTH_FAILED` per hour that raises the admin alert (5.8) | `must be between 1 and 10000` |
-| `cardSetupStopThresholdPerHour` | integer | `100` | 1..100,000: platform-wide card-step attempts per hour above which NEW card setup tokens are no longer issued (5.8); must be >= the alert threshold | `must be between 1 and 100000 and at least the alert threshold` |
+| `cardSetupStopThresholdPerHour` | integer | `100` | 1..100,000: platform-wide card DECLINES per hour (not initializations) above which NEW card setup tokens are no longer issued until a SUPER_ADMIN resumes (5.8); must be >= the alert threshold | `must be between 1 and 100000 and at least the alert threshold` |
 
 **Field bounds come from the contract, not from a runtime call.** The bounds, defaults and messages above exist only in this table and in `billing.schema.json`; the console (BILL-FE-01) takes them from the schema or types generated from it and never fetches them from the API. The server stays the authority and repeats every check.
 
@@ -2107,7 +2108,9 @@ Without a rule a member could cancel during the trial (no charge, 7.3) and sign 
 
 ### 5.8 Card-step abuse limits (Security L3)
 
-The public card step is a GHS 1.00 card authorization oracle behind only an e-mail OTP, so it has velocity controls beyond the per-IP and per-token buckets of section 18: (a) a **per-owner-e-mail daily cap** (`cardAttemptsPerEmailPerDay`, default 5 attempts per UTC day, across tokens and resends: `429` with `Retry-After`), (b) a **platform-wide decline-velocity alert** when more than `cardDeclineAlertThresholdPerHour` `CARD_AUTH_FAILED` happen in an hour (metric `shopfi.billing.card.declines`, admin alert), and (c) a **platform-wide stop**: above `cardSetupStopThresholdPerHour` card-step attempts in an hour no new card setup token or checkout is issued (`503 CARD_SETUP_PAUSED`) until the rate falls back; the stop is a metric, an alert and an audit row. All three thresholds are settings (4.1). Counters are database-backed (not in-JVM) so several instances share them.
+The public card step is a GHS 1.00 card authorization oracle behind only an e-mail OTP, so it has velocity controls beyond the per-IP and per-token buckets of section 18: (a) a **per-owner-e-mail daily cap** (`cardAttemptsPerEmailPerDay`, default 5 checkout initializations per UTC day, across tokens and resends: `429` with `Retry-After`), (b) a **platform-wide decline-velocity alert** when more than `cardDeclineAlertThresholdPerHour` card **declines** happen in an hour (metric `shopfi.billing.card.declines` per decline, `shopfi.billing.card.decline.alert` above the threshold), and (c) a **platform-wide stop**: above `cardSetupStopThresholdPerHour` card **declines** in an hour no new card setup token or checkout is issued (`503 CARD_SETUP_PAUSED`, also at `POST /verify` before the OTP is consumed); the stop is a metric, an alert and an audit row (`CARD_SETUP_PAUSED`).
+**What counts (Security BILL-00 low, BILL-02):** (b) and (c) count ONLY a Paystack decline or an authorization that cannot be used for recurring charges (reasons `DECLINED`, `NOT_REUSABLE`, `NOT_CARD`). Initializations, abandoned checkouts, tampering, e-mail mismatches and provider outages do NOT count, so a flood of throw-away e-mail addresses that never pay cannot stop the signup of everyone else; the per-e-mail cap and the IP / token buckets are what limit initializations.
+**Resume:** the stop is latched until a SUPER_ADMIN lifts it (it does not lift itself when the rate falls, so a human looks at the declines): `GET /api/v1/platform/billing/card-setup` returns `{paused, since, resumedAt}` and `POST /api/v1/platform/billing/card-setup/resume` with `{ "reason": "5..500 characters" }` resumes it (audit `CARD_SETUP_RESUMED` with actor and reason, throttled per admin like every platform action). Declines recorded before the resume are not counted again. Counters are database-backed (not in-JVM) so several instances share them; the e-mail is stored only as a keyed hash.
 
 ## 6. Money rules (BR-03, BR-07, BR-08, BR-09, FR-10, FR-16)
 

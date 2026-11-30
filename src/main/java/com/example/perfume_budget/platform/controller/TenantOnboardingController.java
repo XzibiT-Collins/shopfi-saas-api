@@ -37,6 +37,7 @@ public class TenantOnboardingController {
     private final OnboardingRateLimiter limiter;
     private final StoreLookupService storeLookup;
     private final PublicPlanCache publicPlans;
+    private final com.example.perfume_budget.platform.billing.card.SignupBilling signupBilling;
 
     @Operation(summary = "Start onboarding: create a PENDING tenant and e-mail a 6-digit code")
     @ApiResponse(responseCode = "201", description = "Signup accepted, status PENDING")
@@ -61,8 +62,11 @@ public class TenantOnboardingController {
             @Valid @RequestBody TenantVerifyRequest request, HttpServletRequest http) {
         limiter.checkVerifyIp(ClientIps.rateLimitKey(http));
         limiter.checkVerifyEmail(request.email());
-        return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(CustomApiResponse.success("Provisioning started", service.verify(request)));
+        OnboardingStatusResponse r = service.verify(request);
+        String message = "AWAITING_CARD".equals(r.phase())
+                ? (r.cardSetup() != null && r.cardSetup().trialEligible() ? "Card required to start the trial" : "Card required to start the subscription")
+                : "Provisioning started";
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(CustomApiResponse.success(message, r));
     }
 
     @Operation(summary = "Poll the onboarding status (PENDING, PROVISIONING, ACTIVE, FAILED)")
@@ -91,7 +95,7 @@ public class TenantOnboardingController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.maxAge(Duration.ofSeconds(60)).cachePublic())
                 .header(HttpHeaders.VARY, HttpHeaders.ORIGIN)
-                .body(CustomApiResponse.success(publicPlans.get()));
+                .body(CustomApiResponse.success(publicPlans.get().withCardRequired(signupBilling.cardRequiredNow())));
     }
 
     /** Enumeration-safe: always 202 with the same body, whether or not a resendable signup exists. */

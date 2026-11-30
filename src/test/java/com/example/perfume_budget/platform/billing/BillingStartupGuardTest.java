@@ -18,7 +18,8 @@ class BillingStartupGuardTest {
     private static final String GOOD_KEY = "a-production-key-of-at-least-32-chars-x";
 
     private static MockEnvironment env(String profile, String platformKey) {
-        MockEnvironment e = new MockEnvironment().withProperty("platform.encryption.key", platformKey);
+        MockEnvironment e = new MockEnvironment().withProperty("platform.encryption.key", platformKey)
+                .withProperty("tenant.base-domain", "shopfi.test").withProperty("billing.callback-base-url", "https://shopfi.test");
         if (profile != null) {
             e.setActiveProfiles(profile);
         }
@@ -148,5 +149,32 @@ class BillingStartupGuardTest {
         assertThatThrownBy(() -> start(e)).hasMessageContaining("billing.card-fingerprint.key").hasMessageContaining("development default");
         start(env("prod", GOOD_KEY)); // not configured yet (BILL-02): fine
         start(env("dev", GOOD_KEY).withProperty("billing.card-fingerprint.key", BillingStartupGuard.DEV_DEFAULT_KEY));
+    }
+
+    // ------------------------------------------------------------------------------------------ callback origin (Q-M2 / S-M1)
+
+    @Test
+    void theCallbackBaseUrl_outsideDevAndTest_mustBeSetHttpsOriginOnlyOnThePlatformFrontendHost() {
+        assertThat(BillingStartupGuard.callbackProblems("https://shopfi.test", "shopfi.test", "")).isEmpty();
+        assertThat(BillingStartupGuard.callbackProblems("https://shopfi.test/", "shopfi.test", "")).isEmpty();
+        assertThat(BillingStartupGuard.callbackProblems("https://APP.shopfi.example", "shopfi.test", "app.shopfi.example, other.example")).isEmpty();
+        for (String bad : new String[]{"", "  ", "http://shopfi.test", "https://evil.example", "https://api.shopfi.test", "https://shopfi.test/signup",
+                "https://shopfi.test?x=1", "https://shopfi.test#f", "https://user@shopfi.test", "https://shopfi.test.evil.example", "not a url",
+                "https://shopfi.test:8443@evil.example", "//shopfi.test"}) {
+            assertThat(BillingStartupGuard.callbackProblems(bad, "shopfi.test", "")).as("[" + bad + "]").isNotEmpty();
+        }
+        assertThat(BillingStartupGuard.callbackProblems("https://shopfi.test", "", "")).as("no configured frontend host: refused").isNotEmpty();
+    }
+
+    @Test
+    void startup_inProd_refusesAMissingOrWrongCallbackBaseUrl_andNeverPrintsIt_devAndTestAreLenient() {
+        MockEnvironment missing = env("prod", GOOD_KEY).withProperty("billing.callback-base-url", "");
+        assertThatThrownBy(() -> start(missing)).hasMessageContaining("billing.callback-base-url must be set");
+        MockEnvironment evil = env("prod", GOOD_KEY).withProperty("billing.callback-base-url", "https://evil.example");
+        assertThatThrownBy(() -> start(evil)).hasMessageContaining("billing.callback-base-url host").hasMessageNotContaining("evil.example");
+        MockEnvironment http = env("prod", GOOD_KEY).withProperty("billing.callback-base-url", "http://shopfi.test");
+        assertThatThrownBy(() -> start(http)).hasMessageContaining("must use https");
+        start(env("dev", GOOD_KEY).withProperty("billing.callback-base-url", "http://localhost:3000"));
+        start(env("test", GOOD_KEY).withProperty("billing.callback-base-url", ""));
     }
 }

@@ -134,7 +134,8 @@ class AuthorizationMatrixStructureTest {
         expect(SUPER_ADMIN, "PlatformPlanController", "list", "create", "update", "matrix", "audit"); // PLAN-01
         expect(SUPER_ADMIN, "PlatformBillingSettingsController", "get", "put", "numberPreview", "audit"); // BILL-01
         expect(SUPER_ADMIN, "PlatformBillingCredentialController", "list", "put", "verify"); // BILL-01
-        expect(SUPER_ADMIN, "PlatformBillingOpsController", "audit", "tenantAudit", "events", "retry", "findings", "resolve", "runs", "run"); // BILL-01b
+        expect(SUPER_ADMIN, "PlatformBillingOpsController", "audit", "tenantAudit", "events", "retry", "findings", "resolve", "runs", "run",
+                "cardSetup", "resumeCardSetup"); // BILL-01b, BILL-02
         expect(ADMIN, "MemberBillingDocumentsController", "payments", "payment", "documents", "document", "pdf", "resend"); // BILL-05
         expect(SUPER_ADMIN, "PlatformBillingDocumentsController", "list", "detail", "pdf", "resend", "redact"); // BILL-05
         expect(SUPER_ADMIN, "PlatformAuthController", "me", "changePassword"); // API-RD-07 AC1
@@ -151,6 +152,7 @@ class AuthorizationMatrixStructureTest {
         expect(PUBLIC, "PlatformAuthController", "login", "refresh", "logout");
         expect(PUBLIC, "TenantOnboardingController", "signup", "verify", "resend", "status", "findStore", // API-RD-04
                 "plans"); // PLAN-01: public plan list (GET/HEAD, exact path)
+        expect(PUBLIC, "OnboardingCardController", "initialize", "callbackVerify"); // BILL-02: setup-token header, exact paths
         expect(PUBLIC, "CategoryController", "getCategories");
         expect(PUBLIC, "ProductController", "getFeaturedProducts", "getProductListings", "searchProducts", "getProductDetailsPage",
                 "getProductsByIds", "recordView"); // CAT-07 by-ids read; VIEW-01 view beacon (public mutation, a counter)
@@ -175,14 +177,16 @@ class AuthorizationMatrixStructureTest {
             "DevBillingController#advance", "DevBillingController#run",
             "PlatformAuthController#login", "PlatformAuthController#refresh", "PlatformAuthController#logout",
             "TenantOnboardingController#signup", "TenantOnboardingController#verify", "TenantOnboardingController#resend",
-            "TenantOnboardingController#findStore", "ProductController#recordView");
+            "TenantOnboardingController#findStore", "ProductController#recordView",
+            "OnboardingCardController#initialize");
 
     /** Public reads. */
     static final Set<String> PUBLIC_READS = Set.of(
             "CategoryController#getCategories", "ProductController#getFeaturedProducts",
             "ProductController#getProductListings", "ProductController#searchProducts",
             "ProductController#getProductDetailsPage", "ProductController#getProductsByIds", "StoreThemeController#getTheme",
-            "TenantOnboardingController#status", "TenantOnboardingController#plans", "DevBillingController#clock");
+            "TenantOnboardingController#status", "TenantOnboardingController#plans", "DevBillingController#clock",
+            "OnboardingCardController#callbackVerify");
 
     // ---------------------------------------------------------------- handler model
 
