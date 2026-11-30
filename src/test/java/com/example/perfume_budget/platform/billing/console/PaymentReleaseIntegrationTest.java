@@ -89,7 +89,7 @@ class PaymentReleaseIntegrationTest extends AbstractConsoleIntegrationTest {
         String key = "payment-under-review:" + paymentId;
         assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND dedupe_key = ?", tenantId, key)).isEqualTo(1);
         String payload = string("SELECT payload::text FROM master.billing_outbox WHERE dedupe_key = ?", key);
-        assertThat(payload).contains("\"underReview\":\"true\"").contains("\"amount\"").contains("shopName");
+        assertThat(payload).contains("\"underReview\": \"true\"").contains("\"amount\"").contains("shopName");
         assertThat(payload).doesNotContain("AMOUNT_MISMATCH").doesNotContain("mismatch").doesNotContain("AUTH_").doesNotContain("reference").doesNotContain(tc);
         // the in-app banner
         JsonNode banners = summary().get("banners");
