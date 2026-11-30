@@ -190,7 +190,7 @@ class PlatformRefundIntegrationTest extends AbstractConsoleIntegrationTest {
         assertThat(body(failed).at("/data/payment/refundableRemainingPesewas").asLong()).isEqualTo(39900);
         // an unknown outcome (timeout): PENDING, counted against the remaining, and a replay of the same key does NOT send it again
         fake.refundsAre("pending");
-        fake.hangMillis(1500);
+        fake.outage(503, "down"); // a 5xx: the request may or may not have been processed (the Ok-pending answer of the fake is NOT this path)
         String key = idem();
         String json = refundJson(7000, null);
         int before = refundCalls();
@@ -198,7 +198,12 @@ class PlatformRefundIntegrationTest extends AbstractConsoleIntegrationTest {
         assertThat(unknown.getStatus()).as(unknown.getContentAsString()).isEqualTo(202);
         assertThat(body(unknown).at("/data/refund/status").asText()).isEqualTo("PENDING");
         assertThat(body(unknown).at("/data/payment/pendingRefundPesewas").asLong()).isEqualTo(7000);
-        fake.hangMillis(0);
+        fake.outage(0);
+        assertThat(refundRows(p, "PENDING")).as("an unknown outcome keeps its row PENDING").isEqualTo(1);
+        assertThat(held(p)).as("and its amount stays held").isEqualTo(7000);
+        assertThat(audit("REFUND_FAILED")).as("no failure was recorded for an unknown outcome").isEqualTo(2);
+        MockHttpServletResponse over = refund(p, 39900 - 6999);
+        assertThat(body(over).at("/data/code").asText()).as("the held amount still counts").isEqualTo("REFUND_EXCEEDS_REMAINING");
         MockHttpServletResponse replay = cPost("/payments/" + p + "/refund", json, key);
         assertThat(replay.getContentAsString()).isEqualTo(unknown.getContentAsString());
         assertThat(refundCalls()).as("one send, never a second one").isEqualTo(before + 1);
