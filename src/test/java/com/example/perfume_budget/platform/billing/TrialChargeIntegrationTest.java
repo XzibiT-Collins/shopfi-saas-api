@@ -332,6 +332,8 @@ class TrialChargeIntegrationTest extends AbstractCardIntegrationTest {
         run();
         assertThat(fake.requests("POST", "/transaction/charge_authorization")).isEmpty();
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ?", tenantId)).as("no payment row either").isZero();
+        assertThat(subscriptionField("payment_status")).isEqualTo("CURRENT");
     }
 
     @Test
