@@ -94,7 +94,7 @@ public final class BillingErrors {
             extra.put("paymentId", paymentId);
         }
         extra.put("reason", "PAYMENT_UNDER_REVIEW");
-        return new ApiCodeException(HttpStatus.CONFLICT, "PAYMENT_PENDING", "A payment is under review. We will contact you if anything is needed.", extra);
+        return new ApiCodeException(HttpStatus.CONFLICT, "PAYMENT_PENDING", "Your payment is under review. No further action is needed; contact support if you have questions.", extra);
     }
 
     /** {@link #paymentPending} or, when the in-flight payment is flagged, {@link #paymentUnderReview}. */

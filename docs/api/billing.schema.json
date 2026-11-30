@@ -319,6 +319,7 @@
         "TRIAL_ENDING",
         "TRIAL_NO_CARD",
         "PAYMENT_PENDING",
+        "PAYMENT_UNDER_REVIEW",
         "PAYMENT_FAILED_GRACE",
         "ACCESS_RESTRICTED",
         "CARD_EXPIRING",

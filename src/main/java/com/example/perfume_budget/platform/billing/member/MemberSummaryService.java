@@ -290,6 +290,11 @@ public class MemberSummaryService {
             long amount = inFlight == null ? owed : payments.findById(inFlight).map(p -> p.amountPesewas()).orElse(owed);
             out.add(new Banner("PAYMENT_PENDING", "INFO", false, BannerParams.builder().amount(amount).build()));
         }
+        if (inFlight != null && payments.findById(inFlight).map(p -> p.flagged()).orElse(false)) {
+            // a flagged payment is under review (billing.md 17.3): nothing for the member to do, the platform resolves it
+            long amount = payments.findById(inFlight).map(p -> p.amountPesewas()).orElse(owed);
+            out.add(new Banner("PAYMENT_UNDER_REVIEW", "INFO", false, BannerParams.builder().amount(amount).build()));
+        }
         if (s.lifecycle() == LifecycleStatus.TRIALING && s.mode() == BillingMode.MANUAL && !hasCard && s.trialEndsAt() != null) {
             out.add(new Banner("TRIAL_NO_CARD", "WARNING", false, BannerParams.builder().trialEndsAt(sec(s.trialEndsAt()))
                     .daysLeft(daysLeft(s.trialEndsAt(), now)).cardOnFile(false).build()));

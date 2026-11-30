@@ -40,7 +40,9 @@ public class BillingMailService {
     public void send(String kind, String to, Map<String, String> variables, List<MailAttachment> attachments) {
         Map<String, String> clean = new LinkedHashMap<>();
         variables.forEach((k, v) -> clean.put(k, stripControl(v)));
-        String subject = subject(kind, clean.get("shopName"), clean.get("documentType"), clean.get("invoiceNumber"));
+        String subject = "true".equals(clean.get("underReview")) && kind.equals("PAYMENT_FAILED")
+                ? subject("PAYMENT_UNDER_REVIEW", clean.get("shopName"), null, null)
+                : subject(kind, clean.get("shopName"), clean.get("documentType"), clean.get("invoiceNumber"));
         Context ctx = new Context();
         ctx.setVariable("subject", subject);
         ctx.setVariable("vars", clean);
@@ -75,6 +77,7 @@ public class BillingMailService {
             case "PRICE_CHANGE_NOTICE" -> "Your plan price is changing";
             case "CARD_EXPIRING" -> "Your payment card expires soon";
             case "CARD_UPDATED" -> "Your payment card was updated";
+            case "PAYMENT_UNDER_REVIEW" -> "Your payment is under review - no action needed";
             case "REFUND_ISSUED" -> "Your refund was issued";
             case "COMPLIMENTARY_STARTED" -> "Your complimentary plan has started";
             case "COMPLIMENTARY_ENDED" -> "Your complimentary plan has ended";

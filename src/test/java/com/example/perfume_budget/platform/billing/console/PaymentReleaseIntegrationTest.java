@@ -84,6 +84,38 @@ class PaymentReleaseIntegrationTest extends AbstractConsoleIntegrationTest {
     }
 
     @Test
+    void aFlaggedPayment_tellsTheMemberOnce_inAppAndByMail_noReasonNoProviderData_andAReplayOrALateWebhookSendsNothingMore() throws Exception {
+        flaggedFirstCharge();
+        String key = "payment-under-review:" + paymentId;
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND dedupe_key = ?", tenantId, key)).isEqualTo(1);
+        String payload = string("SELECT payload::text FROM master.billing_outbox WHERE dedupe_key = ?", key);
+        assertThat(payload).contains("\"underReview\":\"true\"").contains("\"amount\"").contains("shopName");
+        assertThat(payload).doesNotContain("AMOUNT_MISMATCH").doesNotContain("mismatch").doesNotContain("AUTH_").doesNotContain("reference").doesNotContain(tc);
+        // the in-app banner
+        JsonNode banners = summary().get("banners");
+        boolean found = false;
+        for (JsonNode b : banners) {
+            if (b.get("kind").asText().equals("PAYMENT_UNDER_REVIEW")) {
+                found = true;
+                assertThat(b.get("severity").asText()).isEqualTo("INFO");
+                assertThat(b.get("dismissible").asBoolean()).isFalse();
+            }
+        }
+        assertThat(found).as("banner " + banners).isTrue();
+        // rounds, a reconciliation and a late webhook for the same reference: still ONE mail
+        for (int d : new int[]{1, 2}) {
+            Instant at = now.plus(Duration.ofDays(d));
+            billingClock.moveTo(at);
+            round.runOnce(at);
+        }
+        fake.seedTransaction(tc, 14900, ownerEmail(), "success");
+        assertThat(signedHook(chargeBody("charge.success", 55, tc, 14900, "success")).getStatus()).isEqualTo(200);
+        drainWorker();
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE dedupe_key LIKE 'payment-under-review:%' AND tenant_id = ?", tenantId)).isEqualTo(1);
+        assertThat(act("RESTRICT", null).getStatus()).isIn(200, 409);
+    }
+
+    @Test
     void theRelease_failsThePayment_makesNoProviderCall_resolvesTheFindings_isAudited_andThenTheMemberCanPay() throws Exception {
         flaggedFirstCharge();
         int before = calls();
