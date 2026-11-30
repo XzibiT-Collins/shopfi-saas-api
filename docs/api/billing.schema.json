@@ -2440,19 +2440,19 @@
           "type": "string",
           "minLength": 8,
           "maxLength": 40,
-          "pattern": "^[A-Za-z0-9/_.{}-]*\\{NNNNNN\\}[A-Za-z0-9/_.{}-]*$"
+          "pattern": "^(?=.*\\{YYYY\\})(?=.*\\{NNNNNN\\})[A-Za-z0-9/_.{}-]+$"
         },
         "receiptNumberFormat": {
           "type": "string",
           "minLength": 8,
           "maxLength": 40,
-          "pattern": "^[A-Za-z0-9/_.{}-]*\\{NNNNNN\\}[A-Za-z0-9/_.{}-]*$"
+          "pattern": "^(?=.*\\{YYYY\\})(?=.*\\{NNNNNN\\})[A-Za-z0-9/_.{}-]+$"
         },
         "creditNoteNumberFormat": {
           "type": "string",
           "minLength": 8,
           "maxLength": 40,
-          "pattern": "^[A-Za-z0-9/_.{}-]*\\{NNNNNN\\}[A-Za-z0-9/_.{}-]*$"
+          "pattern": "^(?=.*\\{YYYY\\})(?=.*\\{NNNNNN\\})[A-Za-z0-9/_.{}-]+$"
         },
         "businessName": {
           "oneOf": [
@@ -2851,19 +2851,19 @@
           "type": "string",
           "minLength": 8,
           "maxLength": 40,
-          "pattern": "^[A-Za-z0-9/_.{}-]*\\{NNNNNN\\}[A-Za-z0-9/_.{}-]*$"
+          "pattern": "^(?=.*\\{YYYY\\})(?=.*\\{NNNNNN\\})[A-Za-z0-9/_.{}-]+$"
         },
         "receiptNumberFormat": {
           "type": "string",
           "minLength": 8,
           "maxLength": 40,
-          "pattern": "^[A-Za-z0-9/_.{}-]*\\{NNNNNN\\}[A-Za-z0-9/_.{}-]*$"
+          "pattern": "^(?=.*\\{YYYY\\})(?=.*\\{NNNNNN\\})[A-Za-z0-9/_.{}-]+$"
         },
         "creditNoteNumberFormat": {
           "type": "string",
           "minLength": 8,
           "maxLength": 40,
-          "pattern": "^[A-Za-z0-9/_.{}-]*\\{NNNNNN\\}[A-Za-z0-9/_.{}-]*$"
+          "pattern": "^(?=.*\\{YYYY\\})(?=.*\\{NNNNNN\\})[A-Za-z0-9/_.{}-]+$"
         },
         "businessName": {
           "oneOf": [
@@ -3374,19 +3374,19 @@
           "type": "string",
           "minLength": 8,
           "maxLength": 40,
-          "pattern": "^[A-Za-z0-9/_.{}-]*\\{NNNNNN\\}[A-Za-z0-9/_.{}-]*$"
+          "pattern": "^(?=.*\\{YYYY\\})(?=.*\\{NNNNNN\\})[A-Za-z0-9/_.{}-]+$"
         },
         "receiptNumberFormat": {
           "type": "string",
           "minLength": 8,
           "maxLength": 40,
-          "pattern": "^[A-Za-z0-9/_.{}-]*\\{NNNNNN\\}[A-Za-z0-9/_.{}-]*$"
+          "pattern": "^(?=.*\\{YYYY\\})(?=.*\\{NNNNNN\\})[A-Za-z0-9/_.{}-]+$"
         },
         "creditNoteNumberFormat": {
           "type": "string",
           "minLength": 8,
           "maxLength": 40,
-          "pattern": "^[A-Za-z0-9/_.{}-]*\\{NNNNNN\\}[A-Za-z0-9/_.{}-]*$"
+          "pattern": "^(?=.*\\{YYYY\\})(?=.*\\{NNNNNN\\})[A-Za-z0-9/_.{}-]+$"
         }
       },
       "description": "POST .../settings/number-preview: preview UNSAVED formats (any subset); formats not sent use the saved ones."

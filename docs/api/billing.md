@@ -275,9 +275,9 @@ The seed (migration) is the **Default** column; identity fields are `null` until
 | `graceReminderOffsetsDays` | integer[] | `[1,3,5]` | 0..6 distinct values 1..60, days after the first failure (default: the retry days) | `must be at most 6 distinct values between 1 and 60` |
 | `graceEndingReminderDaysBefore` | integer[] | `[1]` | 0..3 distinct values 1..60, days before grace ends (the board's "plus 1 day before grace ends"; split out so it survives a `graceDays` change) | `must be at most 3 distinct values between 1 and 60` |
 | `emailEnabled` | object | every key `true` | exactly one boolean per `NotificationKind` (section 16); in-app banners are not affected | `must contain exactly the notification kinds` |
-| `invoiceNumberFormat` | string | `SUB-{YYYY}-{NNNNNN}` | 8..40 chars of `A-Za-z0-9 / _ . - { }` (no spaces), must contain `{NNNNNN}`; tokens `{YYYY}` (year of issue, UTC) and `{NNNNNN}` (counter, zero-padded to 6, grows beyond 6 digits when needed); no other braces | `must contain {NNNNNN} and only letters, digits and - / _ . { }` |
+| `invoiceNumberFormat` | string | `SUB-{YYYY}-{NNNNNN}` | 8..40 chars of `A-Za-z0-9 / _ . - { }` (no spaces), must contain `{YYYY}` AND `{NNNNNN}` (the counter resets each year, so a format without the year would issue the same number again every January); tokens `{YYYY}` (year of issue, UTC) and `{NNNNNN}` (counter, zero-padded to 6, grows beyond 6 digits when needed); no other braces | `must contain {YYYY} and {NNNNNN} and only letters, digits and - / _ . { }` |
 | `receiptNumberFormat` | string | `REC-{YYYY}-{NNNNNN}` | same | same |
-| `creditNoteNumberFormat` | string | `CN-{YYYY}-{NNNNNN}` | same; the three formats must differ in their literal part (so numbers never collide) | `formats must differ` |
+| `creditNoteNumberFormat` | string | `CN-{YYYY}-{NNNNNN}` | same; the three formats must differ in their literal part (so numbers never collide); a format that CHANGES must not match any number already issued as another document type | `formats must differ`, `would reuse numbers already issued as another document type` |
 | `businessName` | string \| null | `null` | plain text 1..120 (blank is stored as `null`) | `must be 1 to 120 characters of plain text` |
 | `businessAddress` | string \| null | `null` | plain text 1..300 | same style |
 | `businessTin` | string \| null | `null` | plain text 1..40 | same style |
@@ -1283,6 +1283,16 @@ Invalid requests (each is rejected by the schema and by the server with `400`, n
   "cardDeclineAlertThresholdPerHour": 20,
   "cardSetupStopThresholdPerHour": 100,
   "refundConfirmThresholdPesewas": 100000,
+  "version": 0
+}
+```
+
+<!-- example: settings-invalid-number-format-no-year invalid BillingSettingsRequest 400 -->
+```json
+{
+  "invoiceNumberFormat": "INV-{NNNNNN}",
+  "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
+  "creditNoteNumberFormat": "CN-{YYYY}-{NNNNNN}",
   "version": 0
 }
 ```
@@ -5829,7 +5839,8 @@ In the story: `SUB-2026-000001` / `REC-2026-000001` for the first charge, `SUB-2
 ### 10.3 Immutable snapshot, identity, tax
 
 A document is immutable (a trigger refuses `UPDATE` and `DELETE`, S6; a tenant purge never deletes documents) and carries snapshots taken AT ISSUE: the plan (code, name, interval), the period, the line items, the amounts (`netPesewas`, `taxPesewas`, `totalPesewas`, `taxRateBps`, `taxInclusive`, `taxLabel`), the **business identity** (settings `businessName`, `businessAddress`, `businessTin`, `businessEmail`, `businessPhone`, `invoiceFooterText`) and the **member identity** (shop name, owner name, owner e-mail, billing address if any).
-The member `billingAddress` is part of the snapshot only when the platform holds one for the tenant; today no stored address exists, so it is absent (the key is reserved by the contract and rendered when present). `ownerName` is the full name of the tenant user whose e-mail is the owner e-mail at issue, absent when there is none. A **line description** is `<plan> plan, <monthly|annual>, <d MMM yyyy> to <d MMM yyyy>` for a charge, `Upgrade from <old plan> to <plan>, prorated <paid date> to <period end>` for an upgrade (`Upgrade to <plan>` when there is no earlier invoice or the plan is unchanged), `Refund of invoice <number>` / `Refund of part of invoice <number>` for a credit note, at most 200 characters; dates are UTC. The plan snapshot is the subscription's plan at the moment the payment settles. A credit note takes plan, period, `taxRateBps`, `taxInclusive` and `taxLabel` from the invoice it credits (a refund of a payment that has no invoice gets a stand-alone credit note without tax) and its business and member snapshots from the moment it is issued.
+The member `billingAddress` is part of the snapshot only when the platform holds one for the tenant; today no stored address exists, so it is absent (the key is reserved by the contract and rendered when present). A document number collision (impossible with the validated formats unless the database was edited by hand) never blocks a payment: the document insert runs under a savepoint, the colliding number stays consumed, the next number is taken, and a `DOCUMENT_NUMBER_COLLISION` audit row and the metric `shopfi.billing.document.number.collision` record it. `ownerName` is never stored today (no master data source; the tenant schema is not read inside the money transaction).
+A **line description** is `<plan> plan, <monthly|annual>, <d MMM yyyy> to <d MMM yyyy>` for a charge, `Upgrade from <old plan> to <plan>, prorated <paid date> to <period end>` for an upgrade (`Upgrade to <plan>` when there is no earlier invoice or the plan is unchanged), `Refund of invoice <number>` / `Refund of part of invoice <number>` for a credit note, at most 200 characters; dates are UTC. The plan snapshot is the subscription's plan at the moment the payment settles. A credit note takes plan, period, `taxRateBps`, `taxInclusive` and `taxLabel` from the invoice it credits (a refund of a payment that has no invoice gets a stand-alone credit note without tax) and its business and member snapshots from the moment it is issued.
 Later setting or member edits never alter an issued document. **Empty identity fields are ABSENT** from `business` (not `null`, not an empty string) and are rendered as absent in the PDF: no blank labels, no `TIN:` line when there is no TIN. The tax line (and `taxRateBps`, `taxInclusive`, `taxLabel` non-null) exists only when `taxRateBps` was set at issue; amounts follow 6.6 (`net + tax = total`).
 
 <!-- example: document-invoice response BillingDocumentEnvelope 200 -->

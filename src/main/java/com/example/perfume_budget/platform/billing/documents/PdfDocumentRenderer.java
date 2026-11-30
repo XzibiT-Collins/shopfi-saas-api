@@ -59,7 +59,8 @@ public class PdfDocumentRenderer {
     private static final byte[] REGULAR = font("/fonts/LiberationSans-Regular.ttf");
     private static final byte[] BOLD = font("/fonts/LiberationSans-Bold.ttf");
 
-    private final Semaphore permits = new Semaphore(MAX_CONCURRENT);
+    static final long BUSY_WAIT_MILLIS = 3000;
+    final Semaphore permits = new Semaphore(MAX_CONCURRENT);
 
     private static byte[] font(String path) {
         try (InputStream in = PdfDocumentRenderer.class.getResourceAsStream(path)) {
@@ -74,12 +75,15 @@ public class PdfDocumentRenderer {
 
     public byte[] render(DocumentView d) {
         try {
-            if (!permits.tryAcquire(20, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("too many PDF renders in flight");
+            // QA-L3: a saturated renderer answers "try again" at once instead of holding a request thread and then failing with a 500
+            if (!permits.tryAcquire(BUSY_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+                throw new com.example.perfume_budget.exception.RetryAfterApiCodeException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                        "TRY_AGAIN", "The document service is busy. Please try again.", 2);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted while waiting to render");
+            throw new com.example.perfume_budget.exception.RetryAfterApiCodeException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "TRY_AGAIN", "The document service is busy. Please try again.", 2);
         }
         try (PDDocument doc = new PDDocument(IOUtils.createMemoryOnlyStreamCache())) {
             PDFont regular = PDType0Font.load(doc, new ByteArrayInputStream(REGULAR), true);

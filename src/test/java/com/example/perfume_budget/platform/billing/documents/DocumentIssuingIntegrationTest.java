@@ -325,7 +325,7 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
         assertThat(string("SELECT coalesce(tax_rate_bps::text, 'null') || '/' || tax_pesewas FROM master.billing_documents WHERE id = ?", id)).isEqualTo("null/0");
         assertThat(string("SELECT member_snapshot->>'ownerEmail' FROM master.billing_documents WHERE id = ?", id)).isEqualTo(ownerEmail());
         assertThat(string("SELECT member_snapshot->>'shopName' FROM master.billing_documents WHERE id = ?", id)).isEqualTo("billdoc");
-        assertThat(string("SELECT member_snapshot->>'ownerName' FROM master.billing_documents WHERE id = ?", id)).isEqualTo("billdoc admin");
+        assertThat(string("SELECT jsonb_exists(member_snapshot, 'ownerName') FROM master.billing_documents WHERE id = ?", id)).as("no master source: absent").isEqualTo("f");
         assertThat(string("SELECT jsonb_exists(member_snapshot, 'billingAddress') FROM master.billing_documents WHERE id = ?", id)).isEqualTo("f");
     }
 
@@ -370,7 +370,6 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
         String before = string("SELECT row_to_json(d)::text FROM master.billing_documents d WHERE id = ?", id);
         exec("UPDATE master.billing_settings SET business_name = 'After Ltd', tax_rate_bps = NULL, invoice_number_format = 'ZZZ-{NNNNNN}'");
         exec("UPDATE master.tenants SET display_name = 'Renamed Shop', owner_email = 'renamed@billing.test' WHERE id = ?", tenantId);
-        exec("UPDATE " + "tenant_billdoc.users SET full_name = 'Renamed Owner' WHERE email = ?", "admin@billdoc.test");
         try {
             assertThat(string("SELECT row_to_json(d)::text FROM master.billing_documents d WHERE id = ?", id)).isEqualTo(before);
             assertThat(DocumentViews.of(store.findOfTenant(tenantId, id).orElseThrow())
@@ -383,7 +382,6 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
             assertThatThrownBy(() -> exec("TRUNCATE master.billing_documents CASCADE")).hasMessageContaining("append-only");
         } finally {
             exec("UPDATE master.tenants SET display_name = 'billdoc', owner_email = 'admin@billdoc.test' WHERE id = ?", tenantId);
-            exec("UPDATE tenant_billdoc.users SET full_name = 'billdoc admin' WHERE email = ?", "admin@billdoc.test");
         }
     }
 

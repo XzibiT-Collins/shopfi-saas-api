@@ -18,9 +18,9 @@ class DocumentFileNamesTest {
 
     @Test
     void hostileButValidFormats_neverYieldAPathSeparatorADotDotOrAQuote() {
-        assertThat(NumberFormats.isValid("../../{NNNNNN}")).as("the premise: this format is VALID by 4.1").isTrue();
-        assertThat(NumberFormats.isValid("{NNNNNN}{NNNNNN}")).isTrue();
-        List<String> formats = List.of("../../{NNNNNN}", "{NNNNNN}{NNNNNN}", "{YYYY}{YYYY}/{NNNNNN}", "a/b\\c.{NNNNNN}.{YYYY}", "..{NNNNNN}..",
+        assertThat(NumberFormats.isValid("../../{YYYY}-{NNNNNN}")).as("the premise: this format is VALID by 4.1").isTrue();
+        assertThat(NumberFormats.isValid("{NNNNNN}{NNNNNN}{YYYY}")).isTrue();
+        List<String> formats = List.of("../../{YYYY}{NNNNNN}", "{NNNNNN}{NNNNNN}{YYYY}", "{YYYY}{YYYY}/{NNNNNN}", "a/b\\c.{NNNNNN}.{YYYY}", "..{NNNNNN}..",
                 ".hidden-{NNNNNN}", "x{NNNNNN}.", "{YYYY}/../{NNNNNN}", "%2e%2e/{NNNNNN}");
         for (String f : formats) {
             String number = NumberFormats.render(f, 2026, 7);

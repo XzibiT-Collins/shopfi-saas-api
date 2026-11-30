@@ -3,6 +3,8 @@ package com.example.perfume_budget.platform.billing.documents;
 import com.example.perfume_budget.entitlement.NotPlanGated;
 import com.example.perfume_budget.platform.billing.BillingClock;
 import com.example.perfume_budget.platform.billing.NotificationKind;
+import com.example.perfume_budget.platform.billing.audit.BillingActor;
+import com.example.perfume_budget.platform.billing.audit.BillingAuditService;
 import com.example.perfume_budget.platform.billing.documents.DocumentModels.LineItem;
 import com.example.perfume_budget.platform.billing.outbox.BillingOutboxService;
 import com.example.perfume_budget.platform.billing.settings.BillingSettingsData;
@@ -16,7 +18,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -68,9 +74,15 @@ public class DocumentIssuer {
     private final BillingOutboxService outbox;
     private final TenantLinkBuilder links;
     private final MeterRegistry meters;
+    private final BillingAuditService audit;
+    private final TransactionTemplate nested;
 
     public DocumentIssuer(JdbcTemplate jdbc, BillingDocumentNumbers numbers, BillingSettingsService settings, BillingClock clock,
-                          BillingOutboxService outbox, TenantLinkBuilder links, MeterRegistry meters) {
+                          BillingOutboxService outbox, TenantLinkBuilder links, MeterRegistry meters, BillingAuditService audit,
+                          PlatformTransactionManager txm) {
+        this.audit = audit;
+        this.nested = new TransactionTemplate(txm);
+        this.nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
         this.jdbc = jdbc;
         this.numbers = numbers;
         this.settings = settings;
@@ -123,11 +135,11 @@ public class DocumentIssuer {
         List<Long> issued = new ArrayList<>();
         for (DocumentType t : missing) {
             String format = t == DocumentType.INVOICE ? cfg.invoiceNumberFormat() : cfg.receiptNumberFormat();
-            String number = numbers.allocate(t, year, format);
-            long id = insert(t.name(), number, p.tenantId(), p.tenantSlug(), p.id(), null, null, now, periodStart, periodEnd, plan,
-                    items, split.net(), split.tax(), split.total(), rate, cfg.taxInclusive(), taxLabel, business, member);
-            issued.add(id);
-            announce(id, t.name(), number, p.tenantId(), p.tenantSlug());
+            Numbered n = insertNumbered(t, year, format, p.tenantId(), p.tenantSlug(), p.reference(),
+                    number -> insert(t.name(), number, p.tenantId(), p.tenantSlug(), p.id(), null, null, now, periodStart, periodEnd, plan,
+                            items, split.net(), split.tax(), split.total(), rate, cfg.taxInclusive(), taxLabel, business, member));
+            issued.add(n.id());
+            announce(n.id(), t.name(), n.number(), p.tenantId(), p.tenantSlug());
         }
         return issued;
     }
@@ -192,16 +204,53 @@ public class DocumentIssuer {
             periodStart = p.periodStart();
             periodEnd = p.periodEnd();
         }
-        String number = numbers.allocate(DocumentType.CREDIT_NOTE, year, cfg.creditNoteNumberFormat());
         List<LineItem> items = List.of(new LineItem(text, 1, -credit.net(), -credit.net()));
-        long id = insert("CREDIT_NOTE", number, p.tenantId(), p.tenantSlug(), null, adjustmentId, related, now, periodStart, periodEnd, plan, items,
-                -credit.net(), -credit.tax(), -credit.total(), rate, inclusive == null ? Boolean.TRUE : inclusive, taxLabel,
-                businessSnapshot(cfg), memberSnapshot(p.tenantId(), p.ownerEmail()));
-        announce(id, "CREDIT_NOTE", number, p.tenantId(), p.tenantSlug());
-        return Optional.of(id);
+        final Long relatedId = related;
+        final Integer taxRate = rate;
+        final Boolean taxIncl = inclusive;
+        final String label = taxLabel;
+        final Instant from = periodStart;
+        final Instant to = periodEnd;
+        final PlanSnapshot planSnap = plan;
+        final String business = businessSnapshot(cfg);
+        final String member = memberSnapshot(p.tenantId(), p.ownerEmail());
+        Numbered n = insertNumbered(DocumentType.CREDIT_NOTE, year, cfg.creditNoteNumberFormat(), p.tenantId(), p.tenantSlug(), p.reference(),
+                number -> insert("CREDIT_NOTE", number, p.tenantId(), p.tenantSlug(), null, adjustmentId, relatedId, now, from, to, planSnap, items,
+                        -credit.net(), -credit.tax(), -credit.total(), taxRate, taxIncl == null ? Boolean.TRUE : taxIncl, label, business, member));
+        announce(n.id(), "CREDIT_NOTE", n.number(), p.tenantId(), p.tenantSlug());
+        return Optional.of(n.id());
     }
 
     // ------------------------------------------------------------------------------------------ helpers
+
+    private record Numbered(long id, String number) {
+    }
+
+    private static final int MAX_NUMBER_ATTEMPTS = 50;
+
+    /**
+     * Takes the next number and inserts the document under a SAVEPOINT. A unique-number collision (a format without a year that met the
+     * yearly counter reset, or a format that reuses another type's prefix: QA-H1) must NEVER block the payment: the insert rolls back to
+     * the savepoint, the colliding number stays consumed, the next number is tried, and the event is audited and metered. Any other
+     * failure propagates (the ledger transaction rolls back).
+     */
+    private Numbered insertNumbered(DocumentType type, int year, String format, long tenantId, String slug, String reference,
+                                    java.util.function.Function<String, Long> insertWithNumber) {
+        for (int attempt = 1; attempt <= MAX_NUMBER_ATTEMPTS; attempt++) {
+            String number = numbers.allocate(type, year, format);
+            try {
+                Long id = nested.execute(status -> insertWithNumber.apply(number));
+                return new Numbered(id == null ? -1 : id, number);
+            } catch (DuplicateKeyException e) {
+                if (e.getMessage() == null || !e.getMessage().contains("uq_bdoc_number")) {
+                    throw e;
+                }
+                meters.counter("shopfi.billing.document.number.collision", "type", type.name()).increment();
+                audit.write(BillingActor.SYSTEM, tenantId, slug, "DOCUMENT_NUMBER_COLLISION", reference, type.name() + " " + number, null, null);
+            }
+        }
+        throw new IllegalStateException("no free document number after " + MAX_NUMBER_ATTEMPTS + " attempts");
+    }
 
     private long insert(String type, String number, long tenantId, String slug, Long paymentId, Long adjustmentId, Long related, Instant issuedAt,
                         Instant periodStart, Instant periodEnd, PlanSnapshot plan, List<LineItem> items, long net, long tax, long total,
@@ -281,26 +330,11 @@ public class DocumentIssuer {
 
     private String memberSnapshot(long tenantId, String ownerEmail) {
         ObjectNode n = JSON.createObjectNode();
-        List<String[]> t = jdbc.query("SELECT display_name, schema_name FROM master.tenants WHERE id = ?",
-                (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, tenantId);
-        put(n, "shopName", t.isEmpty() ? null : t.get(0)[0]);
-        if (!t.isEmpty()) {
-            put(n, "ownerName", ownerName(t.get(0)[1], ownerEmail));
-        }
+        List<String> t = jdbc.queryForList("SELECT display_name FROM master.tenants WHERE id = ?", String.class, tenantId);
+        put(n, "shopName", t.isEmpty() ? null : t.get(0));
+        // ownerName: no master source exists (QA-L2: the tenant schema is never read inside the money transaction), so it is absent
         put(n, "ownerEmail", ownerEmail);
         return n.toString();
-    }
-
-    /** The owner's name from the tenant's own users table (best effort; the schema name is validated, never interpolated blindly). */
-    private String ownerName(String schema, String email) {
-        if (schema == null || !schema.matches("[a-z0-9_]{1,63}") || email == null) {
-            return null;
-        }
-        if (Boolean.FALSE.equals(jdbc.queryForObject("SELECT to_regclass(?) IS NOT NULL", Boolean.class, schema + ".users"))) {
-            return null;
-        }
-        List<String> names = jdbc.queryForList("SELECT full_name FROM " + schema + ".users WHERE lower(email) = lower(?) ORDER BY id LIMIT 1", String.class, email);
-        return names.isEmpty() ? null : names.get(0);
     }
 
     private static void put(ObjectNode n, String key, String value) {

@@ -174,7 +174,7 @@ class MemberDocumentEndpointsIntegrationTest extends AbstractDocumentIntegration
         assertThat(d.get("amounts").get("taxLabel").isNull()).isTrue();
         assertThat(d.get("adjustmentId").isNull()).isTrue();
         assertThat(d.get("issuedAt").asText()).isEqualTo("2026-12-01T10:00:00Z");
-        assertThat(d.get("member").fieldNames()).toIterable().containsExactly("shopName", "ownerName", "ownerEmail");
+        assertThat(d.get("member").fieldNames()).toIterable().containsExactly("shopName", "ownerEmail");
         assertThat(d.toString()).doesNotContain("authorization").doesNotContain("secret");
     }
 
@@ -238,6 +238,24 @@ class MemberDocumentEndpointsIntegrationTest extends AbstractDocumentIntegration
         MockHttpServletResponse bad = as(a.t(), adminA, get(MEMBER + "/documents?type=BOGUS"));
         assertThat(body(bad).at("/data/type").asText()).isEqualTo("must be INVOICE, RECEIPT or CREDIT_NOTE");
         assertThat(as(a.t(), adminA, get(MEMBER + "/documents/abc")).getStatus()).isEqualTo(400);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired PdfDocumentRenderer renderer;
+
+    @Test
+    void aSaturatedRenderer_answers503WithRetryAfter_neverA500_andRecoversWhenPermitsReturn() throws Exception {
+        java.util.concurrent.Semaphore permits = renderer.permits;
+        permits.acquire(PdfDocumentRenderer.MAX_CONCURRENT);
+        try {
+            MockHttpServletResponse r = as(a.t(), adminA, get(MEMBER + "/documents/" + a.invoiceId() + "/pdf"));
+            assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(503);
+            assertThat(r.getHeader("Retry-After")).isNotNull();
+            assertThat(body(r).at("/data/code").asText()).isEqualTo("TRY_AGAIN");
+            assertThat(as(a.t(), adminA, get(MEMBER + "/documents/" + a.invoiceId())).getStatus()).as("JSON reads are not affected").isEqualTo(200);
+        } finally {
+            permits.release(PdfDocumentRenderer.MAX_CONCURRENT);
+        }
+        assertThat(as(a.t(), adminA, get(MEMBER + "/documents/" + a.invoiceId() + "/pdf")).getStatus()).isEqualTo(200);
     }
 
     // ------------------------------------------------------------------------------------------ never gated
