@@ -645,8 +645,7 @@ class PlanChangeIntegrationTest extends AbstractMemberBillingIntegrationTest {
         putActive(GROWTH, "MONTHLY", 39900, now.minus(Duration.ofDays(31)));
         exec("UPDATE master.tenant_subscriptions SET period_end = ?::timestamptz, next_billing_at = ?::timestamptz WHERE tenant_id = ?",
                 now.plusSeconds(2).toString(), now.plusSeconds(2).toString(), tenantId);
-        // a one-pesewa difference over two seconds of a 31 day period: zero
-        exec("UPDATE master.tenant_subscriptions SET locked_price_pesewas = 99900 WHERE tenant_id = ?", tenantId);
+        // 60000 pesewas over 2 of 2678400 seconds is 0.04: rounds to zero
         JsonNode p = preview(SCALE, "MONTHLY");
         assertThat(p.get("chargeNowPesewas").asLong()).isZero();
         JsonNode d = body(applyChange(p.get("previewToken").asText(), idem())).get("data");
