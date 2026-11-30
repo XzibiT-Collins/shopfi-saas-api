@@ -22,7 +22,7 @@ public final class FakePaystackEnvironmentPostProcessor implements EnvironmentPo
             environment.getPropertySources().addFirst(new MapPropertySource("billing-prod-like-test-keys", Map.of(
                     "platform.encryption.key", "prod-like-test-platform-key-0123456789abcdef",
                     // the guard demands the frontend origin: the platform domain these prod-profile tests configure
-                    "billing.callback-base-url", "https://" + environment.getProperty("tenant.base-domain", "shopfi.test"))));
+                    "billing.callback-base-url", "https://" + baseDomain(environment))));
             return;
         }
         FakePaystackServer fake = FakePaystackServer.shared();
@@ -34,5 +34,15 @@ public final class FakePaystackEnvironmentPostProcessor implements EnvironmentPo
                 "billing.encryption.key", "a-dedicated-billing-key-for-tests-0123456789",
                 "billing.webhook-base-url", "https://api.shopfi.test",
                 "billing.callback-base-url", "https://shopfi.test")));
+    }
+
+    /** The platform domain the prod-profile test configures; an unresolvable placeholder (prod.properties) falls back to the common one. */
+    private static String baseDomain(ConfigurableEnvironment environment) {
+        try {
+            String d = environment.getProperty("tenant.base-domain");
+            return d == null || d.isBlank() ? "shopfi.test" : d;
+        } catch (RuntimeException e) {
+            return "shopfi.test";
+        }
     }
 }
