@@ -4,6 +4,7 @@ import com.example.perfume_budget.platform.billing.BillingClock;
 import com.example.perfume_budget.platform.billing.BillingEnvironment;
 import com.example.perfume_budget.platform.billing.audit.BillingActor;
 import com.example.perfume_budget.platform.billing.audit.BillingAuditService;
+import com.example.perfume_budget.platform.billing.documents.DocumentIssuer;
 import com.example.perfume_budget.platform.billing.events.PaymentFailed;
 import com.example.perfume_budget.platform.billing.events.PaymentSucceeded;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction;
@@ -48,10 +49,12 @@ public class PaymentApplyService {
     private final ApplicationEventPublisher events;
     private final MeterRegistry meters;
     private final FindingService findings;
+    private final DocumentIssuer documents;
 
     public PaymentApplyService(BillingPaymentRepository payments, SubscriptionRepository subscriptions, SubscriptionStateService state,
                                BillingAuditService audit, BillingSettingsService settings, BillingClock clock,
-                               ApplicationEventPublisher events, MeterRegistry meters, FindingService findings) {
+                               ApplicationEventPublisher events, MeterRegistry meters, FindingService findings, DocumentIssuer documents) {
+        this.documents = documents;
         this.findings = findings;
         this.payments = payments;
         this.subscriptions = subscriptions;
@@ -104,6 +107,7 @@ public class PaymentApplyService {
                     Map.of("status", p.status()), Map.of("status", "SUCCESS"));
             advanceOnSuccess(p, actor, now);
             events.publishEvent(new PaymentSucceeded(p.id(), p.tenantId(), reference, p.purpose(), p.amountPesewas()));
+            documents.issueForPayment(p.id()); // BILL-05: invoice + receipt in THIS transaction, after the payment settled (billing.md 10.1)
             return Outcome.SUCCEEDED;
         }
         if (status.equals("failed") || status.equals("abandoned") || status.equals("reversed")) {

@@ -1,12 +1,9 @@
 package com.example.perfume_budget.platform.billing.documents;
 
-import com.example.perfume_budget.platform.billing.events.PaymentRefunded;
-import com.example.perfume_budget.platform.billing.events.PaymentSucceeded;
 import com.example.perfume_budget.platform.billing.settings.NextNumberSource.DocumentType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -27,7 +24,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
 
-    @Autowired ApplicationEventPublisher publisher;
     @Autowired DocumentStore store;
 
     @BeforeEach
@@ -86,11 +82,11 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
     }
 
     @Test
-    void thePaymentEventItselfIsReplayable_theListenerIsIdempotent() {
+    void issuingTwiceInOneTransaction_isIdempotent() {
         long pid = successPayment(ref("rn", 1, 1), "RENEWAL", 14900);
         tx(() -> {
-            publisher.publishEvent(new PaymentSucceeded(pid, tenantId, ref("rn", 1, 1), "RENEWAL", 14900));
-            publisher.publishEvent(new PaymentSucceeded(pid, tenantId, ref("rn", 1, 1), "RENEWAL", 14900));
+            assertThat(issuer.issueForPayment(pid)).hasSize(2);
+            assertThat(issuer.issueForPayment(pid)).isEmpty();
             return null;
         });
         assertThat(documents("payment_id = ?", pid)).isEqualTo(2);
@@ -121,6 +117,26 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
         drainWorker();
         assertThat(paymentStatus(ref)).isEqualTo("SUCCESS");
         assertThat(numberOf(scalar("SELECT id FROM master.billing_payments WHERE reference = ?", ref), "INVOICE")).isEqualTo("SUB-2026-000001");
+    }
+
+    @Test
+    void aCompletedRefundAtPaystack_issuesTheCreditNote_throughTheLedgerPath_andAReplayAddsNone() throws Exception {
+        putSubscription("ACTIVE", "CURRENT", "FULL", "PAYSTACK");
+        String ref = ref("tc", 0, 1);
+        long pid = successPayment(ref, "TRIAL_CONVERSION", 39900);
+        issue(pid);
+        fake.seedTransaction(ref, 39900, ownerEmail(), "success");
+        scalar("INSERT INTO master.billing_refunds (tenant_id, payment_id, environment, refund_key, amount_pesewas) VALUES (?,?, 'TEST', 'sub-rf-t-501', 10000) RETURNING id", tenantId, pid);
+        long rid = fake.createRefundAtPaystack(ref, 10000, "sub-rf-t-501", "processed");
+        String body = "{\"event\":\"refund.processed\",\"data\":{\"status\":\"processed\",\"transaction_reference\":\"" + ref + "\",\"refund_reference\":\"" + rid
+                + "\",\"amount\":10000,\"currency\":\"GHS\"}}";
+        assertThat(signedHook(body).getStatus()).isEqualTo(200);
+        drainWorker();
+        assertThat(documents("type = 'CREDIT_NOTE' AND tenant_id = ?", tenantId)).isEqualTo(1);
+        assertThat(string("SELECT number || '/' || total_pesewas FROM master.billing_documents WHERE type = 'CREDIT_NOTE'")).isEqualTo("CN-2026-000001/-10000");
+        exec("UPDATE master.billing_webhook_events SET status = 'RECEIVED', next_attempt_at = now()");
+        drainWorker();
+        assertThat(documents("type = 'CREDIT_NOTE'")).isEqualTo(1);
     }
 
     // ------------------------------------------------------------------------------------------ never issued (BR-04)
@@ -403,10 +419,7 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
     }
 
     private void publishRefund(long paymentId, long adjustmentId, long amount) {
-        tx(() -> {
-            publisher.publishEvent(new PaymentRefunded(0, adjustmentId, paymentId, tenantId, "k", amount));
-            return null;
-        });
+        tx(() -> issuer.issueCreditNote(adjustmentId));
     }
 
     @Test
@@ -451,10 +464,7 @@ class DocumentIssuingIntegrationTest extends AbstractDocumentIntegrationTest {
         publishRefund(p, a, 2000);
         assertThat(string("SELECT total_pesewas || '/' || coalesce(related_document_id::text, 'null') || '/' || (line_items->0->>'description') FROM master.billing_documents WHERE adjustment_id = ?", a))
                 .startsWith("-2000/null/Refund of payment sub-t-");
-        tx(() -> {
-            publisher.publishEvent(new PaymentRefunded(0, 424242, p, tenantId, "k", 1));
-            return null;
-        });
+        assertThat(tx(() -> issuer.issueCreditNote(424242))).isEmpty();
         assertThat(documents("type = 'CREDIT_NOTE'")).isEqualTo(1);
     }
 

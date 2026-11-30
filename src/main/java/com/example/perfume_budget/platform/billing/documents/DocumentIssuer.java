@@ -4,8 +4,6 @@ import com.example.perfume_budget.entitlement.NotPlanGated;
 import com.example.perfume_budget.platform.billing.BillingClock;
 import com.example.perfume_budget.platform.billing.NotificationKind;
 import com.example.perfume_budget.platform.billing.documents.DocumentModels.LineItem;
-import com.example.perfume_budget.platform.billing.events.PaymentRefunded;
-import com.example.perfume_budget.platform.billing.events.PaymentSucceeded;
 import com.example.perfume_budget.platform.billing.outbox.BillingOutboxService;
 import com.example.perfume_budget.platform.billing.settings.BillingSettingsData;
 import com.example.perfume_budget.platform.billing.settings.BillingSettingsService;
@@ -15,7 +13,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.micrometer.core.instrument.MeterRegistry;
-import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -34,11 +31,11 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Issues the billing documents (billing.md 10.1). The TRIGGER is the in-process event of the ledger transaction: a verified
- * {@link PaymentSucceeded} issues one INVOICE and one RECEIPT, a completed refund ({@link PaymentRefunded}) one CREDIT_NOTE. The
- * listeners are synchronous and {@code MANDATORY}: they run in the SAME transaction as the ledger change that published the event
- * (rolled back together), after the payment settled. The events are published once per state change by the apply services, and
- * this class is idempotent on top of that: it locks the payment row, looks for the documents that already exist and only then takes
+ * Issues the billing documents (billing.md 10.1). The TRIGGER is a direct call from the ledger apply services
+ * ({@code PaymentApplyService} after a verified success, {@code RefundApplyService} after a completed refund): it is {@code MANDATORY},
+ * so it runs in the SAME transaction as the ledger change (rolled back together), after the payment settled. (A plain
+ * {@code @EventListener} is not allowed for application events, EVT-01; an after-commit listener could not share the transaction.)
+ * It is called once per state change and is idempotent on top of that: it locks the payment row, looks for the documents that already exist and only then takes
  * numbers, so a replay, a second worker or a retried event issues nothing and burns no number (the unique indexes
  * {@code (payment_id, type)} and {@code adjustment_id} are the last line, never the mechanism: an insert that conflicts would waste a
  * counter value and leave a gap).
@@ -81,18 +78,6 @@ public class DocumentIssuer {
         this.outbox = outbox;
         this.links = links;
         this.meters = meters;
-    }
-
-    @EventListener
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void onPaymentSucceeded(PaymentSucceeded e) {
-        issueForPayment(e.paymentId());
-    }
-
-    @EventListener
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void onPaymentRefunded(PaymentRefunded e) {
-        issueCreditNote(e.adjustmentId());
     }
 
     // ------------------------------------------------------------------------------------------ invoice + receipt
