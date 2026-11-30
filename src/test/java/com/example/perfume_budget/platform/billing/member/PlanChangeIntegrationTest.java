@@ -293,7 +293,7 @@ class PlanChangeIntegrationTest extends AbstractMemberBillingIntegrationTest {
         assertThat(scalar("SELECT count(*) FROM master.billing_documents WHERE payment_id = ? AND plan_code = 'GROWTH'", id)).isEqualTo(2);
     }
 
-    @Autowired com.example.perfume_budget.platform.billing.recon.ReconciliationService recon;
+    @org.springframework.beans.factory.annotation.Autowired com.example.perfume_budget.platform.billing.recon.ReconciliationService recon;
 
     private void reconcile() {
         recon.execute(recon.start(com.example.perfume_budget.platform.billing.BillingEnvironment.TEST, false, "test"));
