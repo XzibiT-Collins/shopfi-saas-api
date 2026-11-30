@@ -83,12 +83,14 @@ public class TrialEndService {
     private final com.example.perfume_budget.platform.billing.ledger.FindingService findings;
     private final TransactionTemplate tx;
     private final com.example.perfume_budget.platform.billing.ledger.BillingPlanCatalog planCatalog;
+    private final ChargeRunner runner;
 
     public TrialEndService(SubscriptionRepository subscriptions, BillingPaymentRepository payments, AuthorizationStore authorizations,
                            SubscriptionStateService state, PaystackPlatformClient paystack, PaymentApplyService paymentApply,
                            BillingOutboxService outbox, BillingClock clock, JdbcTemplate jdbc, MeterRegistry meters,
                            PlatformTransactionManager txManager, com.example.perfume_budget.platform.billing.ledger.FindingService findings,
-                           com.example.perfume_budget.platform.billing.ledger.BillingPlanCatalog planCatalog) {
+                           com.example.perfume_budget.platform.billing.ledger.BillingPlanCatalog planCatalog, ChargeRunner runner) {
+        this.runner = runner;
         this.planCatalog = planCatalog;
         this.findings = findings;
         this.subscriptions = subscriptions;
@@ -195,88 +197,25 @@ public class TrialEndService {
     // ------------------------------------------------------------------------------------------------ outside any transaction
 
     /**
-     * Charges (when {@code charge}), verifies and applies. Re-entered at most once with {@code charge = true} for a payment that
-     * was inserted earlier but never reached Paystack (verify answered 404).
+     * Charges (a row just inserted) or resolves (a row found in flight) through the shared {@link ChargeRunner}: verify decides, a
+     * reference Paystack never heard of is re-sent with the SAME reference, a charge Paystack never received is released by
+     * {@code UnreceivedChargeRelease}, and a FLAGGED first charge is never sent, re-sent or re-verified again (Q-L6).
      */
     Result resolve(Prepared p, BillingSettingsData cfg, boolean allowResend) {
-        BillingEnvironment env = BillingEnvironment.valueOf(p.environment());
-        Payment pay = p.payment();
-        boolean charged = false;
-        boolean refused = false;
-        if (p.charge()) {
-            charged = true;
-            PaystackResult<Transaction> r = sendCharge(env, pay);
-            if (r instanceof PaystackResult.KeyRejected<Transaction> || r instanceof PaystackResult.NotConfigured<Transaction>) {
-                return Result.STILL_PENDING; // OUR key is wrong: a platform fault (health handles it), the payment stays PENDING
-            }
-            refused = r instanceof PaystackResult.Rejected<Transaction>;
-        }
-        PaystackResult<Transaction> v = paystack.verify(env, pay.reference());
-        if (v instanceof PaystackResult.Ok<Transaction> ok && ok.value() != null) {
-            return applyVerified(env, ok.value(), cfg);
-        }
-        if (v instanceof PaystackResult.Rejected<Transaction> rej && rej.httpStatus() == 404) {
-            if (refused) { // refused AND unknown to Paystack: the charge never existed
-                tx.executeWithoutResult(s -> paymentApply.applyRejectedCharge(env, pay.reference(), BillingActor.SYSTEM));
-                return Result.FAILED;
-            }
-            if (!charged && allowResend) { // a crash before the call, or an outage: the same reference is Paystack's idempotency key
-                return resolve(new Prepared(null, pay, true, p.environment(), p.tenantId()), cfg, false);
-            }
-        }
-        meters.counter("shopfi.billing.charge.unresolved").increment();
-        return Result.STILL_PENDING;
-    }
-
-    private PaystackResult<Transaction> sendCharge(BillingEnvironment env, Payment pay) {
-        Optional<AuthorizationStore.ChargeToken> token = authorizations.chargeToken(pay.tenantId(), env);
-        if (token.isEmpty()) {
-            return new PaystackResult.Rejected<>(0); // no usable card: verified below like any refusal
-        }
-        return paystack.chargeAuthorization(env, new ChargeCommand(pay.customerEmail(), pay.amountPesewas(), token.get().chargeCode(),
-                pay.reference()));
-    }
-
-    private Result applyVerified(BillingEnvironment env, Transaction t, BillingSettingsData cfg) {
-        PaymentApplyService.Outcome o = tx.execute(s -> paymentApply.applyVerifiedCharge(env, t, BillingActor.SYSTEM));
-        if (o == null) {
-            return Result.STILL_PENDING;
-        }
-        if (o == PaymentApplyService.Outcome.VERIFY_MISMATCH) {
-            return mismatched(env, t, cfg);
-        }
-        return switch (o) {
-            case SUCCEEDED, ALREADY_APPLIED -> t.status().equals("success") ? Result.CHARGED : Result.FAILED;
-            case FAILED -> Result.FAILED;
-            default -> Result.STILL_PENDING;
+        return switch (runner.run(p.payment(), p.charge())) {
+            case SUCCEEDED -> Result.CHARGED;
+            case FAILED, MISMATCH -> Result.FAILED;
+            case PENDING, HELD -> Result.STILL_PENDING;
         };
     }
 
-    /**
-     * Paystack's verified answer for the first charge disagrees with our row (amount or currency): the payment is flagged (by the apply
-     * path), a STATUS_MISMATCH finding is raised for ops and refund review, and the subscription LEAVES the trial (E5, grace per the
-     * failure policy) so it can neither stay free for ever nor be verified again every round.
-     */
-    private Result mismatched(BillingEnvironment env, Transaction t, BillingSettingsData cfg) {
-        tx.executeWithoutResult(s -> payments.find(env, t.reference()).ifPresent(p -> {
-            findings.raise(env, "STATUS_MISMATCH", p.reference(), "verify-mismatch", p.tenantId(), p.tenantSlug(), p.status(),
-                    p.amountPesewas(), t.status(), t.amountPesewas(), null);
-            Instant now = clock.now();
-            state.submitIfLegal(p.tenantId(), BillingEvent.of(BillingEventType.CHARGE_FAILED, now).withGraceEnabled(FailurePolicy.graceEnabled(cfg))
-                    .withRetryScheduled(false).withGraceEndsAt(FailurePolicy.graceEnd(cfg, now)), BillingActor.SYSTEM, p.reference(),
-                    "first charge verified with a different amount or currency");
-        }));
-        meters.counter("shopfi.billing.charge.verify-mismatch").increment();
-        return Result.FAILED;
-    }
-
-    static Instant addInterval(Instant start, BillingInterval interval) {
+    public static Instant addInterval(Instant start, BillingInterval interval) {
         ZonedDateTime z = start.atZone(ZoneOffset.UTC);
         return (interval == BillingInterval.ANNUAL ? z.plusYears(1) : z.plusMonths(1)).toInstant();
     }
 
     /** Tax in EXCLUSIVE mode is added HALF_UP in integer pesewas (billing.md 6.6); inclusive or no tax: the locked price. */
-    static long withTax(long price, BillingSettingsData cfg) {
+    public static long withTax(long price, BillingSettingsData cfg) {
         Integer bps = cfg.taxRateBps();
         if (bps == null || bps <= 0 || cfg.taxInclusive()) {
             return price;

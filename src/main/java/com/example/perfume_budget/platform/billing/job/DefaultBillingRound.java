@@ -43,6 +43,8 @@ public class DefaultBillingRound implements BillingRound {
     private final DataSource dataSource;
     private final BillingSettingsService settings;
     private final TrialEndService trialEnd;
+    private final RenewalService renewals;
+    private final GraceReminders graceReminders;
     private final TrialReminders reminders;
     private final CardExpiryReminders cardExpiry;
     private final AuthorizationCleanup cleanup;
@@ -52,12 +54,15 @@ public class DefaultBillingRound implements BillingRound {
     private final BillingClock clock;
     private final MeterRegistry meters;
 
-    public DefaultBillingRound(DataSource dataSource, BillingSettingsService settings, TrialEndService trialEnd, TrialReminders reminders, CardExpiryReminders cardExpiry,
+    public DefaultBillingRound(DataSource dataSource, BillingSettingsService settings, TrialEndService trialEnd, RenewalService renewals,
+                               GraceReminders graceReminders, TrialReminders reminders, CardExpiryReminders cardExpiry,
                                AuthorizationCleanup cleanup, CardVerifyRefunds refunds, CardSetupRepository setups, CardStepLimits limits,
                                BillingClock clock, MeterRegistry meters) {
         this.dataSource = dataSource;
         this.settings = settings;
         this.trialEnd = trialEnd;
+        this.renewals = renewals;
+        this.graceReminders = graceReminders;
         this.reminders = reminders;
         this.cardExpiry = cardExpiry;
         this.cleanup = cleanup;
@@ -92,6 +97,9 @@ public class DefaultBillingRound implements BillingRound {
     private Result doRound(Instant now) {
         BillingSettingsData cfg = settings.current();
         int charges = 0;
+        int renewalCharges = 0;
+        int retryCharges = 0;
+        int expiries = 0;
         int reminderRows = 0;
         if (cfg.billingEnabled()) {
             List<Long> due = trialEnd.due(now, cfg.activeEnvironment(), BATCH);
@@ -109,6 +117,20 @@ public class DefaultBillingRound implements BillingRound {
             if (!due.isEmpty()) {
                 meters.summary("shopfi.billing.job.lag", "job", "trial-end").record(due.size());
             }
+            int[] jobs = new int[3]; // renewal charges, retry attempts, grace expiries
+            for (Long id : renewals.dueRenewals(now, cfg.activeEnvironment(), BATCH)) {
+                jobs[0] += count("renewal", () -> renewals.renew(id, now, cfg), RenewalService.Result.CHARGED, RenewalService.Result.FAILED);
+            }
+            for (Long id : renewals.dueRetries(now, cfg.activeEnvironment(), BATCH)) { // retries BEFORE the grace expiry of the same round
+                jobs[1] += count("retry", () -> renewals.retry(id, now, cfg), RenewalService.Result.CHARGED, RenewalService.Result.FAILED);
+            }
+            for (Long id : renewals.dueGraceExpiry(now, BATCH)) {
+                jobs[2] += count("grace-expiry", () -> renewals.expireGrace(id, now, cfg), RenewalService.Result.EXPIRED);
+            }
+            renewalCharges = jobs[0];
+            retryCharges = jobs[1];
+            expiries = jobs[2];
+            step("grace-reminders", () -> graceReminders.schedule(now, cfg, BATCH * 4));
             try {
                 reminderRows = reminders.schedule(now, cfg.activeEnvironment(), cfg, BATCH * 4);
             } catch (RuntimeException e) {
@@ -126,7 +148,23 @@ public class DefaultBillingRound implements BillingRound {
             setups.expireSuccessTokens(now.minus(Duration.ofMinutes(16)));
             return setups.deleteOrphansAndOld(now.minus(Duration.ofDays(7)));
         });
-        return new Result(now, charges, 0, 0, 0, reminderRows, 0);
+        return new Result(now, charges, renewalCharges, retryCharges, expiries, reminderRows, 0);
+    }
+
+    /** Runs one subscription's job; a failure never stops the round. @return 1 when the result is one of {@code counted} */
+    private int count(String job, java.util.function.Supplier<RenewalService.Result> work, RenewalService.Result... counted) {
+        try {
+            RenewalService.Result r = work.get();
+            for (RenewalService.Result c : counted) {
+                if (r == c) {
+                    return 1;
+                }
+            }
+        } catch (RuntimeException e) {
+            meters.counter("shopfi.billing.job.failures", "job", job).increment();
+            log.error("Billing job {} failed for one subscription ({})", job, e.getClass().getSimpleName());
+        }
+        return 0;
     }
 
     private void step(String name, java.util.function.IntSupplier work) {

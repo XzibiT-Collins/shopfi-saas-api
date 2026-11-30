@@ -124,7 +124,9 @@ public class PriceChangeService {
                 CatalogPlan target = catalog.find(s.pendingPlanId()).orElseThrow();
                 BillingInterval interval = s.pendingInterval();
                 long lock = target.price(interval);
-                state.submitAs(tenantId, BillingEvent.of(BillingEventType.PLAN_CHANGED, renewalAt).withPlan(target.id(), interval).withLockedPrice(lock),
+                // a new interval starts a new period grid at the renewal instant (6.2); the same interval keeps the anchor (no drift)
+                state.submitAs(tenantId, BillingEvent.of(BillingEventType.PLAN_CHANGED, renewalAt).withPlan(target.id(), interval).withLockedPrice(lock)
+                                .withAnchorAt(interval != s.interval() ? renewalAt : null),
                         actor, null, "scheduled change applied at the renewal", "PLAN_CHANGE_APPLIED");
                 Map<String, String> mail = new LinkedHashMap<>(vars.shop(tenantId));
                 mail.put("planName", target.name());

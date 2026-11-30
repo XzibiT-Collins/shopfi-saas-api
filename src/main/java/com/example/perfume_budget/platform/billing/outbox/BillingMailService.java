@@ -56,6 +56,10 @@ public class BillingMailService {
             case "INVOICE_AVAILABLE" -> (documentLabel(documentType)) + (number == null || number.isBlank() ? " available" : " " + number + " available");
             case "PAYMENT_SUCCEEDED" -> "Payment received";
             case "PAYMENT_FAILED" -> "Payment failed";
+            case "RETRY_SCHEDULED" -> "Payment failed again - we will retry";
+            case "GRACE_REMINDER" -> "Reminder: your payment is overdue";
+            case "GRACE_ENDING" -> "Your grace period ends soon";
+            case "SUBSCRIPTION_ENDED" -> "Your subscription has ended";
             case "ACCESS_RESTRICTED" -> "Your plan is now read-only";
             case "ACCESS_RESTORED" -> "Access restored";
             case "TRIAL_REMINDER" -> "Your free trial ends soon";

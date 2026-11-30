@@ -227,6 +227,12 @@ public final class FakePaystackServer implements AutoCloseable {
         return chargeCounts.getOrDefault(reference, 0);
     }
 
+    /** True when the fake holds a SUCCESSFUL transaction for the reference: money was really taken (BILL-04 interleaving proof). */
+    public boolean tookMoney(String reference) {
+        Tx t = byReference.get(reference);
+        return t != null && "success".equals(t.status);
+    }
+
     public int totalChargesCreated() {
         return chargeCounts.values().stream().mapToInt(Integer::intValue).sum();
     }

@@ -90,6 +90,11 @@ public final class MemberViews {
                 return this;
             }
 
+            public Builder nextRetryAt(Instant v) {
+                nextRetryAt = v;
+                return this;
+            }
+
             public Builder amount(long v) {
                 amountPesewas = v;
                 return this;
@@ -197,6 +202,12 @@ public final class MemberViews {
     }
 
     public record ChangeResult(String outcome, String classification, PaymentView payment, BillingSummary summary) {
+    }
+
+    public record RetryPaymentResult(PaymentView payment, BillingSummary summary) {
+    }
+
+    public record SubscribeResult(String outcome, PaymentView payment, BillingSummary summary) {
     }
 
     public record CancelResult(Instant cancelEffectiveAt, BillingSummary summary) {

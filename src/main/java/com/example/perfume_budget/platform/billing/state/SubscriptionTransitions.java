@@ -4,6 +4,7 @@ import com.example.perfume_budget.entitlement.AccessState;
 
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -20,8 +21,39 @@ public final class SubscriptionTransitions {
     private SubscriptionTransitions() {
     }
 
-    /** {@code from} is null for "none" (E1 only). */
+    /**
+     * {@code from} is null for "none" (E1 only). After the table row is applied, the BILL-04 extras follow one rule each: the grace
+     * start and the retry schedule snapshot exist exactly while the subscription is PAST_DUE (set by the event that enters it, cleared
+     * by every event that leaves it or ends the retries), and the period anchor is set by the events that start a billed term.
+     */
     public static SubState apply(SubState from, BillingEvent e) {
+        SubState r = applyRaw(from, e);
+        Instant anchor = r.anchorAt();
+        BillingEventType t = e.type();
+        if (t == BillingEventType.TRIAL_CHARGE_SUCCEEDED || t == BillingEventType.RESUBSCRIBED
+                || (t == BillingEventType.COMPLIMENTARY_ENDED && e.hasCard())) {
+            anchor = e.anchorAt() != null ? e.anchorAt() : (e.periodStart() != null ? e.periodStart() : anchor);
+        } else if (e.anchorAt() != null) {
+            anchor = e.anchorAt();
+        }
+        if (anchor == null && e.periodStart() != null && r.lifecycle() == LifecycleStatus.ACTIVE) {
+            anchor = e.periodStart(); // a subscription from before the anchor existed: the paid period it is billed from
+        }
+        Instant started = r.graceStartedAt();
+        List<Instant> schedule = r.retrySchedule();
+        if (r.lifecycle() != LifecycleStatus.PAST_DUE) {
+            started = null;
+            schedule = List.of();
+        } else if (from.lifecycle() != LifecycleStatus.PAST_DUE) {
+            started = e.now();
+            schedule = e.retrySchedule();
+        } else if (t == BillingEventType.GRACE_EXPIRED) {
+            schedule = List.of();
+        }
+        return r.withExtras(anchor, started, schedule);
+    }
+
+    private static SubState applyRaw(SubState from, BillingEvent e) {
         BillingEventType t = e.type();
         if (from == null) {
             if (t != BillingEventType.TRIAL_STARTED) {
@@ -54,9 +86,10 @@ public final class SubscriptionTransitions {
                         .withReason("CHARGE_FAILED").withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(),
                                 e.graceEndsAt() != null ? e.graceEndsAt() : from.graceEndsAt(), e.nextBillingAt() != null ? e.nextBillingAt() : from.nextBillingAt());
             }
-            case RETRY_FAILED: // E6
-                require(l == LifecycleStatus.PAST_DUE && from.access() == AccessState.GRACE, t, from);
-                return from.with(LifecycleStatus.PAST_DUE, e.retryScheduled() ? PaymentStatus.RETRYING : PaymentStatus.FAILED, AccessState.GRACE)
+            case RETRY_FAILED: // E6 (BILL-04: also the failed attempt a member started after the grace ended; the access stays as it is)
+                require(l == LifecycleStatus.PAST_DUE, t, from);
+                return from.with(LifecycleStatus.PAST_DUE, e.retryScheduled() && from.access() == AccessState.GRACE ? PaymentStatus.RETRYING
+                                : PaymentStatus.FAILED, from.access())
                         .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), from.graceEndsAt(),
                                 e.nextBillingAt() != null ? e.nextBillingAt() : from.nextBillingAt());
             case GRACE_EXPIRED: // E7
@@ -67,7 +100,17 @@ public final class SubscriptionTransitions {
                 return from.with(LifecycleStatus.PAST_DUE, PaymentStatus.FAILED, AccessState.READ_ONLY);
             case PAYMENT_SETTLED: // E8
                 require(l == LifecycleStatus.PAST_DUE, t, from);
-                return adopt(from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted).withReason(null), e, null);
+            {
+                SubState settled = adopt(from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, fullOrRestricted).withReason(null), e, null);
+                if (from.mode() == BillingMode.MANUAL && e.environment() != null) { // a NO_CARD grace paid by a card added during it (8.7)
+                    settled = settled.withFlags(settled.cancelAtPeriodEnd(), settled.complimentary(), settled.manualRestriction(), BillingMode.PAYSTACK)
+                            .withEnvironment(e.environment());
+                    if (e.lockedPricePesewas() != null) {
+                        settled = settled.withPlan(settled.planId(), settled.interval(), e.lockedPricePesewas());
+                    }
+                }
+                return settled;
+            }
             case CANCEL_REQUESTED: // E9
                 require(LIVE.contains(l), t, from);
                 return from.withFlags(true, from.complimentary(), from.manualRestriction(), from.mode()).withoutPendingChange(); // 7.4: clears a pending change
@@ -82,10 +125,17 @@ public final class SubscriptionTransitions {
                 return ended(from, LifecycleStatus.EXPIRED);
             case RESUBSCRIBED: // E13
                 require(l.ended() || (l == LifecycleStatus.ACTIVE && from.mode() == BillingMode.MANUAL), t, from);
-                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL)
+            {
+                SubState r = from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL)
                         .withFlags(false, false, false, BillingMode.PAYSTACK).withoutPendingChange().withReason(null)
                         .withComplimentaryUntil(null)
                         .withDates(e.periodStart(), e.periodEnd(), from.trialEndsAt(), null, e.nextBillingAt());
+                if (e.planId() != null) { // the plan, interval and price the new-subscription charge snapshotted (7.5)
+                    r = r.withPlan(e.planId(), e.interval() != null ? e.interval() : from.interval(),
+                            e.lockedPricePesewas() != null ? e.lockedPricePesewas() : from.lockedPricePesewas());
+                }
+                return e.environment() != null ? r.withEnvironment(e.environment()) : r;
+            }
             case PLAN_CHANGED: // E14
                 require(l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE || (l == LifecycleStatus.PAST_DUE && e.viaAdmin()), t, from);
                 return e.planId() == null ? from : from.withPlan(e.planId(), e.interval() == null ? from.interval() : e.interval(),
@@ -181,7 +231,7 @@ public final class SubscriptionTransitions {
         return new SubState(tenantId, e.planId(), e.interval() == null ? BillingInterval.MONTHLY : e.interval(), LifecycleStatus.TRIALING,
                 false, false, null, PaymentStatus.CURRENT, AccessState.FULL, BillingMode.PAYSTACK, false, null, e.environment(),
                 e.periodStart(), e.periodEnd(), e.trialEndsAt(), e.lockedPricePesewas(), null, null, null, 0, null,
-                e.nextBillingAt(), null, 0);
+                e.nextBillingAt(), null, null, null, List.of(), 0);
     }
 
     /** Access after E15 RESTORE: the lifecycle and grace rules decide (a billing restriction after grace stays). */

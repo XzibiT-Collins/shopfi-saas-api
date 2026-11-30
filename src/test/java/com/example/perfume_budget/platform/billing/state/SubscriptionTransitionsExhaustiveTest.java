@@ -129,8 +129,10 @@ class SubscriptionTransitionsExhaustiveTest {
             case TRIAL_CHARGE_SUCCEEDED, RENEWAL_SUCCEEDED, CHARGE_STARTED, CHARGE_FAILED, PAYMENT_SETTLED, CANCEL_REQUESTED,
                  CANCEL_EFFECTIVE, ACCESS_RESTRICTED_MANUAL, ACCESS_RESTORED_MANUAL, TRIAL_EXTENDED:
                 return doc.get(t).from().contains(l);
-            case RETRY_FAILED, GRACE_EXPIRED:
+            case GRACE_EXPIRED:
                 return doc.get(t).from().contains(l) && s.access() == AccessState.GRACE;
+            case RETRY_FAILED: // BILL-04: also the failed attempt a member started after the grace ended (access stays as it is)
+                return doc.get(t).from().contains(l);
             case CANCEL_REVERSED: // "as E9 with the flag set"
                 return doc.get(BillingEventType.CANCEL_REQUESTED).from().contains(l) && s.cancelAtPeriodEnd();
             case TERM_ENDED:
@@ -238,8 +240,8 @@ class SubscriptionTransitionsExhaustiveTest {
             }
             case RETRY_FAILED -> {
                 assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.PAST_DUE);
-                assertThat(r.payment()).isEqualTo(e.retryScheduled() ? PaymentStatus.RETRYING : PaymentStatus.FAILED);
-                assertThat(r.access()).isEqualTo(AccessState.GRACE);
+                assertThat(r.payment()).isEqualTo(e.retryScheduled() && s.access() == AccessState.GRACE ? PaymentStatus.RETRYING : PaymentStatus.FAILED);
+                assertThat(r.access()).isEqualTo(s.access());
             }
             case GRACE_EXPIRED -> {
                 assertThat(r.access()).isEqualTo(AccessState.READ_ONLY);
@@ -465,7 +467,7 @@ class SubscriptionTransitionsExhaustiveTest {
         assertThat(r.graceEndsAt()).as(ctx + " graceEndsAt").isEqualTo(expGrace);
         assertThat(r.complimentaryUntil()).as(ctx + " complimentaryUntil").isEqualTo(expUntil);
         // columns no transition may touch
-        boolean e14 = t == BillingEventType.PLAN_CHANGED && e.planId() != null;
+        boolean e14 = (t == BillingEventType.PLAN_CHANGED || t == BillingEventType.RESUBSCRIBED) && e.planId() != null; // E13 takes the plan of the new subscription (BILL-04, 7.5)
         assertThat(r.planId()).as(ctx + " planId (only E14 moves it)").isEqualTo(e14 ? e.planId() : s.planId());
         assertThat(r.interval()).as(ctx + " interval").isEqualTo(e14 && e.interval() != null ? e.interval() : s.interval());
         assertThat(r.lockedPricePesewas()).as(ctx + " locked price").isEqualTo(e14 && e.lockedPricePesewas() != null ? e.lockedPricePesewas() : s.lockedPricePesewas());

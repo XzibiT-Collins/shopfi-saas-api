@@ -212,7 +212,7 @@ public class SubscriptionStateService {
         SubState s = new SubState(tenantId, ((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY, l, false, false, null,
                 PaymentStatus.NONE, l == LifecycleStatus.CANCELED ? AccessState.READ_ONLY : AccessState.FULL, BillingMode.MANUAL, false,
                 null, null, null, null, trial == null ? null : ((java.sql.Timestamp) trial).toInstant(), null, null, null, null, 0,
-                null, null, null, 0);
+                null, null, null, null, null, java.util.List.of(), 0);
         repository.insert(s);
         return s;
     }
@@ -256,7 +256,8 @@ public class SubscriptionStateService {
         return new SubState(s.tenantId(), s.planId(), s.interval(), s.lifecycle(), s.cancelAtPeriodEnd(), s.complimentary(),
                 s.complimentaryUntil(), s.payment(), s.access(), s.mode(), s.manualRestriction(), s.pastDueReason(), s.environment(),
                 s.periodStart(), s.periodEnd(), s.trialEndsAt(), s.lockedPricePesewas(), s.pendingPlanId(), s.pendingInterval(),
-                s.pendingEffectiveAt(), s.changeSequence(), s.graceEndsAt(), s.nextBillingAt(), s.authorizationReference(), version);
+                s.pendingEffectiveAt(), s.changeSequence(), s.graceEndsAt(), s.nextBillingAt(), s.authorizationReference(), s.anchorAt(),
+                s.graceStartedAt(), s.retrySchedule(), version);
     }
 
     private static Map<String, Object> comparable(SubState s) {
@@ -286,6 +287,9 @@ public class SubscriptionStateService {
         m.put("pendingInterval", s.pendingInterval() == null ? null : s.pendingInterval().name());
         m.put("pendingEffectiveAt", str(s.pendingEffectiveAt()));
         m.put("changeSequence", s.changeSequence());
+        m.put("graceStartedAt", str(s.graceStartedAt()));
+        m.put("retrySchedule", s.retrySchedule().stream().map(Instant::toString).toList());
+        m.put("anchorAt", str(s.anchorAt()));
         return m;
     }
 
