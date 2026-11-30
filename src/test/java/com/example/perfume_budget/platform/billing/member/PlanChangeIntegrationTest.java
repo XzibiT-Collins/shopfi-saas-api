@@ -296,7 +296,7 @@ class PlanChangeIntegrationTest extends AbstractMemberBillingIntegrationTest {
     @org.springframework.beans.factory.annotation.Autowired com.example.perfume_budget.platform.billing.recon.ReconciliationService recon;
 
     private void reconcile() {
-        recon.execute(recon.start(com.example.perfume_budget.platform.billing.BillingEnvironment.TEST, false, "test"));
+        recon.execute(recon.start(com.example.perfume_budget.platform.billing.BillingEnvironment.TEST, false, "MANUAL"));
     }
 
     private void createdAt(String reference, Instant at) {
