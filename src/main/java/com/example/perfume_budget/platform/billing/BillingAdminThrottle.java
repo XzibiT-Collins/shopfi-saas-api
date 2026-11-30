@@ -20,6 +20,7 @@ public class BillingAdminThrottle {
     private final TokenBucketRateLimiter write;
     private final TokenBucketRateLimiter reconcileRun;
     private final TokenBucketRateLimiter action;
+    private final TokenBucketRateLimiter documentResend;
 
     public BillingAdminThrottle(
             @Value("${billing.rate.platform-verify-credentials.capacity:5}") int verifyCapacity,
@@ -29,7 +30,10 @@ public class BillingAdminThrottle {
             @Value("${billing.rate.platform-reconcile-run.capacity:2}") int runCapacity,
             @Value("${billing.rate.platform-reconcile-run.period-seconds:600}") int runPeriod,
             @Value("${billing.rate.platform-action.capacity:30}") int actionCapacity,
-            @Value("${billing.rate.platform-action.period-seconds:600}") int actionPeriod) {
+            @Value("${billing.rate.platform-action.period-seconds:600}") int actionPeriod,
+            @Value("${billing.rate.admin-document-resend.capacity:5}") int resendCapacity,
+            @Value("${billing.rate.admin-document-resend.period-seconds:3600}") int resendPeriod) {
+        this.documentResend = new TokenBucketRateLimiter(Math.max(1, resendCapacity), Duration.ofSeconds(Math.max(1, resendPeriod)));
         this.reconcileRun = new TokenBucketRateLimiter(Math.max(1, runCapacity), Duration.ofSeconds(Math.max(1, runPeriod)));
         this.action = new TokenBucketRateLimiter(Math.max(1, actionCapacity), Duration.ofSeconds(Math.max(1, actionPeriod)));
         this.verify = new TokenBucketRateLimiter(Math.max(1, verifyCapacity), Duration.ofSeconds(Math.max(1, verifyPeriod)));
@@ -50,6 +54,14 @@ public class BillingAdminThrottle {
         take(action, actor);
     }
 
+    /** billing.md 18 {@code admin-document-resend}: 5 per 3600 s per TENANT (the member's resend of an invoice e-mail). */
+    public void documentResend(long tenantId) {
+        long wait = documentResend.tryAcquire("tenant:" + tenantId);
+        if (wait > 0) {
+            throw new RateLimitExceededException("Too many requests. Please try again later.", wait);
+        }
+    }
+
     public void write(PlatformPrincipal actor) {
         take(write, actor);
     }
@@ -67,5 +79,6 @@ public class BillingAdminThrottle {
         write.reset();
         reconcileRun.reset();
         action.reset();
+        documentResend.reset();
     }
 }

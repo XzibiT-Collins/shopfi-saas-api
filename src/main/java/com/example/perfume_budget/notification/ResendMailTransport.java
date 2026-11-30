@@ -47,7 +47,10 @@ public class ResendMailTransport implements MailTransport {
                 formatSender(),
                 List.of(message.to()),
                 message.subject(),
-                message.html()
+                message.html(),
+                message.attachments().stream()
+                        .map(a -> new ResendAttachment(a.filename(), java.util.Base64.getEncoder().encodeToString(a.content())))
+                        .toList()
         );
 
         ResponseEntity<ResendSendEmailResponse> response = restTemplate.exchange(
@@ -83,8 +86,13 @@ public class ResendMailTransport implements MailTransport {
             String from,
             List<String> to,
             String subject,
-            String html
+            String html,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+            List<ResendAttachment> attachments
     ) {
+    }
+
+    private record ResendAttachment(String filename, String content) {
     }
 
     private record ResendSendEmailResponse(String id) {

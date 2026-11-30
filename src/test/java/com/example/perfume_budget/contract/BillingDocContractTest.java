@@ -152,7 +152,7 @@ class BillingDocContractTest extends AbstractBillingIntegrationTest {
     void everyInvalidSettingsExampleIsRejectedWith400_andNothingIsWritten() throws Exception {
         in2026();
         long audit = settingsAuditRows();
-        for (String name : List.of("settings-invalid-grace-days", "settings-invalid-duplicate-retry-days", "settings-invalid-number-format",
+        for (String name : List.of("settings-invalid-grace-days", "settings-invalid-duplicate-retry-days", "settings-invalid-number-format", "settings-invalid-number-format-no-year",
                 "settings-invalid-tax-rate", "settings-invalid-verification-amount")) {
             MockHttpServletResponse r = asAdmin(put(SETTINGS).contentType("application/json"), req(name));
             assertThat(r.getStatus()).as(name + ": " + r.getContentAsString()).isEqualTo(docs.get(name).status());

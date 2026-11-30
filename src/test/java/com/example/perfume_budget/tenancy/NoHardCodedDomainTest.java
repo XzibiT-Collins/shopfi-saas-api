@@ -38,7 +38,7 @@ class NoHardCodedDomainTest {
             try (Stream<Path> files = Files.walk(p)) {
                 for (Path f : files.filter(Files::isRegularFile).toList()) {
                     String name = f.getFileName().toString();
-                    if (name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".ico") || name.endsWith(".class")) {
+                    if (name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".ico") || name.endsWith(".ttf") || name.endsWith(".class")) {
                         continue;
                     }
                     String text = Files.readString(f, StandardCharsets.UTF_8);

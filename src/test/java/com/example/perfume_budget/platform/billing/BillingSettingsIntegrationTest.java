@@ -190,7 +190,7 @@ class BillingSettingsIntegrationTest extends AbstractBillingIntegrationTest {
                 "cardVerificationAmountPesewas", "invoiceNumberFormat", "businessName", "businessEmail");
         assertThat(j.at("/data/graceDays").asText()).isEqualTo("must be between 0 and 60");
         assertThat(j.at("/data/taxRateBps").asText()).isEqualTo("must be between 0 and 10000");
-        assertThat(j.at("/data/invoiceNumberFormat").asText()).isEqualTo("must contain {NNNNNN} and only letters, digits and - / _ . { }");
+        assertThat(j.at("/data/invoiceNumberFormat").asText()).isEqualTo("must contain {YYYY} and {NNNNNN} and only letters, digits and - / _ . { }");
         assertThat(scalar("SELECT version FROM master.billing_settings")).isZero();
         assertThat(settingsAuditRows()).isEqualTo(audit);
     }
