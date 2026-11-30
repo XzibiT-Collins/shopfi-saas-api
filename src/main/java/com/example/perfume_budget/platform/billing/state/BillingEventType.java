@@ -20,7 +20,9 @@ public enum BillingEventType {
      * change cleared), {@code PENDING_CHANGE_SET} / {@code PENDING_CHANGE_CLEARED} record and clear the ONE pending change.
      */
     UPGRADE_CHARGE_STARTED("BILL03"), CHARGE_RELEASED("BILL03"), UPGRADE_APPLIED("BILL03"), PENDING_CHANGE_SET("BILL03"),
-    PENDING_CHANGE_CLEARED("BILL03");
+    PENDING_CHANGE_CLEARED("BILL03"),
+    /** BILL-06 (billing.md 7.11): the admin {@code ACTIVATE} action (not a row of the E1..E20 table): MANUAL, open-ended or a fixed term. */
+    ADMIN_ACTIVATED("BILL06");
 
     private final String tableId;
 

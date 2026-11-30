@@ -75,6 +75,9 @@ public class BillingMailService {
             case "PRICE_CHANGE_NOTICE" -> "Your plan price is changing";
             case "CARD_EXPIRING" -> "Your payment card expires soon";
             case "CARD_UPDATED" -> "Your payment card was updated";
+            case "REFUND_ISSUED" -> "Your refund was issued";
+            case "COMPLIMENTARY_STARTED" -> "Your complimentary plan has started";
+            case "COMPLIMENTARY_ENDED" -> "Your complimentary plan has ended";
             default -> "Subscription update (" + kind.toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ")";
         };
         return shopName == null || shopName.isBlank() ? base : base + " - " + shopName;

@@ -53,11 +53,14 @@ public class DefaultBillingRound implements BillingRound {
     private final CardStepLimits limits;
     private final BillingClock clock;
     private final MeterRegistry meters;
+    private final com.example.perfume_budget.platform.billing.console.ComplimentaryService terms;
 
     public DefaultBillingRound(DataSource dataSource, BillingSettingsService settings, TrialEndService trialEnd, RenewalService renewals,
                                GraceReminders graceReminders, TrialReminders reminders, CardExpiryReminders cardExpiry,
                                AuthorizationCleanup cleanup, CardVerifyRefunds refunds, CardSetupRepository setups, CardStepLimits limits,
-                               BillingClock clock, MeterRegistry meters) {
+                               BillingClock clock, MeterRegistry meters,
+                               com.example.perfume_budget.platform.billing.console.ComplimentaryService terms) {
+        this.terms = terms;
         this.dataSource = dataSource;
         this.settings = settings;
         this.trialEnd = trialEnd;
@@ -101,6 +104,10 @@ public class DefaultBillingRound implements BillingRound {
         int retryCharges = 0;
         int expiries = 0;
         int reminderRows = 0;
+        // the timed ends the console set (billing.md 7.9, 7.11): admin decisions, not billing-engine charges, so they run with billing off too;
+        // BEFORE the charges, so a complimentary plan that just ended with a card is renewed in this very round
+        step("complimentary-end", () -> terms.endDueComplimentary(now, BATCH));
+        step("manual-term-end", () -> terms.endDueManualTerms(now, BATCH));
         if (cfg.billingEnabled()) {
             List<Long> due = trialEnd.due(now, cfg.activeEnvironment(), BATCH);
             for (Long id : due) {

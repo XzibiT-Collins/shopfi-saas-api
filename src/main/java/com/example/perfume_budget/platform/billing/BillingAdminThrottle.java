@@ -21,6 +21,7 @@ public class BillingAdminThrottle {
     private final TokenBucketRateLimiter reconcileRun;
     private final TokenBucketRateLimiter action;
     private final TokenBucketRateLimiter documentResend;
+    private final TokenBucketRateLimiter refund;
 
     public BillingAdminThrottle(
             @Value("${billing.rate.platform-verify-credentials.capacity:5}") int verifyCapacity,
@@ -32,7 +33,10 @@ public class BillingAdminThrottle {
             @Value("${billing.rate.platform-action.capacity:30}") int actionCapacity,
             @Value("${billing.rate.platform-action.period-seconds:600}") int actionPeriod,
             @Value("${billing.rate.admin-document-resend.capacity:5}") int resendCapacity,
-            @Value("${billing.rate.admin-document-resend.period-seconds:3600}") int resendPeriod) {
+            @Value("${billing.rate.admin-document-resend.period-seconds:3600}") int resendPeriod,
+            @Value("${billing.rate.platform-refund.capacity:10}") int refundCapacity,
+            @Value("${billing.rate.platform-refund.period-seconds:600}") int refundPeriod) {
+        this.refund = new TokenBucketRateLimiter(Math.max(1, refundCapacity), Duration.ofSeconds(Math.max(1, refundPeriod)));
         this.documentResend = new TokenBucketRateLimiter(Math.max(1, resendCapacity), Duration.ofSeconds(Math.max(1, resendPeriod)));
         this.reconcileRun = new TokenBucketRateLimiter(Math.max(1, runCapacity), Duration.ofSeconds(Math.max(1, runPeriod)));
         this.action = new TokenBucketRateLimiter(Math.max(1, actionCapacity), Duration.ofSeconds(Math.max(1, actionPeriod)));
@@ -62,6 +66,11 @@ public class BillingAdminThrottle {
         }
     }
 
+    /** billing.md 18 {@code platform-refund}: 10 per 600 s per platform admin (a refund moves money). */
+    public void refund(PlatformPrincipal actor) {
+        take(refund, actor);
+    }
+
     public void write(PlatformPrincipal actor) {
         take(write, actor);
     }
@@ -80,5 +89,6 @@ public class BillingAdminThrottle {
         reconcileRun.reset();
         action.reset();
         documentResend.reset();
+        refund.reset();
     }
 }

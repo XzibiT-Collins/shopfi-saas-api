@@ -162,7 +162,7 @@ public class MemberSummaryService {
         return i == null ? null : i.truncatedTo(ChronoUnit.SECONDS);
     }
 
-    static Card card(AuthorizationStore.CardView c, Instant now) {
+    public static Card card(AuthorizationStore.CardView c, Instant now) {
         YearMonth nowYm = YearMonth.from(now.atZone(ZoneOffset.UTC));
         YearMonth exp = YearMonth.of(Math.max(c.expYear(), 2000), Math.min(Math.max(c.expMonth(), 1), 12));
         boolean soon = !exp.isAfter(nowYm.plusMonths(1)); // this month, next month, or already past
@@ -170,7 +170,7 @@ public class MemberSummaryService {
     }
 
     /** billing.md 9.1: the trial end while TRIALING, the period end while ACTIVE, the grace end while PAST_DUE. */
-    static Instant cancelEffectiveAt(SubState s) {
+    public static Instant cancelEffectiveAt(SubState s) {
         if (!s.cancelAtPeriodEnd()) {
             return null;
         }
@@ -225,7 +225,7 @@ public class MemberSummaryService {
         return pendingView(s);
     }
 
-    PendingChange pendingView(SubState s) {
+    public PendingChange pendingView(SubState s) {
         CatalogPlan p = catalog.find(s.pendingPlanId()).orElseThrow(() -> new IllegalStateException("the pending plan does not exist"));
         String kind = s.pendingPlanId() == s.planId() ? "INTERVAL_CHANGE" : "DOWNGRADE";
         return new PendingChange(kind, p.id(), p.code(), p.name(), s.pendingInterval().name(), sec(s.pendingEffectiveAt()), p.price(s.pendingInterval()));

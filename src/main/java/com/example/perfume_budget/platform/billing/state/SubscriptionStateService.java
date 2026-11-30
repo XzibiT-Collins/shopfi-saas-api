@@ -35,13 +35,16 @@ public class SubscriptionStateService {
     private final BillingAuditService audit;
     private final ApplicationEventPublisher events;
     private final com.example.perfume_budget.platform.billing.settings.BillingHealthService health;
+    private final com.example.perfume_budget.platform.billing.BillingClock clock;
     @PersistenceContext
     private EntityManager em;
 
     public SubscriptionStateService(SubscriptionRepository repository, JdbcTemplate jdbc, BillingAuditService audit,
                                     ApplicationEventPublisher events,
-                                    com.example.perfume_budget.platform.billing.settings.BillingHealthService health) {
+                                    com.example.perfume_budget.platform.billing.settings.BillingHealthService health,
+                                    com.example.perfume_budget.platform.billing.BillingClock clock) {
         this.health = health;
+        this.clock = clock;
         this.repository = repository;
         this.jdbc = jdbc;
         this.audit = audit;
@@ -65,7 +68,7 @@ public class SubscriptionStateService {
         if (!broken.isEmpty()) {
             throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
         }
-        return persist(before, next, event.type(), actor, reference, reason, auditAction(event.type()));
+        return persist(before, next, event.type(), actor, reference, reason, auditAction(event.type()), event.now());
     }
 
     /** As {@link #submit} with the audit action of the CALLER's flow (for example {@code PLAN_CHANGE_APPLIED} for a scheduled change). */
@@ -77,7 +80,26 @@ public class SubscriptionStateService {
         if (!broken.isEmpty()) {
             throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
         }
-        return persist(before, next, event.type(), actor, reference, reason, auditAction);
+        return persist(before, next, event.type(), actor, reference, reason, auditAction, event.now());
+    }
+
+    /**
+     * BILL-06: an ADMIN event applied to the version the console loaded. The row is locked first, so a stale {@code expectedVersion}
+     * is {@code 409 SUBSCRIPTION_VERSION_CONFLICT} and nothing is written; a tenant without a row gets its MANUAL row (version 0).
+     */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public Applied submitChecked(long tenantId, int expectedVersion, BillingEvent event, BillingActor actor, String reference,
+                                 String reason, String auditAction) {
+        SubState before = lockOrCreateManual(tenantId);
+        if (before.version() != expectedVersion) {
+            throw com.example.perfume_budget.platform.billing.BillingErrors.subscriptionVersionConflict(expectedVersion, before.version());
+        }
+        SubState next = SubscriptionTransitions.apply(before, event);
+        List<String> broken = StateInvariants.violations(next);
+        if (!broken.isEmpty()) {
+            throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
+        }
+        return persist(before, next, event.type(), actor, reference, reason, auditAction == null ? auditAction(event.type()) : auditAction, event.now());
     }
 
     /**
@@ -112,7 +134,7 @@ public class SubscriptionStateService {
         }
         SubState next = SubscriptionTransitions.trialStarted(tenantId, event);
         repository.insert(next);
-        return persist(null, next, BillingEventType.TRIAL_STARTED, actor, null, null, "SUBSCRIPTION_CREATED");
+        return persist(null, next, BillingEventType.TRIAL_STARTED, actor, null, null, "SUBSCRIPTION_CREATED", event.now());
     }
 
     /**
@@ -144,7 +166,7 @@ public class SubscriptionStateService {
         if (trialEndsAt != null && type != BillingEventType.BRIDGE_TRIAL_SET && !Objects.equals(trialEndsAt, cur.trialEndsAt())) {
             cur = cur.withDates(cur.periodStart(), cur.periodEnd(), trialEndsAt, cur.graceEndsAt(), cur.nextBillingAt());
         }
-        return persist(before, cur, type == null ? BillingEventType.PLAN_CHANGED : type, actor, null, reason, "MANUAL_STATUS_BRIDGE");
+        return persist(before, cur, type == null ? BillingEventType.PLAN_CHANGED : type, actor, null, reason, "MANUAL_STATUS_BRIDGE", now);
     }
 
     /**
@@ -162,7 +184,7 @@ public class SubscriptionStateService {
         }
         SubState next = before.withDates(before.periodStart(), before.periodEnd(), set.get(0).toInstant(), before.graceEndsAt(),
                 before.nextBillingAt());
-        persist(before, next, BillingEventType.TRIAL_EXTENDED, BillingActor.SYSTEM, null, "trial clock started", "TRIAL_STARTED");
+        persist(before, next, BillingEventType.TRIAL_EXTENDED, BillingActor.SYSTEM, null, "trial clock started", "TRIAL_STARTED", clock.now());
     }
 
     /** The five billing keys of the platform tenant summary for a page of tenants (one query); tenants without a row are absent. */
@@ -218,7 +240,7 @@ public class SubscriptionStateService {
     }
 
     private Applied persist(SubState before, SubState next, BillingEventType type, BillingActor actor, String reference,
-                            String reason, String action) {
+                            String reason, String action, Instant at) {
         boolean changed = before == null || !comparable(before).equals(comparable(next));
         if (!changed) {
             return new Applied(before, before, false);
@@ -235,6 +257,10 @@ public class SubscriptionStateService {
         Map<String, Object> a = diff(before, next, false);
         String slug = jdbc.queryForObject("SELECT slug FROM master.tenants WHERE id = ?", String.class, next.tenantId());
         audit.write(actor, next.tenantId(), slug, action, reference, reason, b, a);
+        // the console timeline (11.2): both full states and the event code, insert-only, same transaction
+        jdbc.update("INSERT INTO master.billing_subscription_transitions (tenant_id, at, event, from_state, to_state, actor_type, reference) "
+                        + "VALUES (?,?,?,?::jsonb,?::jsonb,?,?)", next.tenantId(), java.sql.Timestamp.from(at == null ? clock.now() : at),
+                type.name(), before == null ? null : stateJson(before), stateJson(next), actor.type(), reference);
         if (before == null || before.mode() != next.mode()) {
             health.refresh(actor); // a subscription entering or leaving PAYSTACK mode can start or end a BILLING_DISABLED pause
         }
@@ -293,6 +319,13 @@ public class SubscriptionStateService {
         return m;
     }
 
+    /** The five state fields of the contract's {@code BillingState} (billing.md 3), nothing else. */
+    static String stateJson(SubState s) {
+        return "{\"lifecycleStatus\":\"" + s.lifecycle().name() + "\",\"cancelAtPeriodEnd\":" + s.cancelAtPeriodEnd()
+                + ",\"complimentary\":" + s.complimentary() + ",\"paymentStatus\":\"" + s.payment().name()
+                + "\",\"accessState\":\"" + s.access().name() + "\"}";
+    }
+
     private static String str(Instant i) {
         return i == null ? null : i.toString();
     }
@@ -339,6 +372,7 @@ public class SubscriptionStateService {
             case UPGRADE_APPLIED -> "PLAN_UPGRADED";
             case PENDING_CHANGE_SET -> "DOWNGRADE_SCHEDULED";
             case PENDING_CHANGE_CLEARED -> "PENDING_CHANGE_CLEARED";
+            case ADMIN_ACTIVATED -> "ADMIN_ACTIVATED";
         };
     }
 }

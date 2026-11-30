@@ -83,6 +83,26 @@ public final class BillingErrors {
         return new ApiCodeException(HttpStatus.CONFLICT, "PAYMENT_PENDING", "A payment is already being processed. Try again in a moment.", extra);
     }
 
+    /**
+     * 409 PAYMENT_PENDING with {@code reason: PAYMENT_UNDER_REVIEW} (billing.md 17.3): the payment that holds the one in-flight slot is
+     * FLAGGED (a verified mismatch). Nothing retries, re-sends or re-verifies it; the platform resolves it in the console (11.10), so a
+     * client must not poll for it.
+     */
+    public static ApiCodeException paymentUnderReview(Long paymentId) {
+        java.util.Map<String, Object> extra = new java.util.LinkedHashMap<>();
+        if (paymentId != null) {
+            extra.put("paymentId", paymentId);
+        }
+        extra.put("reason", "PAYMENT_UNDER_REVIEW");
+        return new ApiCodeException(HttpStatus.CONFLICT, "PAYMENT_PENDING", "A payment is under review. We will contact you if anything is needed.", extra);
+    }
+
+    /** {@link #paymentPending} or, when the in-flight payment is flagged, {@link #paymentUnderReview}. */
+    public static ApiCodeException paymentPending(Long paymentId, com.example.perfume_budget.platform.billing.ledger.BillingPaymentRepository payments) {
+        boolean flagged = paymentId != null && payments.findById(paymentId).map(com.example.perfume_budget.platform.billing.ledger.Payment::flagged).orElse(false);
+        return flagged ? paymentUnderReview(paymentId) : paymentPending(paymentId);
+    }
+
     /** 409 CHANGE_NOT_ALLOWED with the reason enum of the contract. */
     public static ApiCodeException changeNotAllowed(String reason) {
         String text = switch (reason) {
@@ -161,5 +181,32 @@ public final class BillingErrors {
     /** 404 with the SAME body as a missing record (S5). */
     public static ResourceNotFoundException notFound() {
         return new ResourceNotFoundException("Billing record not found");
+    }
+
+    // ------------------------------------------------------------------------------------------ BILL-06 refund codes (billing.md 7.10, 17.3)
+
+    /** 409 REFUND_NOT_ALLOWED with the reason enum of the contract. */
+    public static ApiCodeException refundNotAllowed(String reason) {
+        String text = switch (reason) {
+            case "PAYMENT_NOT_SUCCESSFUL" -> "Only a successful payment can be refunded.";
+            case "CARD_VERIFY" -> "A card verification hold cannot be refunded here.";
+            case "WINDOW_EXPIRED" -> "This payment is outside the refund window.";
+            case "WRONG_ENVIRONMENT" -> "This payment belongs to the other Paystack environment.";
+            default -> "Nothing is left to refund on this payment.";
+        };
+        return new ApiCodeException(HttpStatus.CONFLICT, "REFUND_NOT_ALLOWED", text, java.util.Map.of("reason", reason));
+    }
+
+    /** 409 REFUND_EXCEEDS_REMAINING with what is left. */
+    public static ApiCodeException refundExceedsRemaining(long remainingPesewas) {
+        return new ApiCodeException(HttpStatus.CONFLICT, "REFUND_EXCEEDS_REMAINING",
+                "The refund is more than what is left to refund on this payment.", java.util.Map.of("remainingPesewas", remainingPesewas));
+    }
+
+    /** 409 PAYMENT_NOT_RELEASABLE (billing.md 11.10) with the reason enum. */
+    public static ApiCodeException paymentNotReleasable(String reason) {
+        String text = reason.equals("TOO_RECENT") ? "This payment is still being resolved automatically. Release it only after it has been in flight for 24 hours."
+                : "This payment is not in flight, so there is nothing to release.";
+        return new ApiCodeException(HttpStatus.CONFLICT, "PAYMENT_NOT_RELEASABLE", text, java.util.Map.of("reason", reason));
     }
 }

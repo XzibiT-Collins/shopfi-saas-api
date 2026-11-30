@@ -126,6 +126,8 @@ public final class FakePaystackServer implements AutoCloseable {
     private final HttpClient webhookClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private final Map<String, Tx> byReference = new ConcurrentHashMap<>();
     private final Map<Long, ObjectNode> refunds = new java.util.concurrent.ConcurrentSkipListMap<>();
+    /** The status the next refunds are CREATED with at Paystack: {@code pending} (default), {@code processed} or {@code failed}. */
+    private volatile String refundStatus = "pending";
     private final Map<String, Tx> byAccessCode = new ConcurrentHashMap<>();
     private final Map<String, Auth> auths = new ConcurrentHashMap<>();
     private final Map<String, Map<String, String>> customers = new ConcurrentHashMap<>();
@@ -245,6 +247,7 @@ public final class FakePaystackServer implements AutoCloseable {
     public void reset() {
         byReference.clear();
         refunds.clear();
+        refundStatus = "pending";
         byAccessCode.clear();
         auths.clear();
         customers.clear();
@@ -324,6 +327,17 @@ public final class FakePaystackServer implements AutoCloseable {
         data.put("createdAt", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
         refunds.put(id, data);
         return id;
+    }
+
+    /** Test helper (BILL-06): the id of the newest refund the fake holds (0 when none). */
+    public long lastRefundId() {
+        return refunds.isEmpty() ? 0 : ((java.util.concurrent.ConcurrentSkipListMap<Long, ObjectNode>) refunds).lastKey();
+    }
+
+    /** Test setup (BILL-06): the status the refunds requested from now on are created with. */
+    public FakePaystackServer refundsAre(String status) {
+        this.refundStatus = status;
+        return this;
     }
 
     /** Moves a refund held by the fake to another status ({@code processed}, {@code failed}). */
@@ -628,7 +642,7 @@ public final class FakePaystackServer implements AutoCloseable {
         data.put("domain", "test");
         data.put("amount", amount);
         data.put("currency", tx.currency);
-        data.put("status", "pending");
+        data.put("status", refundStatus);
         data.put("channel", "card");
         data.put("fully_deducted", false);
         data.put("refunded_by", "fake@paystack.invalid");
