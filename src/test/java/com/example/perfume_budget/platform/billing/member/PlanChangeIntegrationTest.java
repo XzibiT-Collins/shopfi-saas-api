@@ -337,7 +337,7 @@ class PlanChangeIntegrationTest extends AbstractMemberBillingIntegrationTest {
         storeCard(tenantId, FakeCard.SERVER_ERROR);
         JsonNode p = preview(SCALE, "MONTHLY");
         assertThat(applyChange(p.get("previewToken").asText(), idem()).getStatus()).isEqualTo(202);
-        createdAt(upRef(1), now.minus(Duration.ofMinutes(10)));
+        createdAt(upRef(1), now.minus(Duration.ofMinutes(40))); // past the reconciliation interval (15 min) but inside the 1 h release window
         for (int i = 0; i < 4; i++) {
             reconcile();
         }
