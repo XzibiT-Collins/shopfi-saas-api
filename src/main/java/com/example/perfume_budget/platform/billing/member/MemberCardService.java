@@ -231,7 +231,9 @@ public class MemberCardService {
             return new Done(authId, refundId);
         });
         refunds.execute(done.refundId()); // after the commit; a failure leaves the owed row for the billing round
-        boolean refunded = "COMPLETED".equals(jdbc.queryForObject("SELECT status FROM master.billing_refunds WHERE id = ?", String.class, done.refundId()));
+        // the hold's refund is requested at once and confirmed by Paystack's refund.processed (PENDING until then, and the billing round
+        // re-sends an owed one): it is "refunded" unless Paystack failed it
+        boolean refunded = !"FAILED".equals(jdbc.queryForObject("SELECT status FROM master.billing_refunds WHERE id = ?", String.class, done.refundId()));
         meters.counter("shopfi.billing.card.member.accepted").increment();
         Card card = MemberSummaryService.card(authorizations.byId(done.authId()).orElseThrow(), clock.now());
         return new CardVerifyResult(card, refunded, null, summaries.full(caller.tenantId()));
@@ -272,7 +274,7 @@ public class MemberCardService {
         long authId = jdbc.query("SELECT id FROM master.billing_authorizations WHERE tenant_id = ? AND environment = ? AND reference = ?",
                 rs -> rs.next() ? rs.getLong(1) : -1L, caller.tenantId(), env.name(), reference);
         AuthorizationStore.CardView card = authorizations.byId(authId).orElseThrow(BillingErrors::notFound);
-        boolean refunded = Boolean.TRUE.equals(jdbc.query("SELECT bool_or(r.status = 'COMPLETED') FROM master.billing_refunds r JOIN master.billing_payments p "
+        boolean refunded = Boolean.TRUE.equals(jdbc.query("SELECT bool_or(r.status <> 'FAILED') FROM master.billing_refunds r JOIN master.billing_payments p "
                 + "ON p.id = r.payment_id WHERE p.environment = ? AND p.reference = ? AND p.tenant_id = ?", rs -> rs.next() ? rs.getBoolean(1) : false,
                 env.name(), reference, caller.tenantId()));
         return new CardVerifyResult(MemberSummaryService.card(card, clock.now()), refunded, null, summaries.full(caller.tenantId()));
