@@ -50,7 +50,7 @@ public final class ReportViews {
     /** The exact definitions of billing.md 14.2 as the console's info popover shows them. */
     public static Map<String, String> definitions() {
         Map<String, String> d = new LinkedHashMap<>();
-        d.put("revenue", "Gross: sum of SUCCESS payments with paidAt in [from, to), purposes other than CARD_VERIFY, in the filtered environment; refunded: sum of COMPLETED refunds with completedAt in the range; net = gross - refunded.");
+        d.put("revenue", "Gross: sum of SUCCESS payments with paidAt in [from, to), purposes other than CARD_VERIFY, in the filtered environment; refunded: sum of COMPLETED refunds of SUCCESS payments (CARD_VERIFY excluded) with completedAt in the range; net = gross - refunded.");
         d.put("mrr", "As at `to`: sum over subscriptions that are ACTIVE or PAST_DUE, billingMode PAYSTACK, not complimentary, of the locked price per month (ANNUAL: round_half_up(locked / 12)). Trialing, ended and MANUAL subscriptions are excluded.");
         d.put("activeSubscriptions", "As at `to`: the count of the subscriptions counted in MRR.");
         d.put("newSubscriptions", "Subscriptions whose first successful non-verification payment is in the range.");

@@ -79,6 +79,34 @@ class ReportsGoldenIntegrationTest extends AbstractReportsIntegrationTest {
         assertThat(got).isEqualTo(example("reports-summary"));
     }
 
+    /**
+     * BILL-07b AC1 (owner decision 2026-12-01, option 1): a refund of a payment that is not SUCCESS (a flagged payment, in flight or released
+     * as FAILED, refunded after a Paystack verify, BILL-06b) is in no figure, as its money is never in gross: summary, revenue by plan, the
+     * series and the CSV are exactly the golden ones.
+     */
+    @Test
+    void aRefundOfAPaymentThatIsNotSuccess_isInNoFigure() throws Exception {
+        String csvBefore = csv();
+        payment(9300, 105, "zuri", "LIVE", "sub-l-105-rt-1-1", "RETRY", 2, "PENDING", 39900, null, "2026-11-20T10:00:00Z", null, "2026-11-28T10:00:00Z");
+        payment(9301, 106, "quin", "LIVE", "sub-l-106-rn-1-1", "RENEWAL", 1, "FAILED", 14900, null, "2026-11-20T10:00:00Z", null);
+        refund(3300, 9300, 105, "LIVE", 39900, "COMPLETED", "2026-12-29T10:00:00Z");
+        refund(3301, 9301, 106, "LIVE", 14900, "COMPLETED", "2026-12-16T10:00:00Z");
+        assertThat(get("/summary?" + Q)).isEqualTo(example("reports-summary"));
+        assertThat(get("/timeseries?metric=REVENUE&granularity=week&" + Q)).isEqualTo(example("reports-timeseries"));
+        assertThat(get("/summary?" + Q + "&planId=2").get("revenue").get("refundedPesewas").asLong()).isEqualTo(10000);
+        assertThat(csv()).isEqualTo(csvBefore).doesNotContain("3300").doesNotContain("3301");
+        // the control: once the payment is SUCCESS (a late verified success), its refund counts like any other
+        exec("UPDATE master.billing_payments SET status = 'SUCCESS', paid_at = '2026-11-20T10:00:00Z' WHERE id = 9300");
+        assertThat(get("/summary?" + Q).get("revenue").get("refundedPesewas").asLong()).isEqualTo(10000 + 39900);
+        assertThat(csv()).contains("REFUND,3300,");
+    }
+
+    private String csv() throws Exception {
+        var r = asAdmin(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(BASE + "/export.csv?" + Q), null);
+        assertThat(r.getStatus()).isEqualTo(200);
+        return r.getContentAsString();
+    }
+
     @Test
     void weeklyRevenueEqualsTheContractExample() throws Exception {
         assertThat(get("/timeseries?metric=REVENUE&granularity=week&" + Q)).isEqualTo(example("reports-timeseries"));

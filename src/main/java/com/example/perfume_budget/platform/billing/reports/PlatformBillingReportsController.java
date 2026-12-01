@@ -66,7 +66,14 @@ public class PlatformBillingReportsController {
         response.setHeader("Content-Disposition", "attachment; filename=\"" + ReportsService.fileName(q) + "\"");
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");
-        reports.exportCsv(q, response.getOutputStream());
+        try {
+            reports.exportCsv(q, response.getOutputStream());
+        } catch (com.example.perfume_budget.exception.ApiCodeException e) {
+            if (!response.isCommitted()) {
+                response.reset(); // BILL-07b AC4: nothing of the file was sent: the error is a plain JSON answer, not a CSV
+            }
+            throw e;
+        }
     }
 
     private static <T> ResponseEntity<T> noStore(T body) {

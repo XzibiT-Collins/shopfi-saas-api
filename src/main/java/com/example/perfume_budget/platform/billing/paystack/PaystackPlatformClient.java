@@ -8,6 +8,7 @@ import com.example.perfume_budget.platform.billing.paystack.PaystackModels.Initi
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.InitializeResult;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundCommand;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult;
+import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundListing;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundPage;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.TransactionPage;
@@ -221,16 +222,55 @@ public class PaystackPlatformClient {
         if (r instanceof PaystackResult.Ok<RefundPage> ok) {
             return new PaystackResult.Ok<>(ok.value().items());
         }
-        if (r instanceof PaystackResult.Rejected<RefundPage> x) {
+        return sameFailure(r);
+    }
+
+    /** The page size and the page limit of {@link #listRefundsSince} (billing.md 13, "Refund listings"). */
+    public static final int LIST_PER_PAGE = 100;
+    public static final int LIST_MAX_PAGES = 50;
+
+    /**
+     * BILL-07b: the WHOLE refund listing from {@code from} (to {@code to} when given), page after page until the refunds read reach
+     * Paystack's {@code meta.total}, a short page or {@link #LIST_MAX_PAGES} pages; each refund once (by id: a refund created while paging
+     * pushes older ones down, which repeats a row, never skips one). Not {@code Ok}: the first page could not be read. {@code Ok} with
+     * {@code complete = false}: no {@code meta.total}, a short page before the total, the page limit, or a later page that could not be read;
+     * such a listing proves no absence (billing.md 11.6.1, 13).
+     */
+    public PaystackResult<RefundListing> listRefundsSince(BillingEnvironment env, Instant from, Instant to) {
+        Map<Long, RefundResult> byId = new java.util.LinkedHashMap<>();
+        long read = 0;
+        for (int page = 1; page <= LIST_MAX_PAGES; page++) {
+            PaystackResult<RefundPage> r = listRefundPage(env, from, to, LIST_PER_PAGE, page);
+            if (!(r instanceof PaystackResult.Ok<RefundPage> ok)) {
+                return page == 1 ? sameFailure(r) : new PaystackResult.Ok<>(new RefundListing(List.copyOf(byId.values()), false));
+            }
+            for (RefundResult x : ok.value().items()) {
+                byId.putIfAbsent(x.id(), x);
+            }
+            read += ok.value().items().size();
+            long total = ok.value().total();
+            if (total >= 0 && read >= total) {
+                return new PaystackResult.Ok<>(new RefundListing(List.copyOf(byId.values()), true));
+            }
+            if (ok.value().items().size() < LIST_PER_PAGE) {
+                break; // the end of the listing, short of meta.total (or without it): not a proof
+            }
+        }
+        return new PaystackResult.Ok<>(new RefundListing(List.copyOf(byId.values()), false));
+    }
+
+    /** The same non-Ok result for another value type. */
+    private static <A, B> PaystackResult<B> sameFailure(PaystackResult<A> r) {
+        if (r instanceof PaystackResult.Rejected<A> x) {
             return new PaystackResult.Rejected<>(x.httpStatus());
         }
-        if (r instanceof PaystackResult.Unavailable<RefundPage> x) {
+        if (r instanceof PaystackResult.Unavailable<A> x) {
             return new PaystackResult.Unavailable<>(x.reason());
         }
-        if (r instanceof PaystackResult.KeyRejected<RefundPage>) {
+        if (r instanceof PaystackResult.KeyRejected<A>) {
             return new PaystackResult.KeyRejected<>();
         }
-        if (r instanceof PaystackResult.NotConfigured<RefundPage>) {
+        if (r instanceof PaystackResult.NotConfigured<A>) {
             return new PaystackResult.NotConfigured<>();
         }
         return new PaystackResult.UnknownOutcome<>();
@@ -311,8 +351,9 @@ public class PaystackPlatformClient {
                 }
             }
             JsonNode meta = root.path("meta");
+            // BILL-07b L3: no meta.total is -1 (unknown), never the page size: a caller cannot prove completeness without it (billing.md 13)
             return new TransactionPage(items, meta.path("page").asInt(q.page()), meta.path("perPage").asInt(q.perPage()),
-                    meta.path("total").asLong(items.size()));
+                    meta.hasNonNull("total") ? meta.get("total").asLong() : -1);
         }, false);
     }
 

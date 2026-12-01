@@ -48,6 +48,13 @@ public final class PaystackModels {
     public record RefundPage(List<RefundResult> items, int page, long total) {
     }
 
+    /**
+     * Every refund read from a walk of {@code GET /refund} (BILL-07b), each once, and whether the walk is PROVEN complete: the refunds read
+     * reached Paystack's {@code meta.total}. An incomplete listing proves no absence.
+     */
+    public record RefundListing(List<RefundResult> items, boolean complete) {
+    }
+
     public record TransactionPage(List<Transaction> items, int page, int perPage, long total) {
     }
 

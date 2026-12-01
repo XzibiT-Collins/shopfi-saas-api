@@ -128,4 +128,30 @@ class RefundEventIntegrationTest extends AbstractLedgerIntegrationTest {
         drainWorker();
         assertThat(string("SELECT status FROM master.billing_refunds WHERE id = ?", local)).isEqualTo("COMPLETED");
     }
+
+    /** BILL-07b QA-L2 (billing.md 11.6.1): a late refund.processed for a refund we hold as FAILED is reported, never moved back. */
+    @Test
+    void aLateProcessedEvent_forARefundWeHoldAsFailed_raisesTheFinding_andMovesNothingBack() throws Exception {
+        long local = localRefund("sub-rf-t-8", 10000, "TEST");
+        exec("UPDATE master.billing_refunds SET status = 'FAILED', completed_at = now() WHERE id = ?", local); // released as NOT_RECEIVED
+        long id = fake.createRefundAtPaystack(ref, 10000, "sub-rf-t-8", "processed");
+        refundEvent("refund.processed", id, "processed");
+        assertThat(string("SELECT status FROM master.billing_refunds WHERE id = ?", local)).isEqualTo("FAILED");
+        assertThat(scalar("SELECT count(*) FROM master.billing_adjustments")).isZero();
+        assertThat(string("SELECT status FROM master.billing_webhook_events")).isEqualTo("PROCESSED");
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE type = 'STATUS_MISMATCH' AND reference = ? AND finding_key = ? "
+                + "AND local_status = 'FAILED'", ref, "refund-processed-after-failed:sub-rf-t-8")).isEqualTo(1);
+    }
+
+    /** The control: an already COMPLETED refund replayed raises nothing. */
+    @Test
+    void aProcessedEvent_forARefundAlreadyCompleted_raisesNoFinding() throws Exception {
+        long local = localRefund("sub-rf-t-9", 10000, "TEST");
+        long id = fake.createRefundAtPaystack(ref, 10000, "sub-rf-t-9", "processed");
+        refundEvent("refund.processed", id, "processed");
+        exec("UPDATE master.billing_webhook_events SET status = 'RECEIVED', next_attempt_at = now()");
+        drainWorker();
+        assertThat(string("SELECT status FROM master.billing_refunds WHERE id = ?", local)).isEqualTo("COMPLETED");
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE finding_key LIKE 'refund-processed-after-failed:%'")).isZero();
+    }
 }

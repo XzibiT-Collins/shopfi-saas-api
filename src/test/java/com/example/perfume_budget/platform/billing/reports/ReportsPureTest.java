@@ -87,4 +87,25 @@ class ReportsPureTest {
         assertThat(ReportsCsv.text("a\"b")).isEqualTo("\"a\"\"b\"");
         assertThat(ReportsCsv.text("a\nb")).isEqualTo("\"a\nb\"");
     }
+
+    /** BILL-07b AC2: the accepted instants are 1970-01-01T00:00:00Z .. 9999-12-31T23:59:59Z; a five-digit or negative year is a field error. */
+    @Test
+    void instantsOutside1970To9999_areFieldErrors() {
+        assertThat(errors("9999-12-31T00:00:00Z", "+10000-01-01T00:00:00Z")).containsOnlyKeys("to");
+        assertThat(errors("+10000-01-01T00:00:00Z", "+10000-01-02T00:00:00Z")).containsKeys("from", "to");
+        assertThat(errors("-0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z")).containsOnlyKeys("from");
+        assertThat(errors("1969-12-31T23:59:59Z", "1970-01-01T00:00:00Z")).containsOnlyKeys("from");
+        ReportQuery ok = ReportQuery.parse("1970-01-01T00:00:00Z", "1970-01-02T00:00:00Z", "LIVE", null, null, null, java.util.Map.of());
+        assertThat(ok.from()).isEqualTo(ReportQuery.EARLIEST);
+        assertThat(ReportQuery.parse("9999-12-30T00:00:00Z", "9999-12-31T23:59:59Z", "LIVE", null, null, null, java.util.Map.of()).to()).isEqualTo(ReportQuery.LATEST);
+    }
+
+    private static java.util.Map<String, String> errors(String from, String to) {
+        try {
+            ReportQuery.parse(from, to, "LIVE", null, null, null, java.util.Map.of());
+            return java.util.Map.of();
+        } catch (PlanValidationException e) {
+            return e.fields();
+        }
+    }
 }

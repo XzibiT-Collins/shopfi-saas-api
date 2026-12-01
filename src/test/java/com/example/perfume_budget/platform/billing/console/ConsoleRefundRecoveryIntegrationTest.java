@@ -39,6 +39,8 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
     void dropFault() {
         exec("DROP TRIGGER IF EXISTS trg_bill06b_fail_adjustment ON master.billing_adjustments");
         exec("DROP FUNCTION IF EXISTS master.bill06b_fail_adjustment()");
+        exec("DO $$ BEGIN IF to_regclass('master.billing_documents_bill07b') IS NOT NULL THEN "
+                + "ALTER TABLE master.billing_documents_bill07b RENAME TO billing_documents; END IF; END $$");
     }
 
     String ref(int n) {
@@ -194,6 +196,80 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         assertThat(fake.requests("GET", "/refund").stream().anyMatch(q -> query(q).contains("page=2"))).as("page 2 was read").isTrue();
         assertThat(refundStatus(refundId)).as("Paystack holds it (page 2): never released").isEqualTo("PENDING");
         assertThat(audit("REFUND_UNCONFIRMED")).isZero();
+    }
+
+    /**
+     * BILL-07b QA-L1: Paystack accepted the refund, then reading the answer fails (here: the documents table the views read is gone for a
+     * moment). The answer is still 202 PENDING, built from the request and stored with the key, so a retry replays it and sends nothing.
+     */
+    @Test
+    void whenReadingTheAnswerFailsAfterPaystackAccepted_theAnswerIs202FromTheRequest_andTheKeyKeepsIt() throws Exception {
+        long p = refundable(1, 39900);
+        fake.refundsAre("pending");
+        String key = idem();
+        MockHttpServletResponse r;
+        exec("ALTER TABLE master.billing_documents RENAME TO billing_documents_bill07b");
+        try {
+            r = cPost("/payments/" + p + "/refund", json(3000), key);
+        } finally {
+            exec("ALTER TABLE master.billing_documents_bill07b RENAME TO billing_documents");
+        }
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(202);
+        long refundId = body(r).at("/data/refund/id").asLong();
+        assertThat(refundId).isEqualTo(scalar("SELECT id FROM master.billing_refunds WHERE payment_id = ?", p));
+        assertThat(body(r).at("/data/refund/status").asText()).isEqualTo("PENDING");
+        assertThat(body(r).at("/data/refund/amountPesewas").asLong()).isEqualTo(3000);
+        assertThat(body(r).at("/data/refund/paymentId").asLong()).isEqualTo(p);
+        assertThat(body(r).at("/data/payment").isNull()).as("the payment view could not be read either").isTrue();
+        MockHttpServletResponse again = cPost("/payments/" + p + "/refund", json(3000), key);
+        assertThat(again.getStatus()).isEqualTo(202);
+        assertThat(body(again)).as("replayed verbatim").isEqualTo(body(r));
+        assertThat(fake.requests("POST", "/refund")).as("never a second refund").hasSize(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_refunds WHERE payment_id = ?", p)).isEqualTo(1);
+    }
+
+    /**
+     * BILL-07b QA-L3: the stale gauge is read from the database when it is scraped, not kept from this instance's last run: another instance
+     * (here: plain SQL, no reconciliation run on this one) changes what every instance reports.
+     */
+    @Test
+    void theStaleGauge_followsTheDatabase_withoutARunOnThisInstance() throws Exception {
+        long p = refundable(1, 39900);
+        fake.refundsAre("pending");
+        MockHttpServletResponse r = cPost("/payments/" + p + "/refund", json(3000), idem());
+        long refundId = body(r).at("/data/refund/id").asLong();
+        billingClock.moveTo(now.plus(Duration.ofHours(2)));
+        assertThat(counted(refundId)).isTrue();
+        assertThat(stale()).as("no run here, yet the gauge sees it").isEqualTo((double) expectedStale()).isGreaterThanOrEqualTo(1.0);
+        double before = stale();
+        exec("UPDATE master.billing_refunds SET status = 'FAILED', completed_at = now() WHERE id = ?", refundId); // settled elsewhere
+        assertThat(stale()).as("settled by another instance: the gauge drops").isEqualTo((double) expectedStale()).isEqualTo(before - 1);
+    }
+
+    /**
+     * BILL-07b AC8 L1 (mutants Q9, Q10): a refund listing that is not PROVEN complete counts nothing. Without {@code meta.total}, or with a
+     * short page before the total, a refund Paystack never received is neither recorded absent nor released; an honest listing then does.
+     */
+    @Test
+    void aListingWithoutMetaTotal_orShortOfIt_neverCountsAnAbsence_norReleases() throws Exception {
+        long p = refundable(1, 39900);
+        fake.outage(503, "down"); // Paystack never received it
+        MockHttpServletResponse r = cPost("/payments/" + p + "/refund", json(2000), idem());
+        fake.outage(0);
+        long refundId = body(r).at("/data/refund/id").asLong();
+        fake.refundListMeta(-1);
+        reconcileAt(now.plus(Duration.ofHours(2)));
+        reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(10)));
+        fake.refundListMeta(4);
+        reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(20)));
+        reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(30)));
+        assertThat(refundStatus(refundId)).as("an unproven listing releases nothing").isEqualTo("PENDING");
+        assertThat(audit("REFUND_UNCONFIRMED")).as("and records no absence").isZero();
+        fake.refundListMeta(null);
+        reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(40)));
+        reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(50)));
+        assertThat(audit("REFUND_UNCONFIRMED")).as("the control: honest listings count").isEqualTo(2);
+        assertThat(refundStatus(refundId)).isEqualTo("FAILED");
     }
 
     /**

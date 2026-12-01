@@ -199,7 +199,12 @@ public class WebhookEventProcessor {
             return Verdict.RETRY;
         }
         switch (outcome) {
-            case COMPLETED, FAILED, ALREADY_APPLIED -> {
+            case COMPLETED, FAILED -> {
+                return Verdict.PROCESSED;
+            }
+            case ALREADY_APPLIED -> {
+                // BILL-07b QA-L2: a late refund.processed for a refund we hold as FAILED is reported like reconciliation does (11.6.1)
+                tx.executeWithoutResult(s -> findings.refundProcessedAfterFailed(env, ok.value(), null));
                 return Verdict.PROCESSED;
             }
             case MISMATCH -> {

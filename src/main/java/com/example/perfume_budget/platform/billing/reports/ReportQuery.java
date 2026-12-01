@@ -19,6 +19,9 @@ import java.util.Map;
 public record ReportQuery(Instant from, Instant to, BillingEnvironment environment, Long planId, BillingInterval interval) {
 
     public static final int MAX_MONTHS = 24;
+    /** BILL-07b AC2: the instants a report accepts (a negative or five-digit year is a 400, never a query). */
+    public static final Instant EARLIEST = Instant.parse("1970-01-01T00:00:00Z");
+    public static final Instant LATEST = Instant.parse("9999-12-31T23:59:59Z");
 
     /** Raw request parameters in, a valid query (or the full field map) out. {@code activeEnvironment} fills a missing environment. */
     public static ReportQuery parse(String from, String to, String environment, String planId, String interval,
@@ -72,7 +75,12 @@ public record ReportQuery(Instant from, Instant to, BillingEnvironment environme
             return null;
         }
         try {
-            return OffsetDateTime.parse(value).toInstant();
+            Instant i = OffsetDateTime.parse(value).toInstant();
+            if (i.isBefore(EARLIEST) || i.isAfter(LATEST)) {
+                errors.put(field, "must be between 1970-01-01T00:00:00Z and 9999-12-31T23:59:59Z");
+                return null;
+            }
+            return i;
         } catch (DateTimeParseException e) {
             errors.put(field, "must be an ISO-8601 instant such as 2026-11-30T00:00:00Z");
             return null;

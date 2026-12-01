@@ -70,6 +70,8 @@ import java.util.Map;
 @NotPlanGated(reason = "platform-scope billing admin action: master tables and Paystack only, never a tenant schema or a gated service")
 public class PlatformRefundService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PlatformRefundService.class);
+
     /** The answer: 200 completed or failed, 202 still pending. */
     public record Result(int status, ConsoleViews.RefundResult body) {
     }
@@ -82,7 +84,7 @@ public class PlatformRefundService {
         }
     }
 
-    private record Prepared(long refundId, String key, Payment payment, long amount, BillingEnvironment env) {
+    private record Prepared(long refundId, String key, Payment payment, long amount, BillingEnvironment env, boolean cancelled, Instant requestedAt) {
         @Override
         public String toString() {
             return "Prepared[refundId=" + refundId + "]";
@@ -168,8 +170,30 @@ public class PlatformRefundService {
         } else {
             meters.counter("shopfi.billing.refund.unresolved").increment(); // unknown outcome: PENDING, never sent again from here
         }
-        ConsoleViews.Refund view = refundView(refundId);
-        return new Result("PENDING".equals(view.status()) ? 202 : 200, new ConsoleViews.RefundResult(view, paymentViews.find(paymentId).orElseThrow()));
+        try {
+            ConsoleViews.Refund view = refundView(refundId);
+            return new Result("PENDING".equals(view.status()) ? 202 : 200, new ConsoleViews.RefundResult(view, paymentViews.find(paymentId).orElseThrow()));
+        } catch (RuntimeException e) {
+            if (res instanceof PaystackResult.Rejected<RefundResult>) {
+                throw e; // Paystack refused it: no refund exists, an error answer (key freed) is safe
+            }
+            // BILL-07b QA-L1: the refund may exist at Paystack; the answer is built from the request so the key keeps it (a retry sends nothing)
+            log.warn("Refund {} was sent; reading the answer failed ({}): 202 PENDING from the request", refundId, e.getClass().getSimpleName());
+            return new Result(202, new ConsoleViews.RefundResult(pendingView(prep, r, admin), paymentOrNull(paymentId)));
+        }
+    }
+
+    private static ConsoleViews.Refund pendingView(Prepared prep, AdminRequests.RefundRequest r, BillingActor admin) {
+        return new ConsoleViews.Refund(prep.refundId(), prep.payment().id(), prep.amount(), "PENDING", r.reason(), admin.email(),
+                prep.requestedAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS), null, null, null, prep.cancelled());
+    }
+
+    private ConsoleViews.AdminPayment paymentOrNull(long paymentId) {
+        try {
+            return paymentViews.find(paymentId).orElse(null);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**
@@ -285,7 +309,7 @@ public class PlatformRefundService {
             after.put("verifiedAtPaystack", v);
         }
         audit.write(admin, p.tenantId(), p.tenantSlug(), "REFUND_REQUESTED", p.reference(), r.reason(), Map.of("refundedPesewas", held), after);
-        return new Prepared(id, key, p, r.amountPesewas(), env);
+        return new Prepared(id, key, p, r.amountPesewas(), env, cancelled, now);
     }
 
     /** The request never produced a refund: FAILED frees its amount (PENDING -> FAILED is the only move the trigger allows). */

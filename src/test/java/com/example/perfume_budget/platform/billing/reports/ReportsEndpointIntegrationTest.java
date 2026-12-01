@@ -79,6 +79,14 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
         bad("/timeseries?metric=MRR&granularity=hour&" + R, "granularity");
         bad("/timeseries?metric=BOGUS&granularity=day&" + R, "metric");
         bad("/export.csv?from=x&to=y", "from");
+        // BILL-07b AC2: years outside 1970..9999 are 400 on every route (five-digit years: ReportsPureTest, a '+' cannot be sent in this URL template)
+        for (String route : new String[]{"/summary?", "/timeseries?metric=MRR&granularity=day&", "/export.csv?"}) {
+            bad(route + "from=-0001-01-01T00:00:00Z&to=-0001-01-02T00:00:00Z", "from");
+            bad(route + "from=-0001-01-01T00:00:00Z&to=-0001-01-02T00:00:00Z", "to");
+            bad(route + "from=1969-12-31T00:00:00Z&to=1970-01-01T00:00:00Z", "from");
+        }
+        assertThat(asAdmin(req(BASE + "/summary?from=1970-01-01T00:00:00Z&to=1970-01-02T00:00:00Z"), null).getStatus()).as("the lower bound passes").isEqualTo(200);
+        assertThat(asAdmin(req(BASE + "/summary?from=9999-12-30T00:00:00Z&to=9999-12-31T23:59:59Z"), null).getStatus()).as("the upper bound passes").isEqualTo(200);
         // point bounds inside a valid 24-month range: 93 day buckets, 105 week buckets (unaligned ends), 25 month buckets
         bad("/timeseries?metric=MRR&granularity=day&from=2026-01-01T00:00:00Z&to=2026-04-04T00:00:00Z", "granularity");
         bad("/timeseries?metric=MRR&granularity=week&from=2025-01-12T00:00:00Z&to=2027-01-11T00:00:00Z", "granularity");
@@ -89,6 +97,46 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
         assertThat(asAdmin(req(BASE + "/timeseries?metric=MRR&granularity=day&from=2026-01-01T00:00:00Z&to=2026-04-03T00:00:00Z"), null).getStatus()).isEqualTo(200);
         assertThat(asAdmin(req(BASE + "/timeseries?metric=MRR&granularity=month&from=2025-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null).getStatus()).isEqualTo(200);
         assertThat(asAdmin(req(BASE + "/summary?from=2025-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null).getStatus()).isEqualTo(200);
+    }
+
+    @Autowired ReportsService reportsService;
+
+    /**
+     * BILL-07b AC4: every report runs under {@code SET LOCAL statement_timeout} (configurable); a report that runs past it is a clean
+     * {@code 503 REPORT_TIMEOUT} JSON answer on every route (the CSV too: nothing of the file was sent). A table locked by another session
+     * makes the report wait until the timeout cancels it.
+     */
+    @Test
+    void aReportPastTheStatementTimeout_is503ReportTimeout_onEveryRoute() throws Exception {
+        assertThat(reportsService.statementTimeoutMs()).as("the configured default").isEqualTo(15000);
+        try (java.sql.Connection lock = com.example.perfume_budget.support.PostgresTestDatabase.connect(); java.sql.Statement st = lock.createStatement()) {
+            lock.setAutoCommit(false);
+            // a safety net: without the timeout under test, the server drops this session (and its lock) after 10 s, so nothing hangs
+            st.execute("SET idle_in_transaction_session_timeout = '10s'");
+            st.execute("LOCK TABLE master.billing_payments, master.billing_subscription_history IN ACCESS EXCLUSIVE MODE");
+            reportsService.statementTimeoutMs(300);
+            try {
+                for (var b : routes()) {
+                    long t0 = System.nanoTime();
+                    var r = asAdmin(b, null);
+                    assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(503);
+                    assertThat(body(r).at("/data/code").asText()).isEqualTo("REPORT_TIMEOUT");
+                    assertThat(r.getContentType()).contains("json");
+                    assertThat(r.getHeader("Content-Disposition")).isNull();
+                    assertThat((System.nanoTime() - t0) / 1_000_000).as("cancelled by the timeout, not by the lock").isLessThan(10_000);
+                }
+            } finally {
+                reportsService.statementTimeoutMs(15000);
+                try {
+                    lock.rollback();
+                } catch (java.sql.SQLException dropped) {
+                    // the safety net already ended the session
+                }
+            }
+        }
+        for (var b : routes()) {
+            assertThat(asAdmin(b, null).getStatus()).as("no lock: 200 again").isEqualTo(200);
+        }
     }
 
     @Test
