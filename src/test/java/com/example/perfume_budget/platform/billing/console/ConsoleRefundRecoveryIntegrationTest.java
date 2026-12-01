@@ -111,21 +111,22 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(202);
         long refundId = body(r).at("/data/refund/id").asLong();
         String key = string("SELECT refund_key FROM master.billing_refunds WHERE id = ?", refundId);
-        // inside the window: the absence is recorded, nothing is released
+        // inside the window: the absences are recorded (two of them), nothing is released
         reconcileAt(now.plus(Duration.ofMinutes(30)));
-        assertThat(refundStatus(refundId)).isEqualTo("PENDING");
-        assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(1);
+        reconcileAt(now.plus(Duration.ofMinutes(45)));
+        assertThat(refundStatus(refundId)).as("two answers, but both inside the hour").isEqualTo("PENDING");
+        assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(2);
         assertThat(stale()).as("not yet an hour old").isZero();
         // a listing Paystack cannot give proves nothing and counts nothing
         fake.outage(503, "down");
         reconcileAt(now.plus(Duration.ofMinutes(50)));
         fake.outage(0);
-        assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(1);
-        // after the window, the second complete listing without it: FAILED, NOT_RECEIVED, the amount is free again
+        assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(2);
+        // after the window, another complete listing without it: FAILED, NOT_RECEIVED, the amount is free again
         double released = meters.counter("shopfi.billing.refund.released").count();
         reconcileAt(now.plus(Duration.ofHours(2)));
         assertThat(refundStatus(refundId)).isEqualTo("FAILED");
-        assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(2);
+        assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(3);
         assertThat(lastAudit("REFUND_FAILED").get("reason")).isEqualTo("NOT_RECEIVED");
         assertThat(lastAudit("REFUND_FAILED").get("actor_type")).isEqualTo("SYSTEM");
         assertThat(meters.counter("shopfi.billing.refund.released").count()).isEqualTo(released + 1);
@@ -138,6 +139,21 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         assertThat(refundStatus(refundId)).isEqualTo("FAILED");
         assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE type = 'STATUS_MISMATCH' AND reference = ? AND finding_key = ?",
                 ref(1), "refund-processed-after-failed:" + key)).isEqualTo(1);
+    }
+
+    @Test
+    void oneAbsenceAfterTheWindowIsNotEnough_theSecondReleasesIt() throws Exception {
+        long p = refundable(1, 39900);
+        fake.outage(503, "down");
+        MockHttpServletResponse r = cPost("/payments/" + p + "/refund", json(2000), idem());
+        fake.outage(0);
+        long refundId = body(r).at("/data/refund/id").asLong();
+        reconcileAt(now.plus(Duration.ofHours(2)));
+        assertThat(refundStatus(refundId)).as("one complete listing without it proves too little").isEqualTo("PENDING");
+        assertThat(stale()).isEqualTo(1);
+        reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(20)));
+        assertThat(refundStatus(refundId)).isEqualTo("FAILED");
+        assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(2);
     }
 
     @Test
