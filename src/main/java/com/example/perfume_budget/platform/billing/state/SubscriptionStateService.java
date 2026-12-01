@@ -33,6 +33,7 @@ public class SubscriptionStateService {
     private final SubscriptionRepository repository;
     private final JdbcTemplate jdbc;
     private final BillingAuditService audit;
+    private final SubscriptionHistoryWriter history;
     private final ApplicationEventPublisher events;
     private final com.example.perfume_budget.platform.billing.settings.BillingHealthService health;
     private final com.example.perfume_budget.platform.billing.BillingClock clock;
@@ -40,6 +41,7 @@ public class SubscriptionStateService {
     private EntityManager em;
 
     public SubscriptionStateService(SubscriptionRepository repository, JdbcTemplate jdbc, BillingAuditService audit,
+                                    SubscriptionHistoryWriter history,
                                     ApplicationEventPublisher events,
                                     com.example.perfume_budget.platform.billing.settings.BillingHealthService health,
                                     com.example.perfume_budget.platform.billing.BillingClock clock) {
@@ -48,6 +50,7 @@ public class SubscriptionStateService {
         this.repository = repository;
         this.jdbc = jdbc;
         this.audit = audit;
+        this.history = history;
         this.events = events;
     }
 
@@ -253,6 +256,7 @@ public class SubscriptionStateService {
         }
         SubState saved = withVersion(next, version);
         project(saved);
+        history.record(before, saved, type, at == null ? clock.now() : at);
         Map<String, Object> b = before == null ? null : diff(before, next, true);
         Map<String, Object> a = diff(before, next, false);
         String slug = jdbc.queryForObject("SELECT slug FROM master.tenants WHERE id = ?", String.class, next.tenantId());
