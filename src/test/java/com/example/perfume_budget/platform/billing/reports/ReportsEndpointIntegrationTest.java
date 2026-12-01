@@ -147,4 +147,20 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
         assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2026-12-10T00:00:00Z&environment=LIVE").get("mrrPesewas").asLong()).isZero();
         assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z&environment=TEST").get("mrrPesewas").asLong()).isZero();
     }
+
+    @Test
+    void aLateDatedTransitionIsRecordedInTimeOrder_soAsAtNeverGoesNegative() throws Exception {
+        var M = com.example.perfume_budget.platform.billing.state.BillingInterval.MONTHLY;
+        var paystack = com.example.perfume_budget.platform.billing.state.BillingMode.PAYSTACK;
+        var active = state(301, 1, M, com.example.perfume_budget.platform.billing.state.LifecycleStatus.ACTIVE,
+                com.example.perfume_budget.platform.billing.state.PaymentStatus.CURRENT, paystack, false, "LIVE", 1000L, null);
+        var ended = state(301, 1, M, com.example.perfume_budget.platform.billing.state.LifecycleStatus.CANCELED,
+                com.example.perfume_budget.platform.billing.state.PaymentStatus.NONE, paystack, false, "LIVE", 1000L, null);
+        hist(null, active, BillingEventType.TRIAL_CHARGE_SUCCEEDED, "2026-12-10T00:00:00Z");
+        hist(active, ended, BillingEventType.CANCEL_EFFECTIVE, "2026-12-05T00:00:00Z"); // dated before the previous row
+        assertThat(string("SELECT max(occurred_at)::text FROM master.billing_subscription_history WHERE tenant_id = 301")).startsWith("2026-12-10 00:00:00");
+        assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2026-12-07T00:00:00Z&environment=LIVE").get("mrrPesewas").asLong()).isZero();
+        assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2026-12-07T00:00:00Z&environment=LIVE").get("activeSubscriptions").asLong()).isZero();
+        assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2026-12-20T00:00:00Z&environment=LIVE").get("mrrPesewas").asLong()).isZero();
+    }
 }
