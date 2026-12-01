@@ -8359,6 +8359,19 @@ REFUND,3001,sub-l-12-tc-0-1,acme,GROWTH,TRIAL_CONVERSION,-10000,GHS,2026-12-30T1
 
 Performance (BILL-07 AC4): indexed queries or a daily rollup refreshed by the billing scheduler, proved <= 300 ms on a generated 50k-subscription / 500k-payment dataset with an `EXPLAIN`-backed test, no N+1.
 
+### 14.5 Implementation notes (BILL-07; clarifications, no change to any figure above)
+
+- **Source of the "as at" figures.** `master.billing_subscription_history` (V59) is an append-only row per accepted state transition, written by `SubscriptionStateService` in the same transaction, with the MRR and at-risk contribution of the state before and after. MRR, active, outstanding, trials and cancellations are sums over it, never over the current projection. Existing subscriptions get one `BASELINE` row at the migration.
+- **Parameters.** `from` and `to` are ISO-8601 instants with an offset (normalised to UTC); `metric` and `granularity` are required on the time series; `environment` is exactly `TEST` or `LIVE`, `interval` exactly `MONTHLY` or `ANNUAL`, `planId` a positive integer (an unknown plan is an empty result, not an error). All errors of one request are returned together in one field map. No throttle applies to the reports.
+- **Filters.** Payment figures filter by the plan, interval and environment snapshot of the payment; subscription figures by the plan, interval and environment of the subscription at the time of the row; a refund by the payment it refunds. A refund of a `CARD_VERIFY` hold is never netted (the hold is not revenue).
+- **Fees** are the sum of the Paystack fees recorded on the gross payments of the range, `null` when none of them has a fee.
+- **Outstanding.** `amountAtRiskPesewas` is the locked price of each subscription (ANNUAL: the annual lock) whose payment status is `RETRYING` or `FAILED` as at `to`.
+- **Trials.** A trial ends when the subscription leaves `TRIALING`; its `trialEndsAt` is the one it held at that moment (an extended trial counts with the extended date). A `TRIAL_CONVERSION` payment of the same tenant and environment, paid at or after that date, makes it converted (no upper time bound: a late retry that succeeds still converts the trial).
+- **Failed payments** count every `FAILED` attempt of the range, `CARD_VERIFY` holds included.
+- **Series.** `MRR` of a bucket is the value as at the earlier of the bucket end and `to`. `CANCELLED` counts the effective cancellations. A bucket's flows use only rows inside `[from, to)`.
+- **Revenue by plan** is ordered by the plan's `sortOrder`, lists only plans with gross or refunded money in the range, and groups a payment without a plan snapshot as `UNKNOWN` so the rows still add up to the totals.
+- **CSV.** Rows are ordered by `occurredAt`, then `kind`, then `id`; lines end with CRLF; the file name uses compact UTC instants (`billing-20261130T000000Z-20270104T000000Z.csv`); the body is streamed from a cursor.
+
 ## 15. Scheduled jobs (S8, M9)
 
 All billing jobs are MASTER-level (`TenantScope.PLATFORM`): they never iterate tenant schemas, never inherit or leave a `TenantContext` (cleared in `finally`), never call `EntitlementService` or any plan-gated service (a call outside HTTP is treated as a write and would be refused), run on their own `SmartLifecycle` thread so a failing round never stops the scheduler (precedent `OutboxDrainScheduler`, `CustomDomainReverifyScheduler`), use bounded batches, one transaction per subscription with `SELECT ... FOR UPDATE SKIP LOCKED` on the subscription row, and take a two-key advisory leader lock (`pg_advisory_xact_lock(int4, int4)`, namespaces defined in one place, BILL-01c) so a second instance is safe. Every round is metered (`shopfi.billing.job.lag|failures`).

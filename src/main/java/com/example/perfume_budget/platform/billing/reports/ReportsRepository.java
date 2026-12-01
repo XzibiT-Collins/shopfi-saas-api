@@ -1,0 +1,346 @@
+package com.example.perfume_budget.platform.billing.reports;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Read-only SQL of the billing reports (billing.md 14). Every query is a bounded range or aggregate over an indexed column
+ * (V59): payments by {@code paid_at} / {@code created_at}, refunds by {@code completed_at}, subscription history by
+ * {@code occurred_at}; no per-subscription or per-payment round trips. TEST and LIVE are never mixed (every query filters the
+ * environment). Nothing here writes.
+ */
+@Repository
+@Transactional(readOnly = true)
+public class ReportsRepository {
+
+    private static final String SUCCESS = "p.status = 'SUCCESS' AND p.purpose <> 'CARD_VERIFY'";
+
+    private final JdbcTemplate jdbc;
+
+    public ReportsRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** SQL fragment + arguments of the payment-side filters (environment, plan, interval of the payment's snapshot). */
+    private static final class Where {
+        final StringBuilder sql = new StringBuilder();
+        final List<Object> args = new ArrayList<>();
+
+        Where(String alias, String planColumn, String intervalColumn, ReportQuery q) {
+            sql.append(alias).append("environment = ?");
+            args.add(q.environment().name());
+            if (q.planId() != null) {
+                sql.append(" AND ").append(alias).append(planColumn).append(" = ?");
+                args.add(q.planId());
+            }
+            if (q.interval() != null) {
+                sql.append(" AND ").append(alias).append(intervalColumn).append(" = ?");
+                args.add(q.interval().name());
+            }
+        }
+    }
+
+    private static Where payment(ReportQuery q) {
+        return new Where("p.", "plan_id", "plan_interval", q);
+    }
+
+    private static Where historyAfter(ReportQuery q) {
+        return new Where("h.", "plan_id", "billing_interval", q);
+    }
+
+    private static Where historyPrev(ReportQuery q) {
+        Where w = new Where("h.prev_", "plan_id", "interval", q);
+        return w;
+    }
+
+    private static Object[] args(Object[]... parts) {
+        List<Object> out = new ArrayList<>();
+        for (Object[] p : parts) {
+            out.addAll(List.of(p));
+        }
+        return out.toArray();
+    }
+
+    private static Timestamp ts(Instant i) {
+        return Timestamp.from(i);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ revenue
+
+    public record Money(long gross, Long fees, long refunded) {
+    }
+
+    public Money revenue(ReportQuery q) {
+        Where w = payment(q);
+        Map<String, Object> g = jdbc.queryForMap("SELECT coalesce(sum(p.amount_pesewas), 0) AS gross, sum(p.fees_pesewas) AS fees FROM master.billing_payments p "
+                + "WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql, args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        return new Money(((Number) g.get("gross")).longValue(), g.get("fees") == null ? null : ((Number) g.get("fees")).longValue(), refunded(q));
+    }
+
+    private long refunded(ReportQuery q) {
+        Long v = jdbc.queryForObject("SELECT coalesce(sum(r.amount_pesewas), 0) FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id "
+                + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'"
+                + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : ""),
+                Long.class, filterArgs(q, true));
+        return v == null ? 0 : v;
+    }
+
+    /** from, to, environment of the refund, then plan / interval of the refunded payment. */
+    private static Object[] filterArgs(ReportQuery q, boolean refund) {
+        List<Object> a = new ArrayList<>();
+        a.add(ts(q.from()));
+        a.add(ts(q.to()));
+        a.add(q.environment().name());
+        if (q.planId() != null) {
+            a.add(q.planId());
+        }
+        if (q.interval() != null) {
+            a.add(q.interval().name());
+        }
+        return a.toArray();
+    }
+
+    public record PlanMoney(String code, String name, Integer sortOrder, long amount) {
+    }
+
+    public List<PlanMoney> grossByPlan(ReportQuery q) {
+        Where w = payment(q);
+        return jdbc.query("SELECT coalesce(p.plan_code, 'UNKNOWN'), coalesce(p.plan_name, 'Unknown'), min(pl.sort_order), sum(p.amount_pesewas) "
+                + "FROM master.billing_payments p LEFT JOIN master.plans pl ON pl.id = p.plan_id WHERE " + SUCCESS
+                + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql + " GROUP BY 1, 2",
+                (rs, i) -> new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4)),
+                args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+    }
+
+    public List<PlanMoney> refundedByPlan(ReportQuery q) {
+        return jdbc.query("SELECT coalesce(p.plan_code, 'UNKNOWN'), coalesce(p.plan_name, 'Unknown'), min(pl.sort_order), sum(r.amount_pesewas) "
+                + "FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id LEFT JOIN master.plans pl ON pl.id = p.plan_id "
+                + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'"
+                + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : "") + " GROUP BY 1, 2",
+                (rs, i) -> new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4)), filterArgs(q, true));
+    }
+
+    // ------------------------------------------------------------------------------------------------------ payment counts
+
+    /** Subscriptions whose FIRST successful non-verification payment (per tenant and environment) is in the range. */
+    public long newSubscriptions(ReportQuery q) {
+        Where w = payment(q);
+        Long v = jdbc.queryForObject("SELECT count(*) FROM master.billing_payments p WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql
+                + " AND NOT EXISTS (SELECT 1 FROM master.billing_payments o WHERE o.tenant_id = p.tenant_id AND o.environment = p.environment "
+                + "AND o.status = 'SUCCESS' AND o.purpose <> 'CARD_VERIFY' AND (o.paid_at < p.paid_at OR (o.paid_at = p.paid_at AND o.id < p.id)))",
+                Long.class, args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        return v == null ? 0 : v;
+    }
+
+    public record Failed(long count, long amount) {
+    }
+
+    public Failed failed(ReportQuery q) {
+        Where w = payment(q);
+        Map<String, Object> m = jdbc.queryForMap("SELECT count(*) AS c, coalesce(sum(p.amount_pesewas), 0) AS a FROM master.billing_payments p "
+                + "WHERE p.status = 'FAILED' AND p.created_at >= ? AND p.created_at < ? AND " + w.sql, args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        return new Failed(((Number) m.get("c")).longValue(), ((Number) m.get("a")).longValue());
+    }
+
+    // ------------------------------------------------------------------------------------------------- subscription history
+
+    public record AsAt(long mrr, long active, long riskSubscriptions, long riskAmount) {
+    }
+
+    private static final String DELTAS = "coalesce(sum(CASE WHEN h.mrr_pesewas IS NOT NULL AND %1$s THEN h.mrr_pesewas ELSE 0 END), 0) "
+            + "- coalesce(sum(CASE WHEN h.prev_mrr_pesewas IS NOT NULL AND %2$s THEN h.prev_mrr_pesewas ELSE 0 END), 0), "
+            + "coalesce(sum(CASE WHEN h.mrr_pesewas IS NOT NULL AND %1$s THEN 1 ELSE 0 END), 0) "
+            + "- coalesce(sum(CASE WHEN h.prev_mrr_pesewas IS NOT NULL AND %2$s THEN 1 ELSE 0 END), 0), "
+            + "coalesce(sum(CASE WHEN h.risk_pesewas IS NOT NULL AND %1$s THEN 1 ELSE 0 END), 0) "
+            + "- coalesce(sum(CASE WHEN h.prev_risk_pesewas IS NOT NULL AND %2$s THEN 1 ELSE 0 END), 0), "
+            + "coalesce(sum(CASE WHEN h.risk_pesewas IS NOT NULL AND %1$s THEN h.risk_pesewas ELSE 0 END), 0) "
+            + "- coalesce(sum(CASE WHEN h.prev_risk_pesewas IS NOT NULL AND %2$s THEN h.prev_risk_pesewas ELSE 0 END), 0)";
+
+    /** Arguments in placeholder order of {@link #DELTAS}: after x4 filters, prev x4 (each of the four sums uses both). */
+    private static Object[] deltaArgs(ReportQuery q) {
+        Where a = historyAfter(q);
+        Where p = historyPrev(q);
+        List<Object> out = new ArrayList<>();
+        // order of appearance in DELTAS: after(mrr), prev(mrr), after(active), prev(active), after(risk n), prev(risk n), after(risk sum), prev(risk sum)
+        for (int i = 0; i < 4; i++) {
+            out.addAll(a.args);
+            out.addAll(p.args);
+        }
+        return out.toArray();
+    }
+
+    private static String deltas(ReportQuery q) {
+        return String.format(DELTAS, "(" + historyAfter(q).sql + ")", "(" + historyPrev(q).sql + ")");
+    }
+
+    /** MRR, active subscriptions and outstanding as at {@code at} (rows before it). */
+    public AsAt asAt(ReportQuery q, Instant at) {
+        Object[] d = deltaArgs(q);
+        return jdbc.query("SELECT " + deltas(q) + " FROM master.billing_subscription_history h WHERE h.occurred_at < ?",
+                rs -> {
+                    rs.next();
+                    return new AsAt(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4));
+                }, args(d, new Object[]{ts(at)}));
+    }
+
+    /** Per-bucket MRR / active deltas; rows before the first bucket are folded into it. Rows at or after {@code to} are excluded. */
+    public Map<LocalDateTime, long[]> mrrDeltasByBucket(ReportQuery q, ReportBuckets g, LocalDateTime first) {
+        Object[] d = deltaArgs(q);
+        Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
+        jdbc.query("SELECT GREATEST(date_trunc('" + g.key() + "', h.occurred_at AT TIME ZONE 'UTC'), CAST(? AS timestamp)) AS b, " + deltas(q)
+                        + " FROM master.billing_subscription_history h WHERE h.occurred_at < ? GROUP BY 1",
+                (RowCallbackHandler) rs -> out.put(rs.getObject(1, LocalDateTime.class), new long[]{rs.getLong(2), rs.getLong(3)}),
+                args(new Object[]{first.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME)}, d, new Object[]{ts(q.to())}));
+        return out;
+    }
+
+    public record Cancels(long scheduled, long effective) {
+    }
+
+    private static final String CANCEL_SCHEDULED = "h.event_type = 'CANCEL_REQUESTED' AND h.billing_mode = 'PAYSTACK'";
+    private static final String CANCEL_EFFECTIVE = "h.lifecycle_status IN ('CANCELED', 'EXPIRED') AND (h.prev_lifecycle_status IS NULL "
+            + "OR h.prev_lifecycle_status NOT IN ('CANCELED', 'EXPIRED')) AND h.billing_mode = 'PAYSTACK'";
+
+    public Cancels cancellations(ReportQuery q) {
+        Where w = historyAfter(q);
+        return jdbc.query("SELECT coalesce(sum(CASE WHEN " + CANCEL_SCHEDULED + " THEN 1 ELSE 0 END), 0), coalesce(sum(CASE WHEN " + CANCEL_EFFECTIVE
+                + " THEN 1 ELSE 0 END), 0) FROM master.billing_subscription_history h WHERE h.occurred_at >= ? AND h.occurred_at < ? AND " + w.sql,
+                rs -> {
+                    rs.next();
+                    return new Cancels(rs.getLong(1), rs.getLong(2));
+                }, args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+    }
+
+    public record Trials(long ended, long converted) {
+    }
+
+    private static final String TRIAL_BASE = "h.prev_lifecycle_status = 'TRIALING' AND h.lifecycle_status <> 'TRIALING' AND h.billing_mode = 'PAYSTACK' "
+            + "AND h.prev_trial_ends_at >= ? AND h.prev_trial_ends_at < ? "
+            + "AND NOT EXISTS (SELECT 1 FROM master.billing_subscription_history z WHERE z.tenant_id = h.tenant_id AND z.event_type = 'TRIAL_STARTED' "
+            + "AND z.trial_zero_length AND z.trial_ends_at = h.prev_trial_ends_at)";
+    private static final String CONVERTED = "EXISTS (SELECT 1 FROM master.billing_payments c WHERE c.tenant_id = h.tenant_id AND c.environment = h.prev_environment "
+            + "AND c.status = 'SUCCESS' AND c.purpose = 'TRIAL_CONVERSION' AND c.paid_at >= h.prev_trial_ends_at)";
+
+    public Trials trials(ReportQuery q) {
+        Where w = historyPrev(q);
+        return jdbc.query("SELECT count(*), coalesce(sum(CASE WHEN " + CONVERTED + " THEN 1 ELSE 0 END), 0) FROM master.billing_subscription_history h WHERE "
+                + TRIAL_BASE + " AND " + w.sql, rs -> {
+            rs.next();
+            return new Trials(rs.getLong(1), rs.getLong(2));
+        }, args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+    }
+
+    // ------------------------------------------------------------------------------------------------------- bucketed flows
+
+    private static String bucket(ReportBuckets g, String column) {
+        return "date_trunc('" + g.key() + "', " + column + " AT TIME ZONE 'UTC')";
+    }
+
+    private static void fill(Map<LocalDateTime, long[]> out, java.sql.ResultSet rs, int cols) throws java.sql.SQLException {
+        long[] v = new long[cols];
+        for (int i = 0; i < cols; i++) {
+            v[i] = rs.getLong(i + 2);
+        }
+        out.put(rs.getObject(1, LocalDateTime.class), v);
+    }
+
+    /** gross per bucket */
+    public Map<LocalDateTime, long[]> grossByBucket(ReportQuery q, ReportBuckets g) {
+        Where w = payment(q);
+        Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
+        jdbc.query("SELECT " + bucket(g, "p.paid_at") + ", coalesce(sum(p.amount_pesewas), 0) FROM master.billing_payments p WHERE " + SUCCESS
+                        + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql + " GROUP BY 1",
+                (RowCallbackHandler) rs -> fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        return out;
+    }
+
+    public Map<LocalDateTime, long[]> refundedByBucket(ReportQuery q, ReportBuckets g) {
+        Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
+        jdbc.query("SELECT " + bucket(g, "r.completed_at") + ", coalesce(sum(r.amount_pesewas), 0) FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id "
+                        + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'"
+                        + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : "") + " GROUP BY 1",
+                (RowCallbackHandler) rs -> fill(out, rs, 1), filterArgs(q, true));
+        return out;
+    }
+
+    public Map<LocalDateTime, long[]> newByBucket(ReportQuery q, ReportBuckets g) {
+        Where w = payment(q);
+        Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
+        jdbc.query("SELECT " + bucket(g, "p.paid_at") + ", count(*) FROM master.billing_payments p WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql
+                        + " AND NOT EXISTS (SELECT 1 FROM master.billing_payments o WHERE o.tenant_id = p.tenant_id AND o.environment = p.environment "
+                        + "AND o.status = 'SUCCESS' AND o.purpose <> 'CARD_VERIFY' AND (o.paid_at < p.paid_at OR (o.paid_at = p.paid_at AND o.id < p.id))) GROUP BY 1",
+                (RowCallbackHandler) rs -> fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        return out;
+    }
+
+    public Map<LocalDateTime, long[]> failedByBucket(ReportQuery q, ReportBuckets g) {
+        Where w = payment(q);
+        Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
+        jdbc.query("SELECT " + bucket(g, "p.created_at") + ", count(*) FROM master.billing_payments p WHERE p.status = 'FAILED' AND p.created_at >= ? AND p.created_at < ? AND "
+                + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        return out;
+    }
+
+    public Map<LocalDateTime, long[]> cancelledByBucket(ReportQuery q, ReportBuckets g) {
+        Where w = historyAfter(q);
+        Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
+        jdbc.query("SELECT " + bucket(g, "h.occurred_at") + ", count(*) FROM master.billing_subscription_history h WHERE h.occurred_at >= ? AND h.occurred_at < ? AND "
+                + CANCEL_EFFECTIVE + " AND " + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 1),
+                args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        return out;
+    }
+
+    public Map<LocalDateTime, long[]> trialsByBucket(ReportQuery q, ReportBuckets g) {
+        Where w = historyPrev(q);
+        Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
+        jdbc.query("SELECT " + bucket(g, "h.prev_trial_ends_at") + ", count(*), coalesce(sum(CASE WHEN " + CONVERTED + " THEN 1 ELSE 0 END), 0) "
+                + "FROM master.billing_subscription_history h WHERE " + TRIAL_BASE + " AND " + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 2),
+                args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        return out;
+    }
+
+    // ----------------------------------------------------------------------------------------------------------------- CSV
+
+    /** One export row: payment (positive amount) or completed refund (negative amount), oldest first. */
+    public record ExportRow(String kind, long id, String reference, String tenantSlug, String planCode, String purpose, long amountPesewas,
+                            String currency, Instant occurredAt) {
+    }
+
+    /** Streams the rows with a cursor (fetch size 1000) so a 24-month export never sits in memory. */
+    public void export(ReportQuery q, java.util.function.Consumer<ExportRow> sink) {
+        Where w = payment(q);
+        List<Object> a = new ArrayList<>();
+        a.add(ts(q.from()));
+        a.add(ts(q.to()));
+        a.addAll(w.args);
+        a.addAll(List.of(ts(q.from()), ts(q.to())));
+        a.add(q.environment().name());
+        if (q.planId() != null) {
+            a.add(q.planId());
+        }
+        if (q.interval() != null) {
+            a.add(q.interval().name());
+        }
+        String sql = "SELECT kind, id, reference, tenant_slug, plan_code, purpose, amount, currency, at FROM ("
+                + "SELECT 'PAYMENT' AS kind, p.id, p.reference, p.tenant_slug, p.plan_code, p.purpose, p.amount_pesewas AS amount, p.currency, p.paid_at AS at "
+                + "FROM master.billing_payments p WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql
+                + " UNION ALL SELECT 'REFUND', r.id, p.reference, p.tenant_slug, p.plan_code, p.purpose, -r.amount_pesewas, p.currency, r.completed_at "
+                + "FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? "
+                + "AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'" + (q.planId() != null ? " AND p.plan_id = ?" : "")
+                + (q.interval() != null ? " AND p.plan_interval = ?" : "") + ") x ORDER BY at, kind, id";
+        JdbcTemplate cursor = new JdbcTemplate(jdbc.getDataSource());
+        cursor.setFetchSize(1000);
+        cursor.query(sql, (RowCallbackHandler) rs -> sink.accept(new ExportRow(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getString(4),
+                rs.getString(5), rs.getString(6), rs.getLong(7), rs.getString(8), rs.getTimestamp(9).toInstant())), a.toArray());
+    }
+}
