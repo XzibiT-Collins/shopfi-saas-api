@@ -269,8 +269,8 @@ class PaymentReleaseIntegrationTest extends AbstractConsoleIntegrationTest {
     }
 
     /**
-     * BILL-06b L4 (kills Z14): a FLAGGED retry released while retries are still left schedules NO automatic retry: no next billing instant,
-     * no RETRY_SCHEDULED notice, and the rounds of the following days charge nothing (only the member or the console may pay again).
+     * BILL-06b L4 (kills Z14): a FLAGGED retry released while retries are still left schedules NO automatic retry: the payment state is FAILED (not
+     * RETRYING), no RETRY_SCHEDULED notice, and the rounds of the following days charge nothing (only the member or the console may pay again).
      */
     @Test
     void releasingAFlaggedRetry_withRetriesLeft_schedulesNoAutomaticRetry_andTheRoundsChargeNothing() throws Exception {
@@ -294,7 +294,7 @@ class PaymentReleaseIntegrationTest extends AbstractConsoleIntegrationTest {
         MockHttpServletResponse r = release(id, "Checked at Paystack: wrong amount on the retry", idem());
         assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
         assertThat(body(r).at("/data/status").asText()).isEqualTo("FAILED");
-        assertThat(subscriptionField("next_billing_at")).as("no automatic retry after a released flagged charge").isNull();
+        assertThat(subscriptionField("payment_status")).as("no automatic retry after a released flagged charge: FAILED, not RETRYING").isEqualTo("FAILED");
         assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND dedupe_key = ?", tenantId, "retry-scheduled:" + id))
                 .as("no RETRY_SCHEDULED notice").isZero();
         int charges = fake.totalChargesCreated();

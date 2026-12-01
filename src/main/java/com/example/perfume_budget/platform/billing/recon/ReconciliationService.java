@@ -308,7 +308,7 @@ public class ReconciliationService {
                 if (r.createdAt().plus(REFUND_FINDING_AFTER).isBefore(now) && stillPending(r.id())) {
                     tx.executeWithoutResult(s -> {
                         if (findings.raise(env, "STATUS_MISMATCH", r.reference(), "refund-unresolved:" + r.key(), r.tenantId(), r.tenantSlug(),
-                                "REFUND_PENDING", r.amount(), "unconfirmed", null, runId)) {
+                                "PENDING", r.amount(), "unconfirmed", null, runId)) {
                             counts[2]++;
                         }
                     });
@@ -402,7 +402,7 @@ public class ReconciliationService {
                         "SELECT EXISTS (SELECT 1 FROM master.billing_refunds WHERE refund_key = ? AND status = 'FAILED')", Boolean.class, key))) {
                     // BILL-06b: Paystack processed a refund we hold as FAILED (for example released as NOT_RECEIVED): never moved back, reported
                     tx.executeWithoutResult(s -> {
-                        if (findings.raise(env, "STATUS_MISMATCH", r.transactionReference(), "refund-processed-after-failed:" + key, null, null, "REFUND_FAILED",
+                        if (findings.raise(env, "STATUS_MISMATCH", r.transactionReference(), "refund-processed-after-failed:" + key, null, null, "FAILED",
                                 null, r.status(), r.amountPesewas(), runId)) {
                             counts[2]++;
                         }

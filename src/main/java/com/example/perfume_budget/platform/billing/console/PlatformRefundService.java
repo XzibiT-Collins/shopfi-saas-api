@@ -137,6 +137,9 @@ public class PlatformRefundService {
         BillingSettingsData cfg = gate.require();
         requireConfirmation(r, cfg);
         Verified verified = null;
+        if (peek.flagged() && !peek.status().equals("SUCCESS") && !peek.purpose().equals("CARD_VERIFY") && peek.environment() != cfg.activeEnvironment()) {
+            throw BillingErrors.refundNotAllowed("WRONG_ENVIRONMENT"); // a flagged payment of the other environment is never verified
+        }
         if (needsVerify(peek, cfg)) {
             requireFlaggedWindow(peek, cfg);
             verified = verifyFlagged(peek); // the provider call happens BEFORE any lock or row

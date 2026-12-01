@@ -101,9 +101,12 @@ class FlaggedPaymentRefundIntegrationTest extends AbstractConsoleIntegrationTest
         MockHttpServletResponse more = refund(paymentId, 2, idem());
         assertThat(body(more).at("/data/code").asText()).isEqualTo("REFUND_EXCEEDS_REMAINING");
         assertThat(body(more).at("/data/remainingPesewas").asLong()).isEqualTo(1);
-        // and the second charge is refundable as any successful payment
+        // and the second charge is refundable as any successful payment (its paid_at comes from the fake's wall clock, so the billing
+        // clock is moved next to it for the window; the flagged refunds above use the billing clock's created_at)
         long secondId = scalar("SELECT id FROM master.billing_payments WHERE reference = ?", second);
-        assertThat(refund(secondId, 100, idem()).getStatus()).isEqualTo(200);
+        billingClock.moveTo(java.time.Instant.now().plus(Duration.ofDays(1)));
+        MockHttpServletResponse secondRefund = refund(secondId, 100, idem());
+        assertThat(secondRefund.getStatus()).as(secondRefund.getContentAsString()).isEqualTo(200);
         // nothing refunded by itself: exactly the three refunds asked for
         assertThat(refundCalls()).isEqualTo(3);
         assertThat(audit("REFUND_COMPLETED")).isEqualTo(3);
