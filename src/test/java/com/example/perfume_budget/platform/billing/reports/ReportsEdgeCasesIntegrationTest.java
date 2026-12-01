@@ -93,7 +93,9 @@ class ReportsEdgeCasesIntegrationTest extends AbstractReportsIntegrationTest {
     void aHistoryRowExactlyAtTo_isOutsideTheRange_oneExactlyAtFrom_isInside() throws Exception {
         // 205 becomes ACTIVE exactly at `from` (in MRR as at `to`), 206 exactly at `to` (not yet); 207 ends exactly at `to` (not a cancellation)
         hist(null, s(205, LifecycleStatus.ACTIVE, BillingMode.PAYSTACK, null), BillingEventType.TRIAL_CHARGE_SUCCEEDED, FROM);
-        hist(null, s(206, LifecycleStatus.ACTIVE, BillingMode.PAYSTACK, null), BillingEventType.TRIAL_CHARGE_SUCCEEDED, TO);
+        // 206 has another price, so including it while 207's end is also wrongly included can never balance out
+        hist(null, state(206, 1, M, LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, BillingMode.PAYSTACK, false, "LIVE", 99900L, null),
+                BillingEventType.TRIAL_CHARGE_SUCCEEDED, TO);
         hist(null, s(207, LifecycleStatus.ACTIVE, BillingMode.PAYSTACK, null), BillingEventType.TRIAL_CHARGE_SUCCEEDED, "2026-11-01T10:00:00Z");
         hist(s(207, LifecycleStatus.ACTIVE, BillingMode.PAYSTACK, null), s(207, LifecycleStatus.CANCELED, BillingMode.PAYSTACK, null),
                 BillingEventType.CANCEL_EFFECTIVE, TO);
