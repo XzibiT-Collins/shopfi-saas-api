@@ -48,6 +48,8 @@ CREATE TABLE billing_subscription_history
 CREATE INDEX idx_bsh_time ON billing_subscription_history (occurred_at, id);
 CREATE INDEX idx_bsh_tenant ON billing_subscription_history (tenant_id, occurred_at);
 CREATE INDEX idx_bsh_trial_start ON billing_subscription_history (tenant_id, trial_ends_at) WHERE event_type = 'TRIAL_STARTED' AND trial_zero_length;
+-- trial conversion: the rows that LEAVE a trial, by the trial end they held
+CREATE INDEX idx_bsh_trial_exit ON billing_subscription_history (prev_trial_ends_at) WHERE prev_lifecycle_status = 'TRIALING' AND lifecycle_status <> 'TRIALING';
 
 CREATE TRIGGER trg_billing_subscription_history_append_only
     BEFORE UPDATE OR DELETE ON billing_subscription_history
@@ -69,8 +71,12 @@ SELECT s.tenant_id, s.updated_at, 'BASELINE', s.environment, s.plan_id, s.billin
                 THEN coalesce(s.locked_price_pesewas, 0) END
 FROM tenant_subscriptions s;
 
--- Ledger indexes (every predicate below is the report's own: SUCCESS non-verification payments, FAILED attempts, COMPLETED refunds)
-CREATE INDEX idx_bpay_rep_paid ON billing_payments (environment, paid_at) WHERE status = 'SUCCESS' AND purpose <> 'CARD_VERIFY';
+-- Ledger indexes (every predicate below is the report's own: SUCCESS non-verification payments, FAILED attempts, COMPLETED refunds);
+-- the INCLUDE columns let the range sums run as index-only scans
+CREATE INDEX idx_bpay_rep_paid ON billing_payments (environment, paid_at) INCLUDE (amount_pesewas, fees_pesewas, plan_id, plan_interval, tenant_id, id)
+    WHERE status = 'SUCCESS' AND purpose <> 'CARD_VERIFY';
 CREATE INDEX idx_bpay_rep_first ON billing_payments (tenant_id, environment, paid_at, id) WHERE status = 'SUCCESS' AND purpose <> 'CARD_VERIFY';
-CREATE INDEX idx_bpay_rep_failed ON billing_payments (environment, created_at) WHERE status = 'FAILED';
-CREATE INDEX idx_brefund_rep_done ON billing_refunds (environment, completed_at) WHERE status = 'COMPLETED';
+CREATE INDEX idx_bpay_rep_failed ON billing_payments (environment, created_at) INCLUDE (amount_pesewas, plan_id, plan_interval) WHERE status = 'FAILED';
+CREATE INDEX idx_brefund_rep_done ON billing_refunds (environment, completed_at) INCLUDE (amount_pesewas, payment_id) WHERE status = 'COMPLETED';
+-- trial conversion: the paid first period of a trial (period_start = the trial end)
+CREATE INDEX idx_bpay_rep_first_period ON billing_payments (tenant_id, environment, period_start) WHERE status = 'SUCCESS' AND purpose IN ('TRIAL_CONVERSION', 'RETRY');

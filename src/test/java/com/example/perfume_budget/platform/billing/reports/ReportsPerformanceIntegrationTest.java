@@ -19,6 +19,7 @@ class ReportsPerformanceIntegrationTest extends AbstractReportsIntegrationTest {
 
     @Autowired ReportsService service;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ReportsRepository repo;
 
     private void generate() {
         exec("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, status, attempt_no, "
@@ -32,9 +33,10 @@ class ReportsPerformanceIntegrationTest extends AbstractReportsIntegrationTest {
                 + "complimentary, payment_status, locked_price_pesewas, trial_ends_at, mrr_pesewas, prev_lifecycle_status, prev_environment, prev_plan_id, prev_interval, prev_trial_ends_at) "
                 + "SELECT 100000 + (g % 50000), timestamptz '2025-01-01' + (g % 700) * interval '1 day', 'TRIAL_CHARGE_SUCCEEDED', 'LIVE', 1 + (g % 3), 'MONTHLY', 'ACTIVE', 'PAYSTACK', FALSE, 'CURRENT', "
                 + "14900, timestamptz '2025-01-01' + (g % 700) * interval '1 day', 14900, 'TRIALING', 'LIVE', 1 + (g % 3), 'MONTHLY', timestamptz '2025-01-01' + (g % 700) * interval '1 day' FROM generate_series(1, 150000) g");
-        jdbc.execute("ANALYZE master.billing_payments");
-        jdbc.execute("ANALYZE master.billing_refunds");
-        jdbc.execute("ANALYZE master.billing_subscription_history");
+        // the steady state autovacuum keeps in production: statistics and the visibility map (index-only scans)
+        jdbc.execute("VACUUM ANALYZE master.billing_payments");
+        jdbc.execute("VACUUM ANALYZE master.billing_refunds");
+        jdbc.execute("VACUUM ANALYZE master.billing_subscription_history");
     }
 
     private static long bestOf3(Runnable r) {
@@ -55,6 +57,18 @@ class ReportsPerformanceIntegrationTest extends AbstractReportsIntegrationTest {
         generate();
         ReportQuery month = new ReportQuery(Instant.parse("2026-02-01T00:00:00Z"), Instant.parse("2026-03-01T00:00:00Z"), BillingEnvironment.LIVE, null, null);
         ReportQuery quarter = new ReportQuery(Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-04-01T00:00:00Z"), BillingEnvironment.LIVE, 2L, BillingInterval.MONTHLY);
+        for (ReportQuery q : new ReportQuery[]{month, quarter}) { // per-query profile (printed only, the bound is on the endpoints below)
+            StringBuilder b = new StringBuilder("BILL07-PERF-QUERY " + (q == month ? "month" : "quarter"));
+            b.append(" revenue=").append(bestOf3(() -> repo.revenue(q))).append("ms");
+            b.append(" asAt=").append(bestOf3(() -> repo.asAt(q, q.to()))).append("ms");
+            b.append(" cancellations=").append(bestOf3(() -> repo.cancellations(q))).append("ms");
+            b.append(" failed=").append(bestOf3(() -> repo.failed(q))).append("ms");
+            b.append(" trials=").append(bestOf3(() -> repo.trials(q))).append("ms");
+            b.append(" new=").append(bestOf3(() -> repo.newSubscriptions(q))).append("ms");
+            b.append(" grossByPlan=").append(bestOf3(() -> repo.grossByPlan(q))).append("ms");
+            b.append(" refundedByPlan=").append(bestOf3(() -> repo.refundedByPlan(q))).append("ms");
+            System.out.println(b);
+        }
         long summaryMs = bestOf3(() -> service.summary(month));
         long filteredMs = bestOf3(() -> service.summary(quarter));
         long seriesMs = bestOf3(() -> service.timeseries(quarter, "REVENUE", "week"));
