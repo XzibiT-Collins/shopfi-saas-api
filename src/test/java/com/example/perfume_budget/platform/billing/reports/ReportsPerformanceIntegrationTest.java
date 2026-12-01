@@ -100,7 +100,7 @@ class ReportsPerformanceIntegrationTest extends AbstractReportsIntegrationTest {
         assertThat(refundPlan).contains("idx_brefund_rep_done").doesNotContain("Seq Scan on billing_refunds");
         assertThat(String.join("\n", jdbc.queryForList("EXPLAIN SELECT count(*) FROM master.billing_report_first_payments f WHERE f.paid_at >= '2026-02-01' "
                 + "AND f.paid_at < '2026-03-01' AND f.environment = 'LIVE'", String.class))).doesNotContain("Seq Scan on billing_payments");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM master.billing_report_first_payments", Long.class)).as("one row per tenant").isEqualTo(50000L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM master.billing_report_first_payments", Long.class)).as("one row per tenant with a successful payment (every 20th tenant only ever failed)").isEqualTo(47500L);
 
         // the export of a month of this ledger streams (generated once: 500k rows are not inserted twice)
         long[] n = {0};

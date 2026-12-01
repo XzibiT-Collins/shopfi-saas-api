@@ -24,12 +24,51 @@ import java.util.Map;
  * same answer later). Figures come from the immutable payment / refund ledger and the subscription history.
  */
 @Service
+@com.example.perfume_budget.entitlement.NotPlanGated(reason = "platform-scope billing reports: read-only master queries on its own threads, never a tenant schema or a gated service")
 public class ReportsService {
 
     private final ReportsRepository repo;
+    /**
+     * The independent range scans of one report (the payment ledger, the refund ledger, the trial exits) run side by side so a 24-month
+     * range stays inside the AC4 bound. Three platform threads at most (three extra pool connections for the few SUPER_ADMIN callers);
+     * fresh threads, so no TenantContext is ever inherited; every query is read-only and schema-qualified.
+     */
+    private final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(3, new java.util.concurrent.ThreadFactory() {
+        private final java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "billing-reports-" + n.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        }
+    });
 
     public ReportsService(ReportsRepository repo) {
         this.repo = repo;
+    }
+
+    @jakarta.annotation.PreDestroy
+    void shutdown() {
+        pool.shutdownNow();
+    }
+
+    private <T> java.util.concurrent.Future<T> async(java.util.concurrent.Callable<T> task) {
+        return pool.submit(task);
+    }
+
+    private static <T> T join(java.util.concurrent.Future<T> f) {
+        try {
+            return f.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("report interrupted", e);
+        } catch (java.util.concurrent.ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new IllegalStateException(e.getCause());
+        }
     }
 
     /** {@code round_half_up(numerator / denominator)} for non-negative numerator and positive denominator, on integers. */
@@ -44,8 +83,16 @@ public class ReportsService {
 
     public ReportViews.Summary summary(ReportQuery q) {
         // one range scan per ledger table: the totals are the sums of the per-plan rows (which add up to them by construction)
-        List<ReportsRepository.PlanMoney> grossRows = repo.grossByPlan(q);
-        List<ReportsRepository.PlanMoney> refundRows = repo.refundedByPlan(q);
+        var grossF = async(() -> repo.grossByPlan(q));
+        var refundF = async(() -> repo.refundedByPlan(q));
+        var trialsF = async(() -> repo.trials(q));
+        ReportsRepository.AsAt asAt = repo.asAt(q, q.to());
+        ReportsRepository.Cancels cancels = repo.cancellations(q);
+        ReportsRepository.Failed failed = repo.failed(q);
+        long newSubscriptions = repo.newSubscriptions(q);
+        List<ReportsRepository.PlanMoney> grossRows = join(grossF);
+        List<ReportsRepository.PlanMoney> refundRows = join(refundF);
+        ReportsRepository.Trials trials = join(trialsF);
         long gross = 0;
         Long fees = null;
         for (ReportsRepository.PlanMoney g : grossRows) {
@@ -56,15 +103,11 @@ public class ReportsService {
         }
         long refunded = refundRows.stream().mapToLong(ReportsRepository.PlanMoney::amount).sum();
         ReportsRepository.Money money = new ReportsRepository.Money(gross, fees, refunded);
-        ReportsRepository.AsAt asAt = repo.asAt(q, q.to());
-        ReportsRepository.Cancels cancels = repo.cancellations(q);
-        ReportsRepository.Failed failed = repo.failed(q);
-        ReportsRepository.Trials trials = repo.trials(q);
         Integer rate = trials.ended() == 0 ? null : (int) roundHalfUp(trials.converted() * 10000L, trials.ended());
         Long arpu = asAt.active() <= 0 ? null : roundHalfUp(asAt.mrr(), asAt.active());
         return new ReportViews.Summary(range(q), new ReportViews.Filters(q.environment(), q.planId(), q.interval() == null ? null : q.interval().name()),
                 new ReportViews.Revenue(money.gross(), money.refunded(), money.gross() - money.refunded(), money.fees()),
-                asAt.mrr(), asAt.active(), repo.newSubscriptions(q), new ReportViews.Cancellations(cancels.scheduled(), cancels.effective()),
+                asAt.mrr(), asAt.active(), newSubscriptions, new ReportViews.Cancellations(cancels.scheduled(), cancels.effective()),
                 new ReportViews.FailedPayments(failed.count(), failed.amount()), new ReportViews.TrialConversion(trials.ended(), trials.converted(), rate),
                 new ReportViews.Outstanding(asAt.riskSubscriptions(), asAt.riskAmount()), byPlan(grossRows, refundRows), arpu, ReportViews.definitions());
     }
@@ -113,7 +156,7 @@ public class ReportsService {
         switch (metric) {
             case "MRR" -> {
                 unit = "PESEWAS";
-                Map<LocalDateTime, long[]> d = repo.mrrDeltasByBucket(q, g, buckets.get(0));
+                Map<LocalDateTime, long[]> d = repo.mrrDeltasByBucket(q, g);
                 long running = 0;
                 for (LocalDateTime b : buckets) {
                     running += d.getOrDefault(b, new long[2])[0];
@@ -122,8 +165,9 @@ public class ReportsService {
             }
             case "REVENUE" -> {
                 unit = "PESEWAS";
+                var refundedF = async(() -> repo.refundedByBucket(q, g));
                 Map<LocalDateTime, long[]> gross = repo.grossByBucket(q, g);
-                Map<LocalDateTime, long[]> refunded = repo.refundedByBucket(q, g);
+                Map<LocalDateTime, long[]> refunded = join(refundedF);
                 for (LocalDateTime b : buckets) {
                     points.add(point(b, gross.getOrDefault(b, new long[1])[0] - refunded.getOrDefault(b, new long[1])[0]));
                 }

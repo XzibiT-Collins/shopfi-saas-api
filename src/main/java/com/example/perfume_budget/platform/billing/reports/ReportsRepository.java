@@ -207,13 +207,12 @@ public class ReportsRepository {
     }
 
     /** Per-bucket MRR / active deltas; rows before the first bucket are folded into it. Rows at or after {@code to} are excluded. */
-    public Map<LocalDateTime, long[]> mrrDeltasByBucket(ReportQuery q, ReportBuckets g, LocalDateTime first) {
+    public Map<LocalDateTime, long[]> mrrDeltasByBucket(ReportQuery q, ReportBuckets g) {
         Object[] d = deltaArgs(q);
+        Buckets b = new Buckets(q, g);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
-        jdbc.query("SELECT GREATEST(date_trunc('" + g.key() + "', h.occurred_at AT TIME ZONE 'UTC'), CAST(? AS timestamp)) AS b, " + deltas(q)
-                        + " FROM master.billing_subscription_history h WHERE h.occurred_at < ? GROUP BY 1",
-                (RowCallbackHandler) rs -> out.put(rs.getObject(1, LocalDateTime.class), new long[]{rs.getLong(2), rs.getLong(3)}),
-                args(new Object[]{first.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME)}, d, new Object[]{ts(q.to())}));
+        jdbc.query("SELECT " + b.sql("h.occurred_at") + " AS b, " + deltas(q) + " FROM master.billing_subscription_history h WHERE h.occurred_at < ? GROUP BY 1",
+                (RowCallbackHandler) rs -> b.fill(out, rs, 2), args(d, new Object[]{ts(q.to())}));
         return out;
     }
 
@@ -261,67 +260,97 @@ public class ReportsRepository {
 
     // ------------------------------------------------------------------------------------------------------- bucketed flows
 
-    private static String bucket(ReportBuckets g, String column) {
-        return "date_trunc('" + g.key() + "', " + column + " AT TIME ZONE 'UTC')";
-    }
+    /**
+     * The UTC buckets of a series as one {@code width_bucket} over the bucket starts (computed by {@link ReportBuckets}, the single
+     * definition of the boundaries): a binary search per row instead of a time-zone conversion and truncation, and the SQL and the
+     * Java side can never disagree on a boundary. Index 0 (before the first start) folds into the first bucket (the MRR "as at" sum).
+     */
+    private static final class Buckets {
+        final List<LocalDateTime> starts;
 
-    private static void fill(Map<LocalDateTime, long[]> out, java.sql.ResultSet rs, int cols) throws java.sql.SQLException {
-        long[] v = new long[cols];
-        for (int i = 0; i < cols; i++) {
-            v[i] = rs.getLong(i + 2);
+        Buckets(ReportQuery q, ReportBuckets g) {
+            starts = g.buckets(q.from(), q.to());
         }
-        out.put(rs.getObject(1, LocalDateTime.class), v);
+
+        String sql(String column) {
+            StringBuilder b = new StringBuilder("width_bucket(").append(column).append(", '{");
+            for (int i = 0; i < starts.size(); i++) {
+                b.append(i == 0 ? "" : ",").append(ReportBuckets.instant(starts.get(i)));
+            }
+            return b.append("}'::timestamptz[])").toString();
+        }
+
+        void fill(Map<LocalDateTime, long[]> out, java.sql.ResultSet rs, int cols) throws java.sql.SQLException {
+            long[] v = new long[cols];
+            for (int i = 0; i < cols; i++) {
+                v[i] = rs.getLong(i + 2);
+            }
+            LocalDateTime key = starts.get(Math.max(0, rs.getInt(1) - 1));
+            long[] prev = out.get(key);
+            if (prev != null) {
+                for (int i = 0; i < cols; i++) {
+                    v[i] += prev[i];
+                }
+            }
+            out.put(key, v);
+        }
     }
 
     /** gross per bucket */
     public Map<LocalDateTime, long[]> grossByBucket(ReportQuery q, ReportBuckets g) {
+        Buckets b = new Buckets(q, g);
         Where w = payment(q);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
-        jdbc.query("SELECT " + bucket(g, "p.paid_at") + ", coalesce(sum(p.amount_pesewas), 0) FROM master.billing_payments p WHERE " + SUCCESS
+        jdbc.query("SELECT " + b.sql("p.paid_at") + ", coalesce(sum(p.amount_pesewas), 0) FROM master.billing_payments p WHERE " + SUCCESS
                         + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql + " GROUP BY 1",
-                (RowCallbackHandler) rs -> fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+                (RowCallbackHandler) rs -> b.fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
         return out;
     }
 
     public Map<LocalDateTime, long[]> refundedByBucket(ReportQuery q, ReportBuckets g) {
+        Buckets b = new Buckets(q, g);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
-        jdbc.query("SELECT " + bucket(g, "r.completed_at") + ", coalesce(sum(r.amount_pesewas), 0) FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id "
+        jdbc.query("SELECT " + b.sql("r.completed_at") + ", coalesce(sum(r.amount_pesewas), 0) FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id "
                         + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'"
                         + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : "") + " GROUP BY 1",
-                (RowCallbackHandler) rs -> fill(out, rs, 1), filterArgs(q, true));
+                (RowCallbackHandler) rs -> b.fill(out, rs, 1), filterArgs(q, true));
         return out;
     }
 
     public Map<LocalDateTime, long[]> newByBucket(ReportQuery q, ReportBuckets g) {
+        Buckets b = new Buckets(q, g);
         Where w = first(q);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
-        jdbc.query("SELECT " + bucket(g, "f.paid_at") + ", count(*) FROM master.billing_report_first_payments f WHERE f.paid_at >= ? AND f.paid_at < ? AND " + w.sql
-                        + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        jdbc.query("SELECT " + b.sql("f.paid_at") + ", count(*) FROM master.billing_report_first_payments f WHERE f.paid_at >= ? AND f.paid_at < ? AND " + w.sql
+                        + " GROUP BY 1", (RowCallbackHandler) rs -> b.fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
         return out;
     }
 
     public Map<LocalDateTime, long[]> failedByBucket(ReportQuery q, ReportBuckets g) {
+        Buckets b = new Buckets(q, g);
         Where w = payment(q);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
-        jdbc.query("SELECT " + bucket(g, "p.created_at") + ", count(*) FROM master.billing_payments p WHERE p.status = 'FAILED' AND p.created_at >= ? AND p.created_at < ? AND "
-                + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        jdbc.query("SELECT " + b.sql("p.created_at") + ", count(*) FROM master.billing_payments p WHERE p.status = 'FAILED' AND p.created_at >= ? AND p.created_at < ? AND "
+                + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> b.fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
         return out;
     }
 
     public Map<LocalDateTime, long[]> cancelledByBucket(ReportQuery q, ReportBuckets g) {
+        Buckets b = new Buckets(q, g);
         Where w = historyAfter(q);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
-        jdbc.query("SELECT " + bucket(g, "h.occurred_at") + ", count(*) FROM master.billing_subscription_history h WHERE h.occurred_at >= ? AND h.occurred_at < ? AND "
-                + CANCEL_EFFECTIVE + " AND " + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 1),
+        jdbc.query("SELECT " + b.sql("h.occurred_at") + ", count(*) FROM master.billing_subscription_history h WHERE h.occurred_at >= ? AND h.occurred_at < ? AND "
+                + CANCEL_EFFECTIVE + " AND " + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> b.fill(out, rs, 1),
                 args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
         return out;
     }
 
     public Map<LocalDateTime, long[]> trialsByBucket(ReportQuery q, ReportBuckets g) {
+        Buckets b = new Buckets(q, g);
         Where w = historyPrev(q);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
-        jdbc.query("SELECT " + bucket(g, "h.prev_trial_ends_at") + ", count(*), count(cv.tenant_id) "
-                + "FROM master.billing_subscription_history h" + CONVERSIONS + "WHERE " + TRIAL_BASE + " AND " + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 2),
+        jdbc.query("SELECT " + b.sql("h.prev_trial_ends_at") + ", count(*), count(cv.tenant_id) "
+                + "FROM master.billing_subscription_history h" + CONVERSIONS + "WHERE " + TRIAL_BASE + " AND " + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> b.fill(out, rs, 2),
                 args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
         return out;
     }
