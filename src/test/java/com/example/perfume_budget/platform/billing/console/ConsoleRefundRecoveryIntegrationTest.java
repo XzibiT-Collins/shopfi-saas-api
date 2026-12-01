@@ -69,6 +69,17 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         return meters.get("shopfi.billing.refund.pending.stale").tag("env", "TEST").gauge().value();
     }
 
+    /** The gauge counts every TEST refund PENDING for over an hour (other classes may have left some): what it must show now. */
+    long expectedStale() {
+        return scalar("SELECT count(*) FROM master.billing_refunds WHERE environment = 'TEST' AND status = 'PENDING' AND created_at < ?::timestamptz",
+                billingClock.now().minus(Duration.ofHours(1)).toString());
+    }
+
+    boolean counted(long refundId) {
+        return scalar("SELECT count(*) FROM master.billing_refunds WHERE id = ? AND status = 'PENDING' AND created_at < ?::timestamptz", refundId,
+                billingClock.now().minus(Duration.ofHours(1)).toString()) == 1;
+    }
+
     @Test
     void whenApplyingAnAcceptedRefundFails_theAnswerIs202Pending_theKeyKeepsIt_aRetrySendsNothing_andReconciliationCompletesIt() throws Exception {
         long p = refundable(1, 39900);
@@ -116,7 +127,8 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         reconcileAt(now.plus(Duration.ofMinutes(45)));
         assertThat(refundStatus(refundId)).as("two answers, but both inside the hour").isEqualTo("PENDING");
         assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(2);
-        assertThat(stale()).as("not yet an hour old").isZero();
+        assertThat(counted(refundId)).as("not yet an hour old").isFalse();
+        assertThat(stale()).isEqualTo((double) expectedStale());
         // a listing Paystack cannot give proves nothing and counts nothing
         fake.outage(503, "down");
         reconcileAt(now.plus(Duration.ofMinutes(50)));
@@ -132,7 +144,8 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         assertThat(meters.counter("shopfi.billing.refund.released").count()).isEqualTo(released + 1);
         assertThat(scalar("SELECT coalesce(sum(amount_pesewas), 0) FROM master.billing_refunds WHERE payment_id = ? AND status IN ('COMPLETED','PENDING')", p)).isZero();
         assertThat(scalar("SELECT count(*) FROM master.billing_adjustments WHERE payment_id = ?", p)).isZero();
-        assertThat(stale()).isZero();
+        assertThat(counted(refundId)).isFalse();
+        assertThat(stale()).isEqualTo((double) expectedStale());
         // if Paystack processes it after all, nothing moves back: a finding reports it
         fake.createRefundAtPaystack(ref(1), 7000, key, "processed");
         reconcileAt(now.plus(Duration.ofHours(3)));
@@ -150,7 +163,8 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         long refundId = body(r).at("/data/refund/id").asLong();
         reconcileAt(now.plus(Duration.ofHours(2)));
         assertThat(refundStatus(refundId)).as("one complete listing without it proves too little").isEqualTo("PENDING");
-        assertThat(stale()).isEqualTo(1);
+        assertThat(counted(refundId)).isTrue();
+        assertThat(stale()).isEqualTo((double) expectedStale()).isGreaterThanOrEqualTo(1.0);
         reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(20)));
         assertThat(refundStatus(refundId)).isEqualTo("FAILED");
         assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(2);
@@ -168,17 +182,20 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         reconcileAt(now.plus(Duration.ofHours(2)));
         assertThat(refundStatus(refundId)).as("Paystack lists it: never released").isEqualTo("PENDING");
         assertThat(audit("REFUND_UNCONFIRMED")).isZero();
-        assertThat(stale()).isEqualTo(1);
+        assertThat(counted(refundId)).isTrue();
+        assertThat(stale()).isEqualTo((double) expectedStale()).isGreaterThanOrEqualTo(1.0);
         assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE finding_key = ?", findingKey)).isZero();
         reconcileAt(now.plus(Duration.ofHours(25)));
         assertThat(refundStatus(refundId)).isEqualTo("PENDING");
         assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE type = 'STATUS_MISMATCH' AND status = 'OPEN' AND reference = ? AND finding_key = ?",
                 ref(1), findingKey)).isEqualTo(1);
-        assertThat(stale()).isEqualTo(1);
+        assertThat(counted(refundId)).isTrue();
+        assertThat(stale()).isEqualTo((double) expectedStale()).isGreaterThanOrEqualTo(1.0);
         // Paystack settles it: the next run completes it and the gauge drops
         fake.setRefundStatus(fake.lastRefundId(), "processed");
         reconcileAt(now.plus(Duration.ofHours(26)));
         assertThat(refundStatus(refundId)).isEqualTo("COMPLETED");
-        assertThat(stale()).isZero();
+        assertThat(counted(refundId)).isFalse();
+        assertThat(stale()).isEqualTo((double) expectedStale());
     }
 }
