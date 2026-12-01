@@ -17,9 +17,18 @@ import org.springframework.stereotype.Component;
 public class MemberCaller {
 
     /** The resolved caller. {@code userId} / {@code email} are the ADMIN user of the request (audit actor). */
-    public record Caller(long tenantId, String slug, Long userId, String email) {
+    public record Caller(long tenantId, String slug, Long userId, String email, BillingActor adminActor) {
+        public Caller(long tenantId, String slug, Long userId, String email) {
+            this(tenantId, slug, userId, email, null);
+        }
+
+        /** BILL-06: the platform console acting on a tenant's subscription: the audit actor is the real SUPER_ADMIN, never the tenant user. */
+        public static Caller byAdmin(long tenantId, String slug, BillingActor admin) {
+            return new Caller(tenantId, slug, null, null, admin);
+        }
+
         public BillingActor actor() {
-            return BillingActor.member(userId, email);
+            return adminActor != null ? adminActor : BillingActor.member(userId, email);
         }
     }
 

@@ -30,7 +30,8 @@ public class RefundApplyService {
 
     public enum Outcome { COMPLETED, FAILED, ALREADY_APPLIED, MISMATCH, ORPHAN, PAYMENT_NOT_SETTLED, STILL_PENDING }
 
-    private record RefundRow(long id, long tenantId, long paymentId, String environment, String refundKey, long amount, String status, boolean flagged) {
+    private record RefundRow(long id, long tenantId, long paymentId, String environment, String refundKey, long amount, String status, boolean flagged,
+                             String reason, Long requestedById, String requestedByEmail) {
     }
 
     private final JdbcTemplate jdbc;
@@ -41,9 +42,15 @@ public class RefundApplyService {
     private final ApplicationEventPublisher events;
     private final MeterRegistry meters;
     private final DocumentIssuer documents;
+    private final com.example.perfume_budget.platform.billing.outbox.BillingOutboxService outbox;
+    private final com.example.perfume_budget.platform.billing.outbox.NoticeVariables notices;
 
     public RefundApplyService(JdbcTemplate jdbc, BillingPaymentRepository payments, SubscriptionRepository subscriptions,
-                              BillingAuditService audit, BillingClock clock, ApplicationEventPublisher events, MeterRegistry meters, DocumentIssuer documents) {
+                              BillingAuditService audit, BillingClock clock, ApplicationEventPublisher events, MeterRegistry meters, DocumentIssuer documents,
+                              com.example.perfume_budget.platform.billing.outbox.BillingOutboxService outbox,
+                              com.example.perfume_budget.platform.billing.outbox.NoticeVariables notices) {
+        this.outbox = outbox;
+        this.notices = notices;
         this.documents = documents;
         this.jdbc = jdbc;
         this.payments = payments;
@@ -59,9 +66,9 @@ public class RefundApplyService {
     public Outcome apply(BillingEnvironment env, String eventType, RefundResult fetched, BillingActor actor) {
         String key = fetched.merchantNote();
         List<RefundRow> found = key == null ? List.of() : jdbc.query("SELECT id, tenant_id, payment_id, environment, refund_key, amount_pesewas, "
-                        + "status, flagged FROM master.billing_refunds WHERE refund_key = ? FOR UPDATE",
+                        + "status, flagged, reason, requested_by_id, requested_by_email FROM master.billing_refunds WHERE refund_key = ? FOR UPDATE",
                 (rs, i) -> new RefundRow(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getString(4), rs.getString(5), rs.getLong(6),
-                        rs.getString(7), rs.getBoolean(8)), key);
+                        rs.getString(7), rs.getBoolean(8), rs.getString(9), (Long) rs.getObject(10), rs.getString(11)), key);
         if (found.isEmpty()) {
             return Outcome.ORPHAN; // a refund made elsewhere (dashboard): never applied, the reconciliation finding reports it
         }
@@ -93,9 +100,12 @@ public class RefundApplyService {
             }
             jdbc.update("UPDATE master.billing_refunds SET status = 'COMPLETED', paystack_refund_id = ?, completed_at = ? WHERE id = ?",
                     fetched.id(), Timestamp.from(clock.now()), r.id());
+            // a console refund keeps its reason and the admin who asked (billing.md 11.2); a system refund (card hold) keeps the actor of the apply
+            boolean byAdmin = r.requestedByEmail() != null;
             Long adj = jdbc.queryForObject("INSERT INTO master.billing_adjustments (tenant_id, payment_id, refund_id, type, amount_pesewas, "
-                            + "reason, actor_type) VALUES (?,?,?, 'REFUND', ?, 'refund completed at Paystack', ?) RETURNING id",
-                    Long.class, r.tenantId(), p.id(), r.id(), -r.amount(), actor.type());
+                            + "reason, actor_type, actor_id, actor_email) VALUES (?,?,?, 'REFUND', ?, ?, ?, ?, ?) RETURNING id",
+                    Long.class, r.tenantId(), p.id(), r.id(), -r.amount(), byAdmin && r.reason() != null ? r.reason() : "refund completed at Paystack",
+                    byAdmin ? "PLATFORM_ADMIN" : actor.type(), byAdmin ? r.requestedById() : null, byAdmin ? r.requestedByEmail() : null);
             Map<String, Object> after = new LinkedHashMap<>();
             after.put("refundId", r.id());
             after.put("amountPesewas", r.amount());
@@ -103,6 +113,13 @@ public class RefundApplyService {
             events.publishEvent(new PaymentRefunded(r.id(), adj == null ? -1 : adj, p.id(), r.tenantId(), r.refundKey(), r.amount()));
             if (adj != null) {
                 documents.issueCreditNote(adj); // BILL-05: the credit note in THIS transaction (billing.md 10.1)
+            }
+            if (byAdmin) { // REFUND_ISSUED (16.2): the member is told; a card-hold refund is silent (no invoice, no credit note)
+                Map<String, String> vars = new LinkedHashMap<>(notices.shop(r.tenantId()));
+                vars.put("amount", com.example.perfume_budget.platform.billing.outbox.NoticeVariables.amount(r.amount()));
+                jdbc.query("SELECT number FROM master.billing_documents WHERE payment_id = ? AND type = 'INVOICE' ORDER BY id LIMIT 1",
+                        rs -> { vars.put("invoiceNumber", rs.getString(1)); }, p.id());
+                outbox.enqueue(com.example.perfume_budget.platform.billing.NotificationKind.REFUND_ISSUED, "refund-issued:" + r.id(), r.tenantId(), vars);
             }
             return Outcome.COMPLETED;
         }

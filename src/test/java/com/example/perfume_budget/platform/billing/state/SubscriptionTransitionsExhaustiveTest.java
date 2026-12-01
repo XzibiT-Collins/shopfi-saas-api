@@ -162,7 +162,7 @@ class SubscriptionTransitionsExhaustiveTest {
     void theContractTableIsParsed_everyEventHasARow() throws Exception {
         Map<BillingEventType, DocRow> doc = docTable();
         for (BillingEventType t : BillingEventType.values()) {
-            if (t.tableId().equals("BRIDGE") || t.tableId().equals("BILL03") || t == BillingEventType.TRIAL_STARTED) {
+            if (t.tableId().equals("BRIDGE") || t.tableId().equals("BILL03") || t.tableId().equals("BILL06") || t == BillingEventType.TRIAL_STARTED) {
                 continue; // BILL03 events are not rows of the contract table: SelfServiceTransitionsTest owns them
             }
             assertThat(doc).as("row of " + t).containsKey(t);
@@ -184,8 +184,8 @@ class SubscriptionTransitionsExhaustiveTest {
         long legalPairs = 0;
         long illegalPairs = 0;
         for (BillingEventType t : BillingEventType.values()) {
-            if (t == BillingEventType.TRIAL_STARTED || t.tableId().equals("BILL03")) {
-                continue;
+            if (t == BillingEventType.TRIAL_STARTED || t.tableId().equals("BILL03") || t.tableId().equals("BILL06")) {
+                continue; // the BILL-06 event is covered by AdminTransitionsTest
             }
             for (SubState s : states) {
                 for (BillingEvent e : variants(t)) {
@@ -440,12 +440,19 @@ class SubscriptionTransitionsExhaustiveTest {
                     expPeriodEnd = e.periodEnd();
                     expNext = e.nextBillingAt() != null ? e.nextBillingAt() : e.now();
                     expGrace = null;
-                } else {
+                } else { // BILL-06 (8.7): the billed point is the end instant, so a card added during the grace is charged for the term that starts there
+                    expPeriodStart = e.now();
+                    expPeriodEnd = e.now();
                     expGrace = e.graceEndsAt();
                     expNext = null;
                 }
             }
-            case TRIAL_EXTENDED -> expTrial = e.trialEndsAt() != null ? e.trialEndsAt() : s.trialEndsAt();
+            case TRIAL_EXTENDED -> {
+                expTrial = e.trialEndsAt() != null ? e.trialEndsAt() : s.trialEndsAt();
+                if (s.mode() == BillingMode.PAYSTACK && e.trialEndsAt() != null) {
+                    expNext = e.trialEndsAt(); // the first charge moves with the trial end
+                }
+            }
             case BRIDGE_TRIAL_SET -> {
                 expTrial = e.trialEndsAt() != null ? e.trialEndsAt() : s.trialEndsAt();
                 expGrace = null;
@@ -467,7 +474,7 @@ class SubscriptionTransitionsExhaustiveTest {
         assertThat(r.graceEndsAt()).as(ctx + " graceEndsAt").isEqualTo(expGrace);
         assertThat(r.complimentaryUntil()).as(ctx + " complimentaryUntil").isEqualTo(expUntil);
         // columns no transition may touch
-        boolean e14 = (t == BillingEventType.PLAN_CHANGED || t == BillingEventType.RESUBSCRIBED) && e.planId() != null; // E13 takes the plan of the new subscription (BILL-04, 7.5)
+        boolean e14 = (t == BillingEventType.PLAN_CHANGED || t == BillingEventType.RESUBSCRIBED || t == BillingEventType.COMPLIMENTARY_GRANTED) && e.planId() != null; // E13 takes the plan of the new subscription (BILL-04, 7.5)
         assertThat(r.planId()).as(ctx + " planId (only E14 moves it)").isEqualTo(e14 ? e.planId() : s.planId());
         assertThat(r.interval()).as(ctx + " interval").isEqualTo(e14 && e.interval() != null ? e.interval() : s.interval());
         assertThat(r.lockedPricePesewas()).as(ctx + " locked price").isEqualTo(e14 && e.lockedPricePesewas() != null ? e.lockedPricePesewas() : s.lockedPricePesewas());

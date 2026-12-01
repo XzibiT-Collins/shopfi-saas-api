@@ -275,10 +275,18 @@ public class RenewalService {
         if (p.early() == Result.BLOCKED) {
             return Started.refused("PAYMENT_PENDING", payments.inFlightId(tenantId).orElse(null));
         }
+        if (p.early() == Result.PENDING && p.payment() != null && p.payment().flagged()) {
+            return Started.refused("PAYMENT_UNDER_REVIEW", p.payment().id());
+        }
         if (p.early() != null) {
             return Started.refused(p.early() == Result.SKIPPED ? "NOTHING_DUE" : "PAYMENT_PENDING", null);
         }
         return new Started(p.payment(), null, null);
+    }
+
+    /** A flagged charge blocks every attempt unless the console RELEASED it (FAILED with a PAYMENT_RELEASED audit row, billing.md 11.10). */
+    private boolean isBlockingFlag(Payment p) {
+        return p.flagged() && !(p.status().equals("FAILED") && payments.countAudit(p.reference(), "PAYMENT_RELEASED") > 0);
     }
 
     private Prepared prepareRetry(long tenantId, Instant now, boolean member, BillingSettingsData cfg) {
@@ -300,8 +308,11 @@ public class RenewalService {
             return noCard && member ? new Prepared(Result.SKIPPED, null, false) : null;
         }
         List<Payment> period = payments.forPeriod(tenantId, env, billed);
-        if (period.stream().anyMatch(Payment::flagged)) {
-            return member ? new Prepared(Result.PENDING, null, false) : null; // a flagged charge is never retried (Q-L6): ops resolves it
+        // a flagged charge that is still in flight, or that was SETTLED (money may have been taken for this period), blocks every attempt; one the
+        // console RELEASED (FAILED, billing.md 11.10) no longer does: the platform decided it was never going to settle
+        if (period.stream().anyMatch(p -> isBlockingFlag(p))) {
+            // a flagged charge is never retried (Q-L6): ops resolves it; the member is told it is under review (billing.md 17.3)
+            return member ? new Prepared(Result.PENDING, period.stream().filter(p -> isBlockingFlag(p)).findFirst().orElse(null), false) : null;
         }
         Optional<Long> inFlight = payments.inFlightId(tenantId);
         if (inFlight.isPresent()) {
@@ -340,6 +351,20 @@ public class RenewalService {
             n = BillingReferences.parseIndex(first.reference()).orElse(0);
             kind = "rn";
             purpose = "RETRY";
+        } else if (noCard && s.periodEnd() != null && s.periodStart() != null && s.periodStart().equals(s.periodEnd())) {
+            // NO_CARD after a complimentary plan ended (billing.md 7.9, 8.7): the billed point is the end instant (period start = end = it).
+            // A card added during the grace is charged ONE renewal of the granted plan, at its price lock, for the term that starts there.
+            long price = s.lockedPricePesewas() != null ? s.lockedPricePesewas() : catalog.find(s.planId()).orElseThrow().price(s.interval());
+            if (price <= 0) {
+                return new Prepared(Result.SKIPPED, null, false);
+            }
+            amount = TrialEndService.withTax(price, cfg);
+            snap = catalog.snapshot(s.planId(), s.interval(), price);
+            periodStart = s.periodEnd();
+            periodEnd = nextPeriodEnd(s.anchorAt(), s.interval(), periodStart);
+            n = payments.nextPeriodIndex(tenantId, env);
+            kind = "rn";
+            purpose = "RENEWAL";
         } else if (noCard && s.periodEnd() == null && s.trialEndsAt() != null) {
             // NO_CARD: the first charge was never attempted; a card added during the grace is charged ONCE now (8.7)
             long price = s.lockedPricePesewas() != null ? s.lockedPricePesewas() : catalog.find(s.planId()).orElseThrow().price(s.interval());

@@ -70,7 +70,7 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
     protected static void clearLedger() {
         String[] tables = {"billing_documents", "billing_adjustments", "billing_refunds", "billing_payments", "billing_audit_log",
                 "billing_webhook_events", "billing_reconciliation_findings", "billing_reconciliation_runs", "billing_outbox", "billing_redactions",
-                "billing_document_counters", "billing_card_setups", "billing_trial_marks", "billing_card_step_events", "billing_authorizations"};
+                "billing_subscription_transitions", "billing_document_counters", "billing_card_setups", "billing_trial_marks", "billing_card_step_events", "billing_authorizations"};
         try (java.sql.Connection c = com.example.perfume_budget.support.PostgresTestDatabase.connect(); java.sql.Statement s = c.createStatement()) {
             c.setAutoCommit(false);
             for (String t : tables) {

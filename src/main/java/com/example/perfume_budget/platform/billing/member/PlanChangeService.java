@@ -214,6 +214,10 @@ public class PlanChangeService {
 
     /** The state and target rules of 7.6 / 7.7 / 9.6 (409 {@code CHANGE_NOT_ALLOWED} reasons, {@code PAYMENT_PENDING}). */
     private Eval evaluate(SubState sub, CatalogPlan target, BillingInterval interval, Instant now, long tenantId) {
+        return evaluate(sub, target, interval, now, tenantId, false);
+    }
+
+    private Eval evaluate(SubState sub, CatalogPlan target, BillingInterval interval, Instant now, long tenantId, boolean allowInactive) {
         if (sub.mode() != BillingMode.PAYSTACK) {
             throw BillingErrors.changeNotAllowed("MANUAL_MODE");
         }
@@ -227,7 +231,7 @@ public class PlanChangeService {
             throw BillingErrors.changeNotAllowed("PAYMENT_OVERDUE");
         }
         if (sub.payment() == PaymentStatus.PENDING) {
-            throw BillingErrors.paymentPending(payments.inFlightId(tenantId).orElse(null));
+            throw BillingErrors.paymentPending(payments.inFlightId(tenantId).orElse(null), payments);
         }
         boolean inTrial = sub.lifecycle() == LifecycleStatus.TRIALING;
         if (inTrial && (sub.trialEndsAt() == null || !now.isBefore(sub.trialEndsAt()))) {
@@ -241,7 +245,7 @@ public class PlanChangeService {
         // live catalog price of the current plan (a price edit must not turn a downgrade into an upgrade)
         Classification cls = ChangeMath.classify(sub.planId(), sub.interval(), lockOf(sub, current), target.id(), interval,
                 target.price(sub.interval()));
-        if (cls != Classification.SAME && target.id() != sub.planId() && !(target.active() && target.isPublic())) {
+        if (!allowInactive && cls != Classification.SAME && target.id() != sub.planId() && !(target.active() && target.isPublic())) {
             throw BillingErrors.changeNotAllowed("PLAN_NOT_PURCHASABLE");
         }
         if (cls == Classification.UPGRADE && interval != sub.interval()) {
@@ -323,14 +327,59 @@ public class PlanChangeService {
         if (sub.version() != b.subscriptionVersion()) {
             throw BillingErrors.subscriptionVersionConflict(b.subscriptionVersion(), sub.version());
         }
-        Eval ev = evaluate(sub, target, b.interval(), now, tenantId);
+        return prepareBound(caller, sub, target, b, token, cfg, now, false);
+    }
+
+    /**
+     * BILL-06 (billing.md 7.11, CHANGE_PLAN with {@code charge: true}): the SAME prorated path as the member's apply, for the tenant the
+     * console named, with no preview token. The classification and the charge are computed here from server state; the audit actor of
+     * every row is the SUPER_ADMIN ({@code admin.actor()}). The caller has checked authorization and rate limits.
+     */
+    public Result applyByAdmin(MemberCaller.Caller admin, long planId, BillingInterval interval, int expectedVersion, boolean allowInactive) {
+        BillingSettingsData cfg = gate.require();
+        Instant now = clock.now();
+        Prep prep = tx.execute(st -> prepareByAdmin(admin, planId, interval, expectedVersion, allowInactive, cfg, now));
+        if (prep == null) {
+            throw new IllegalStateException("prepare returned nothing");
+        }
+        if (prep.done() != null) {
+            return prep.done();
+        }
+        return resolveCharge(admin, prep);
+    }
+
+    private Prep prepareByAdmin(MemberCaller.Caller admin, long planId, BillingInterval interval, int expectedVersion, boolean allowInactive,
+                                BillingSettingsData cfg, Instant now0) {
+        long tenantId = admin.tenantId();
+        Instant now = now0.truncatedTo(ChronoUnit.SECONDS);
+        SubState sub = subscriptions.lock(tenantId).orElseThrow(() -> BillingErrors.changeNotAllowed("MANUAL_MODE"));
+        CatalogPlan target = catalog.find(planId).orElseThrow(BillingErrors::notFound);
+        if (sub.version() != expectedVersion) {
+            throw BillingErrors.subscriptionVersionConflict(expectedVersion, sub.version());
+        }
+        Eval ev = evaluate(sub, target, interval, now, tenantId, allowInactive);
+        long charge = 0;
+        if (ev.classification() == Classification.UPGRADE && !ev.inTrial()) {
+            long lock = lockOf(sub, ev.current());
+            ChangeMath.Proration p = ChangeMath.prorate(lock, target.price(interval), sub.periodStart(), sub.periodEnd(), now);
+            charge = p.deltaPesewas() > 0 ? ChangeMath.split(p.deltaPesewas(), cfg).totalPesewas() : 0;
+        }
+        PreviewTokens.Bound b = new PreviewTokens.Bound(tenantId, target.id(), interval, ev.classification(), charge, now, sub.version(), now);
+        return prepareBound(admin, sub, target, b, null, cfg, now, allowInactive);
+    }
+
+    /** The decision of a validated change: the part of {@code prepare} after the token and version checks (token null = the console). */
+    private Prep prepareBound(MemberCaller.Caller caller, SubState sub, CatalogPlan target, PreviewTokens.Bound b, String token,
+                              BillingSettingsData cfg, Instant now, boolean allowInactive) {
+        long tenantId = caller.tenantId();
+        Eval ev = evaluate(sub, target, b.interval(), now, tenantId, allowInactive);
         if (ev.classification() != b.classification()) {
             throw BillingErrors.priceChanged("PLAN", target.price(b.interval()), null); // the catalog moved the plans' order
         }
         BillingActor actor = caller.actor();
         Classification cls = ev.classification();
         if (cls == Classification.SAME) {
-            tokens.consume(token);
+            consume(token);
             if (sub.pendingPlanId() == null) {
                 return done(200, "APPLIED", cls, null, tenantId);
             }
@@ -339,14 +388,14 @@ public class PlanChangeService {
         }
         long newPrice = target.price(b.interval());
         if (ev.inTrial()) {
-            tokens.consume(token);
+            consume(token);
             state.submitAs(tenantId, BillingEvent.of(BillingEventType.PLAN_CHANGED, now).withPlan(target.id(), b.interval()).withLockedPrice(newPrice),
                     actor, null, "plan changed during the trial", "PLAN_CHANGE_APPLIED");
             notifyApplied(tenantId, cls, target, b.interval(), 0, "trial:" + tenantId + ":" + (sub.version() + 1));
             return done(200, "APPLIED", cls, null, tenantId);
         }
         if (cls != Classification.UPGRADE) { // DOWNGRADE, INTERVAL_CHANGE: ONE pending change effective at the period end (BR-06)
-            tokens.consume(token);
+            consume(token);
             state.submit(tenantId, BillingEvent.of(BillingEventType.PENDING_CHANGE_SET, now).withPlan(target.id(), b.interval())
                     .withEffectiveAt(sub.periodEnd()), actor, null, "scheduled for the end of the period");
             Map<String, String> vars = new LinkedHashMap<>(notices.shop(tenantId));
@@ -364,7 +413,7 @@ public class PlanChangeService {
             throw BillingErrors.priceChanged("PRICE", newPrice, charge);
         }
         if (charge == 0) { // a change at the last second, or a target not above the locked price: applies at once, no payment row
-            tokens.consume(token);
+            consume(token);
             state.submitAs(tenantId, BillingEvent.of(BillingEventType.PLAN_CHANGED, now).withPlan(target.id(), b.interval()).withLockedPrice(newPrice),
                     actor, null, "upgrade with nothing to charge", "PLAN_UPGRADED");
             notifyApplied(tenantId, cls, target, b.interval(), 0, "free:" + tenantId + ":" + (sub.version() + 1));
@@ -386,8 +435,14 @@ public class PlanChangeService {
                 (String) t.get("owner_email"), sub.periodStart(), sub.periodEnd(), catalog.snapshot(target.id(), b.interval(), newPrice));
         state.submit(tenantId, BillingEvent.of(BillingEventType.UPGRADE_CHARGE_STARTED, now), actor, reference, null);
         payments.markPending(id);
-        tokens.consume(token);
+        consume(token);
         return new Prep(null, payments.findById(id).orElseThrow(), env);
+    }
+
+    private void consume(String token) {
+        if (token != null) {
+            tokens.consume(token);
+        }
     }
 
     private void notifyApplied(long tenantId, Classification cls, CatalogPlan target, BillingInterval interval, long amount, String dedupe) {

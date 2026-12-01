@@ -47,6 +47,21 @@ groups:
         annotations:
           summary: "A billing payment was flagged ({{ $labels.reason }})"
           description: "A verified charge disagreed with our ledger (amount, currency, customer or environment). No entitlement changed; investigate the payment."
+      - alert: BillingGraceExpiryForced
+        # BILL-04 QA-M1 / BILL-06 (billing.md 8.4, 11.10): access was restricted although a payment is still in flight (a charge Paystack keeps pending)
+        expr: sum(increase(shopfi_billing_grace_expiry_forced_total[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "A shop was restricted while its payment stayed pending"
+          description: "The grace ended and the 24 hour deferral ran out while a charge was still pending at Paystack, so the access was restricted anyway. Open the console subscription, check the payment at Paystack and release it (billing.md 11.10) or let a late success restore the access."
+      - alert: BillingPaymentReleased
+        expr: sum by (flagged) (increase(shopfi_billing_payment_released_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A held billing payment was released from the console (flagged={{ $labels.flagged }})"
+          description: "A platform admin released a payment held in flight. The release is audited (PAYMENT_RELEASED, with the reason); a late success of the same reference still settles or is flagged for refund review."
       - alert: BillingPaused
         # Option A (owner decision 2026-11-28): shops keep full access while OUR keys are rejected, so this must be loud
         expr: shopfi_billing_paused == 1

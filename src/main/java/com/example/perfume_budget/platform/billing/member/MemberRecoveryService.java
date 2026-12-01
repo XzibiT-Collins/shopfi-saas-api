@@ -114,8 +114,11 @@ public class MemberRecoveryService {
         if (started.payment() != null) {
             return started.payment();
         }
+        if ("PAYMENT_UNDER_REVIEW".equals(started.refusal())) {
+            throw BillingErrors.paymentUnderReview(started.blockingPaymentId());
+        }
         if ("PAYMENT_PENDING".equals(started.refusal())) {
-            throw BillingErrors.paymentPending(started.blockingPaymentId());
+            throw BillingErrors.paymentPending(started.blockingPaymentId(), payments);
         }
         return null;
     }
@@ -149,7 +152,7 @@ public class MemberRecoveryService {
             var plan = catalog.find(planId).filter(p -> p.active() && p.isPublic()).orElseThrow(() -> BillingErrors.changeNotAllowed("PLAN_NOT_PURCHASABLE"));
             Optional<Long> inFlight = payments.inFlightId(tenantId);
             if (inFlight.isPresent()) {
-                throw BillingErrors.paymentPending(inFlight.get());
+                throw BillingErrors.paymentPending(inFlight.get(), payments);
             }
             long price = plan.price(interval);
             if (price <= 0) { // the free plan: nothing to charge, no card needed to run it; refused here (a paid subscription is what subscribe starts)
