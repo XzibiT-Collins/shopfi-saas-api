@@ -6295,7 +6295,8 @@
         "RECONCILIATION_IN_PROGRESS",
         "FINDING_ALREADY_RESOLVED",
         "WEBHOOK_EVENT_NOT_RETRYABLE",
-        "CARD_SETUP_PAUSED"
+        "CARD_SETUP_PAUSED",
+        "REPORT_TIMEOUT"
       ]
     },
     "ErrorEnvelope": {

@@ -24,11 +24,22 @@ import java.util.Map;
 public class ReportsRepository {
 
     private static final String SUCCESS = "p.status = 'SUCCESS' AND p.purpose <> 'CARD_VERIFY'";
+    /**
+     * The refunded payment of a counted refund (BILL-07b AC1, owner decision 2026-12-01): not a CARD_VERIFY hold, and SUCCESS, so a refund of
+     * a flagged payment that is not SUCCESS (in flight or released as FAILED, refunded after a Paystack verify) is in no figure, like its money.
+     */
+    private static final String REFUNDED_PAYMENT = " AND p.purpose <> 'CARD_VERIFY' AND p.status = 'SUCCESS'";
 
     private final JdbcTemplate jdbc;
 
     public ReportsRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /** BILL-07b AC4: {@code SET LOCAL statement_timeout} for the rest of the caller's transaction (every report runs in one). */
+    @Transactional(readOnly = true, propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void statementTimeout(long millis) {
+        jdbc.queryForObject("SELECT set_config('statement_timeout', ?, true)", String.class, Math.max(1, millis) + "ms");
     }
 
     /** SQL fragment + arguments of the payment-side filters (environment, plan, interval of the payment's snapshot). */
@@ -99,7 +110,7 @@ public class ReportsRepository {
 
     private long refunded(ReportQuery q) {
         Long v = jdbc.queryForObject("SELECT coalesce(sum(r.amount_pesewas), 0) FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id "
-                + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'"
+                + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ?" + REFUNDED_PAYMENT
                 + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : ""),
                 Long.class, filterArgs(q, true));
         return v == null ? 0 : v;
@@ -149,7 +160,7 @@ public class ReportsRepository {
     public List<PlanMoney> refundedByPlan(ReportQuery q) {
         return jdbc.query("SELECT g.code, coalesce(pl.name, lp.plan_name), pl.sort_order, g.amount, NULL FROM (SELECT p.plan_code AS code, max(p.id) AS last_id, "
                 + "sum(r.amount_pesewas) AS amount FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id "
-                + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'"
+                + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ?" + REFUNDED_PAYMENT
                 + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : "") + " GROUP BY p.plan_code) g"
                 + PLAN_LOOKUP, (rs, i) -> planMoney(rs), filterArgs(q, true));
     }
@@ -324,7 +335,7 @@ public class ReportsRepository {
         Buckets b = new Buckets(q, g);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
         jdbc.query("SELECT " + b.sql("r.completed_at") + ", coalesce(sum(r.amount_pesewas), 0) FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id "
-                        + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'"
+                        + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ?" + REFUNDED_PAYMENT
                         + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : "") + " GROUP BY 1",
                 (RowCallbackHandler) rs -> b.fill(out, rs, 1), filterArgs(q, true));
         return out;
@@ -395,7 +406,7 @@ public class ReportsRepository {
                 + "FROM master.billing_payments p WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql
                 + " UNION ALL SELECT 'REFUND', r.id, p.reference, p.tenant_slug, p.plan_code, p.purpose, -r.amount_pesewas, p.currency, r.completed_at "
                 + "FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? "
-                + "AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'" + (q.planId() != null ? " AND p.plan_id = ?" : "")
+                + "AND r.environment = ?" + REFUNDED_PAYMENT + (q.planId() != null ? " AND p.plan_id = ?" : "")
                 + (q.interval() != null ? " AND p.plan_interval = ?" : "") + ") x ORDER BY at, kind, id";
         JdbcTemplate cursor = new JdbcTemplate(jdbc.getDataSource());
         cursor.setFetchSize(1000);

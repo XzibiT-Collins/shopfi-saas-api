@@ -1,8 +1,13 @@
 package com.example.perfume_budget.platform.billing.reports;
 
 import com.example.perfume_budget.platform.billing.state.SubscriptionHistoryWriter;
+import com.example.perfume_budget.exception.ApiCodeException;
 import com.example.perfume_budget.platform.plan.PlanValidationException;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -27,8 +32,47 @@ import java.util.Map;
 public class ReportsService {
 
     private final ReportsRepository repo;
-    public ReportsService(ReportsRepository repo) {
+    /** BILL-07b AC4: the statement timeout of every report query ({@code shopfi.billing.reports.statement-timeout-ms}, default 15 s). */
+    private volatile long statementTimeoutMs;
+
+    public ReportsService(ReportsRepository repo, @Value("${shopfi.billing.reports.statement-timeout-ms:15000}") long statementTimeoutMs) {
         this.repo = repo;
+        this.statementTimeoutMs = statementTimeoutMs;
+    }
+
+    public long statementTimeoutMs() {
+        return statementTimeoutMs;
+    }
+
+    /** Tests only (a short timeout to provoke the 503); the configured value otherwise. */
+    void statementTimeoutMs(long millis) {
+        this.statementTimeoutMs = millis;
+    }
+
+    /** {@code 503 REPORT_TIMEOUT} (billing.md 17.3): a report query ran past the statement timeout (PostgreSQL {@code 57014}). */
+    public static ApiCodeException timeout() {
+        return new ApiCodeException(HttpStatus.SERVICE_UNAVAILABLE, "REPORT_TIMEOUT", "The report took too long. Try a shorter range or try again later.");
+    }
+
+    static boolean isTimeout(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof java.sql.SQLException s && "57014".equals(s.getSQLState())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private <T> T limited(java.util.function.Supplier<T> report) {
+        repo.statementTimeout(statementTimeoutMs);
+        try {
+            return report.get();
+        } catch (DataAccessException e) {
+            if (isTimeout(e)) {
+                throw timeout();
+            }
+            throw e;
+        }
     }
 
     /** {@code round_half_up(numerator / denominator)} for non-negative numerator and positive denominator, on integers. */
@@ -41,7 +85,12 @@ public class ReportsService {
         return new ReportViews.Range(q.from().toString(), q.to().toString());
     }
 
+    @Transactional(readOnly = true)
     public ReportViews.Summary summary(ReportQuery q) {
+        return limited(() -> summaryIn(q));
+    }
+
+    private ReportViews.Summary summaryIn(ReportQuery q) {
         // one range scan per ledger table: the totals are the sums of the per-plan rows (which add up to them by construction)
         List<ReportsRepository.PlanMoney> grossRows = repo.grossByPlan(q);
         List<ReportsRepository.PlanMoney> refundRows = repo.refundedByPlan(q);
@@ -118,12 +167,17 @@ public class ReportsService {
         return errors;
     }
 
+    @Transactional(readOnly = true)
     public ReportViews.Series timeseries(ReportQuery q, String metric, String granularity) {
         Map<String, String> errors = seriesErrors(metric, granularity);
         ReportBuckets g = ReportBuckets.parse(granularity);
         if (!errors.isEmpty()) {
             throw new PlanValidationException(errors);
         }
+        return limited(() -> series(q, metric, g));
+    }
+
+    private ReportViews.Series series(ReportQuery q, String metric, ReportBuckets g) {
         List<LocalDateTime> buckets = g.buckets(q.from(), q.to());
         List<ReportViews.Point> points = new ArrayList<>();
         String unit;
@@ -184,7 +238,15 @@ public class ReportsService {
     public static final String CSV_HEADER = "kind,id,reference,tenantSlug,planCode,purpose,amountPesewas,currency,occurredAt\r\n";
 
     /** Streams the export (billing.md 14.4) to {@code out}; the caller has validated the query and set the headers. */
+    @Transactional(readOnly = true)
     public void exportCsv(ReportQuery q, OutputStream out) {
+        limited(() -> {
+            csv(q, out);
+            return null;
+        });
+    }
+
+    private void csv(ReportQuery q, OutputStream out) {
         try {
             out.write(CSV_HEADER.getBytes(StandardCharsets.UTF_8));
             repo.export(q, r -> {

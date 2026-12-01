@@ -8291,7 +8291,7 @@ The range is `[from, to)` in UTC. An invalid date, enum or range is `400` with t
 | Metric | Definition |
 |---|---|
 | gross collected | sum of `SUCCESS` payments with `paidAt` in the range, purposes other than `CARD_VERIFY`, in the environment (and plan / interval filter by the payment's plan and interval) |
-| refunded | sum of refunds `COMPLETED` with `completedAt` in the range (same filters, by the refunded payment) |
+| refunded | sum of refunds `COMPLETED` with `completedAt` in the range of payments that are `SUCCESS` and not `CARD_VERIFY` (same filters, by the refunded payment; BILL-07b, 14.5) |
 | net revenue | gross collected - refunded (may be negative in a bucket) |
 | fees | sum of Paystack fees recorded on those payments when Paystack returned them, otherwise `null`; shown separately, never subtracted from revenue or MRR (O21) |
 | MRR (as at `to`) | sum over subscriptions with `lifecycleStatus` `ACTIVE` or `PAST_DUE`, `billingMode PAYSTACK`, `complimentary false`, of the locked price per month: `MONTHLY` the locked amount, `ANNUAL` `round_half_up(locked / 12)`. Trialing, ended, complimentary and `MANUAL` subscriptions are excluded |
@@ -8409,7 +8409,7 @@ Hand computation: gross = 39900 (acme conversion) + 40645 (acme upgrade) + 38304
     ],
     "arpuPesewas": 40304,
     "definitions": {
-      "revenue": "Gross: sum of SUCCESS payments with paidAt in [from, to), purposes other than CARD_VERIFY, in the filtered environment; refunded: sum of COMPLETED refunds with completedAt in the range; net = gross - refunded.",
+      "revenue": "Gross: sum of SUCCESS payments with paidAt in [from, to), purposes other than CARD_VERIFY, in the filtered environment; refunded: sum of COMPLETED refunds of SUCCESS payments (CARD_VERIFY excluded) with completedAt in the range; net = gross - refunded.",
       "mrr": "As at `to`: sum over subscriptions that are ACTIVE or PAST_DUE, billingMode PAYSTACK, not complimentary, of the locked price per month (ANNUAL: round_half_up(locked / 12)). Trialing, ended and MANUAL subscriptions are excluded.",
       "activeSubscriptions": "As at `to`: the count of the subscriptions counted in MRR.",
       "newSubscriptions": "Subscriptions whose first successful non-verification payment is in the range.",
@@ -8500,6 +8500,10 @@ Performance (BILL-07 AC4): indexed queries or a daily rollup refreshed by the bi
 - **Series.** `MRR` of a bucket is the value as at the earlier of the bucket end and `to`. `CANCELLED` counts the effective cancellations. A bucket's flows use only rows inside `[from, to)`.
 - **Revenue by plan** has one row per plan CODE of the payment snapshot (a plan renamed inside the range is still one row), named by the current plan with that code, else by the latest snapshot name of the row's payments. Rows are ordered by the plan's `sortOrder`, then code, and list only the codes with gross or refunded money in the range. Payments without a plan snapshot form a last row with `planCode: null` and `planName: "Unknown plan"` (a placeholder code could collide with a real one), so the rows always add up to the totals.
 - **CSV.** Rows are ordered by `occurredAt`, then `kind`, then `id`; lines end with CRLF; the file name uses compact UTC instants (`billing-20261130T000000Z-20270104T000000Z.csv`); the body is streamed from a cursor.
+- **Refunds of a payment that is not `SUCCESS` (BILL-07b AC1, owner decision 2026-12-01).** A flagged payment that is not `SUCCESS` (still in flight, or released as `FAILED`, 11.10) can be refunded after a Paystack verify (11.6.1). Its money is never in `gross`, so its refund is in no figure either: not in `refunded`, net revenue, revenue by plan, the `REVENUE` series or the CSV. Only refunds of `SUCCESS` payments other than `CARD_VERIFY` count. Such a refund is still a ledger row (adjustment, credit note, audit) and is visible in the console. If the payment later becomes `SUCCESS` (a late verified success), the payment and its refund both count from then on, each in the range of its own instant.
+- **Valid instants (BILL-07b AC2).** `from` and `to` must lie between `1970-01-01T00:00:00Z` and `9999-12-31T23:59:59Z`; outside (a negative or five-digit year) is `400` with the field (`must be between 1970-01-01T00:00:00Z and 9999-12-31T23:59:59Z`), on the summary, the time series and the CSV alike.
+- **Statement timeout (BILL-07b AC4).** Each report runs in one read-only transaction under `SET LOCAL statement_timeout` (`shopfi.billing.reports.statement-timeout-ms`, env `SHOPFI_BILLING_REPORTS_STATEMENT_TIMEOUT_MS`, default 15000). A report past it is `503 REPORT_TIMEOUT` (a JSON error on every route; the CSV sends no partial file). Later option, not built: a daily rollup refreshed by the billing scheduler once the subscription history passes about 1M rows (`asAt` and the MRR series read every history row before `to`).
+- **Past ranges that can still move (BILL-07b AC3).** The figures of a past range are stable except in three documented cases, each of which settles once processing catches up: (1) failed payments count the CURRENT status of attempts created in the range, and the ledger allows `FAILED -> SUCCESS` (a late verified success), so such an attempt leaves `failed` of its range and its money enters `gross` of the range of its `paidAt`; (2) a trial's exit row, and so its place in `trialsEnded` / `converted`, is written when the subscription leaves `TRIALING`, which can be after `to` (the billing round has not run yet); (3) a history row is dated at its event instant, and some events are applied after that instant (a price change applied at the renewal instant, `renewalAt`), so the row can land in a range that was already reported.
 
 ## 15. Scheduled jobs (S8, M9)
 
@@ -8630,6 +8634,7 @@ All bodies are the envelope; `ApiCodeException` shape `{"description", "data": {
 | 429 | none | | throttle (`Retry-After`) |
 | 503 | `PROVIDER_UNAVAILABLE` | | Paystack unreachable / circuit open BEFORE anything was sent; a returned checkout URL not on `checkout.paystack.com` |
 | 503 | `CARD_SETUP_PAUSED` | | public card step stopped platform-wide (5.8) |
+| 503 | `REPORT_TIMEOUT` | | a billing report ran past its statement timeout (14.5, BILL-07b) |
 
 Provider text is never returned: `failureCode` values are the fixed enum `DECLINED`, `INSUFFICIENT_FUNDS`, `CARD_EXPIRED`, `AUTHORIZATION_REVOKED`, `PROVIDER_ERROR`, `VERIFICATION_MISMATCH`, `UNKNOWN` (Paystack responses are summarised, never logged or forwarded, `PaystackErrorSummary` pattern).
 
