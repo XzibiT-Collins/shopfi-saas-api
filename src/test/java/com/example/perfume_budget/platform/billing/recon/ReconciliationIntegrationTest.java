@@ -120,6 +120,82 @@ class ReconciliationIntegrationTest extends AbstractLedgerIntegrationTest {
         assertThat(scalar("SELECT count(*) FROM master.billing_adjustments")).isEqualTo(1);
     }
 
+    /** BILL-07b AC8 L4a: the ORPHAN_REFUND scan reads EVERY page of the refund listing, not page 1 only. */
+    @Test
+    void anOrphanRefundBehindAHundredNewerOnes_isStillReported() {
+        putSubscription("ACTIVE", "CURRENT", "FULL", "PAYSTACK");
+        String ref = ref("tc", 0, 1);
+        insertPayment(ref, "TRIAL_CONVERSION", 39900, "SUCCESS", 1);
+        fake.seedTransaction(ref, 10_000_000, ownerEmail(), "success");
+        long orphan = fake.createRefundAtPaystack(ref, 5000, "made-in-the-dashboard", "processed"); // the oldest: the last page
+        for (int i = 0; i < 100; i++) {
+            fake.createRefundAtPaystack(ref, 100, "dashboard-" + i, "processed");
+        }
+        runNow(false);
+        assertThat(fake.requests("GET", "/refund").stream().anyMatch(q -> String.valueOf(q.query()).contains("page=2"))).as("page 2 was read").isTrue();
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE type = 'ORPHAN_REFUND' AND reference = ?", String.valueOf(orphan)))
+                .as("the orphan on page 2 is reported").isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE type = 'ORPHAN_REFUND'")).isEqualTo(101);
+    }
+
+    private long absentFindings(String reference) {
+        return scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE type = 'STATUS_MISMATCH' AND reference = ? "
+                + "AND finding_key = 'local:SUCCESS|remote:absent'", reference);
+    }
+
+    /** A local SUCCESS Paystack does not list, plus one remote transaction so the listing is not empty. */
+    private String localSuccessPaystackDoesNotList() {
+        putSubscription("ACTIVE", "CURRENT", "FULL", "PAYSTACK");
+        String listed = ref("rn", 1, 1);
+        String absent = ref("rn", 2, 1);
+        insertPayment(listed, "RENEWAL", 100, "SUCCESS", 1);
+        insertPayment(absent, "RENEWAL", 100, "SUCCESS", 1);
+        fake.seedTransaction(listed, 100, ownerEmail(), "success");
+        return absent;
+    }
+
+    /** BILL-07b AC8 L3: a transaction listing without meta.total is not a proof (billing.md 13): no local SUCCESS is reported absent. */
+    @Test
+    void aTransactionListingWithoutMetaTotal_reportsNothingAbsent_anHonestOneDoes() {
+        String absent = localSuccessPaystackDoesNotList();
+        fake.transactionListMeta(-1);
+        runNow(false);
+        assertThat(absentFindings(absent)).as("no meta.total: nothing is proven absent").isZero();
+        fake.transactionListMeta(null);
+        runNow(false);
+        assertThat(absentFindings(absent)).as("the control: an honest listing reports it").isEqualTo(1);
+    }
+
+    /** BILL-07b AC8 L2 (mutant Q11): a short page before meta.total ends the walk without a proof. */
+    @Test
+    void aShortTransactionPageBeforeMetaTotal_reportsNothingAbsent() {
+        String absent = localSuccessPaystackDoesNotList();
+        fake.transactionListMeta(3);
+        runNow(false);
+        assertThat(absentFindings(absent)).isZero();
+        fake.transactionListMeta(null);
+        runNow(false);
+        assertThat(absentFindings(absent)).isEqualTo(1);
+    }
+
+    /** BILL-07b AC8 L2 (mutant Q12): a walk cut at the page limit (every page full) reports nothing absent; the paging is lowered for the test. */
+    @Test
+    void aTransactionWalkCutAtThePageLimit_reportsNothingAbsent() {
+        String absent = localSuccessPaystackDoesNotList();
+        fake.seedTransaction(ref("rn", 3, 1), 100, ownerEmail(), "success");
+        fake.seedTransaction(ref("rn", 4, 1), 100, ownerEmail(), "success");
+        service.listPagingForTests(2, 1); // 3 transactions, 2 per page, at most 1 page: the walk stops on a FULL page
+        try {
+            runNow(false);
+        } finally {
+            service.listPagingForTests(0, 0);
+        }
+        assertThat(fake.requests("GET", "/transaction").stream().anyMatch(q -> String.valueOf(q.query()).contains("perPage=2"))).isTrue();
+        assertThat(absentFindings(absent)).as("cut: nothing is proven absent").isZero();
+        runNow(false);
+        assertThat(absentFindings(absent)).as("the control: the full walk reports it").isEqualTo(1);
+    }
+
     @Test
     void oneRunPerEnvironmentAtATime_409InProgress_andTheRunIsRecordedWithCounts() {
         var first = service.start(BillingEnvironment.TEST, false, "MANUAL");

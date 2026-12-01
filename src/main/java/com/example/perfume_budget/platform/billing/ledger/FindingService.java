@@ -49,4 +49,23 @@ public class FindingService {
         audit.write(BillingActor.SYSTEM, tenantId, tenantSlug, "RECONCILIATION_FINDING_RAISED", reference, null, null, after);
         return true;
     }
+
+    /**
+     * BILL-06b / BILL-07b QA-L2 (billing.md 11.6.1): Paystack processed a refund that we hold as FAILED (for example released as
+     * NOT_RECEIVED). Nothing moves back; ONE {@code STATUS_MISMATCH} finding ({@code refund-processed-after-failed:<key>}, reference = the
+     * transaction) reports it, whether reconciliation or the webhook sees it first. Call it when the apply answered ALREADY_APPLIED.
+     * @return true when a NEW finding row was created
+     */
+    @Transactional(propagation = Propagation.REQUIRED)
+    public boolean refundProcessedAfterFailed(BillingEnvironment env, com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult r,
+                                              Long runId) {
+        String key = r.merchantNote();
+        if (key == null || !"processed".equals(r.status()) || !Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM master.billing_refunds WHERE refund_key = ? AND environment = ? AND status = 'FAILED')", Boolean.class,
+                key, env.name()))) {
+            return false;
+        }
+        return raise(env, "STATUS_MISMATCH", r.transactionReference(), "refund-processed-after-failed:" + key, null, null, "FAILED", null, r.status(),
+                r.amountPesewas(), runId);
+    }
 }

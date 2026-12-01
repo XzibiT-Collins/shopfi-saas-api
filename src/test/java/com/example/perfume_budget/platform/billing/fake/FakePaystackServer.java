@@ -132,6 +132,12 @@ public final class FakePaystackServer implements AutoCloseable {
     private volatile java.util.function.Supplier<Instant> refundClock = Instant::now;
     /** BILL-06b: what {@code verify} reports for a reference instead of the truth (status, reference, amount; null keeps the truth). */
     private final Map<String, String[]> verifyReports = new java.util.concurrent.ConcurrentHashMap<>();
+    /**
+     * BILL-07b: how the {@code meta} of a LIST answer ({@code GET /refund}, {@code GET /transaction}) lies: {@code null} honest,
+     * {@code -1} no {@code meta} at all, {@code n > 0} a {@code meta.total} n above the truth (a short page then comes before the total).
+     */
+    private volatile Integer refundListMeta;
+    private volatile Integer transactionListMeta;
     private final Map<String, Tx> byAccessCode = new ConcurrentHashMap<>();
     private final Map<String, Auth> auths = new ConcurrentHashMap<>();
     private final Map<String, Map<String, String>> customers = new ConcurrentHashMap<>();
@@ -254,6 +260,8 @@ public final class FakePaystackServer implements AutoCloseable {
         refundStatus = "pending";
         refundClock = Instant::now;
         verifyReports.clear();
+        refundListMeta = null;
+        transactionListMeta = null;
         byAccessCode.clear();
         auths.clear();
         customers.clear();
@@ -326,6 +334,31 @@ public final class FakePaystackServer implements AutoCloseable {
     public FakePaystackServer verifyReports(String reference, String status, String reportedReference, Long amountPesewas) {
         verifyReports.put(reference, new String[]{status, reportedReference, amountPesewas == null ? null : String.valueOf(amountPesewas)});
         return this;
+    }
+
+    /** Test setup (BILL-07b): the {@code meta} of {@code GET /refund} answers: {@code null} honest, {@code -1} omitted, {@code n} total inflated by n. */
+    public FakePaystackServer refundListMeta(Integer lie) {
+        this.refundListMeta = lie;
+        return this;
+    }
+
+    /** Test setup (BILL-07b): as {@link #refundListMeta} for {@code GET /transaction}. */
+    public FakePaystackServer transactionListMeta(Integer lie) {
+        this.transactionListMeta = lie;
+        return this;
+    }
+
+    private static void listMeta(ObjectNode root, Integer lie, int total, int perPage, int page) {
+        if (lie != null && lie < 0) {
+            return; // no meta at all
+        }
+        int t = total + (lie == null ? 0 : lie);
+        ObjectNode meta = root.putObject("meta");
+        meta.put("total", t);
+        meta.put("skipped", (page - 1) * perPage);
+        meta.put("perPage", perPage);
+        meta.put("page", page);
+        meta.put("pageCount", (t + perPage - 1) / perPage);
     }
 
     /** Test setup: a refund that exists at Paystack (for example made from the dashboard). Returns its id. */
@@ -705,12 +738,7 @@ public final class FakePaystackServer implements AutoCloseable {
         root.put("status", true);
         root.put("message", "Refunds retrieved");
         root.set("data", data);
-        ObjectNode meta = root.putObject("meta");
-        meta.put("total", all.size());
-        meta.put("skipped", (page - 1) * perPage);
-        meta.put("perPage", perPage);
-        meta.put("page", page);
-        meta.put("pageCount", (all.size() + perPage - 1) / perPage);
+        listMeta(root, refundListMeta, all.size(), perPage, page);
         send(ex, 200, root);
     }
 
@@ -732,12 +760,7 @@ public final class FakePaystackServer implements AutoCloseable {
         root.put("status", true);
         root.put("message", "Transactions retrieved");
         root.set("data", data);
-        ObjectNode meta = root.putObject("meta");
-        meta.put("total", all.size());
-        meta.put("skipped", (page - 1) * perPage);
-        meta.put("perPage", perPage);
-        meta.put("page", page);
-        meta.put("pageCount", (all.size() + perPage - 1) / perPage);
+        listMeta(root, transactionListMeta, all.size(), perPage, page);
         send(ex, 200, root);
     }
 

@@ -10,7 +10,7 @@ import com.example.perfume_budget.platform.billing.ledger.Payment;
 import com.example.perfume_budget.platform.billing.ledger.PaymentApplyService;
 import com.example.perfume_budget.platform.billing.ledger.BillingPaymentRepository;
 import com.example.perfume_budget.platform.billing.ledger.RefundApplyService;
-import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundPage;
+import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundListing;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.TransactionPage;
@@ -47,6 +47,9 @@ public class ReconciliationService {
     private static final Logger log = LoggerFactory.getLogger(ReconciliationService.class);
     private static final int PER_PAGE = 100;
     private static final int MAX_PAGES = 50;
+    /** The paging of the transaction scan; only {@link #listPagingForTests} changes it (a cheap test of the page limit). */
+    private volatile int txPerPage = PER_PAGE;
+    private volatile int txMaxPages = MAX_PAGES;
 
     /**
      * BILL-06b L2: a PENDING refund request that Paystack does not list is released as FAILED (its amount freed) only after this age, after
@@ -74,7 +77,6 @@ public class ReconciliationService {
     private final com.example.perfume_budget.platform.billing.ledger.UnreceivedChargeRelease unreceived;
     private final io.micrometer.core.instrument.MeterRegistry meters;
     private final com.example.perfume_budget.platform.billing.audit.BillingAuditService audit;
-    private final Map<BillingEnvironment, java.util.concurrent.atomic.AtomicLong> stalePendingRefunds = new java.util.EnumMap<>(BillingEnvironment.class);
 
     public ReconciliationService(JdbcTemplate jdbc, PaystackPlatformClient paystack, BillingPaymentRepository payments,
                                  PaymentApplyService paymentApply, RefundApplyService refundApply, FindingService findings,
@@ -95,11 +97,16 @@ public class ReconciliationService {
         this.clock = clock;
         this.tx = new TransactionTemplate(txManager);
         for (BillingEnvironment e : BillingEnvironment.values()) {
-            java.util.concurrent.atomic.AtomicLong g = new java.util.concurrent.atomic.AtomicLong();
-            stalePendingRefunds.put(e, g);
-            io.micrometer.core.instrument.Gauge.builder("shopfi.billing.refund.pending.stale", g, java.util.concurrent.atomic.AtomicLong::get)
-                    .tag("env", e.name()).register(meters);
+            // BILL-07b QA-L3: read from the database on scrape, so every instance reports the same value (a former leader keeps none)
+            io.micrometer.core.instrument.Gauge.builder("shopfi.billing.refund.pending.stale", this, s -> s.stalePendingRefunds(e))
+                    .tag("env", e.name()).strongReference(true).register(meters);
         }
+    }
+
+    /** Tests only: the page size and page limit of the transaction scan; 0 restores the defaults (100, 50). */
+    void listPagingForTests(int perPage, int maxPages) {
+        this.txPerPage = perPage > 0 ? perPage : PER_PAGE;
+        this.txMaxPages = maxPages > 0 ? maxPages : MAX_PAGES;
     }
 
     /** Thrown by {@link #start} when a run for the environment is already RUNNING (409 RECONCILIATION_IN_PROGRESS). */
@@ -196,8 +203,10 @@ public class ReconciliationService {
         Set<String> remoteRefs = new HashSet<>();
         boolean complete = false;
         long read = 0;
-        for (int page = 1; page <= MAX_PAGES; page++) {
-            PaystackResult<TransactionPage> r = paystack.listTransactions(env, new TransactionQuery(from, null, null, PER_PAGE, page));
+        int perPage = txPerPage;
+        int maxPages = txMaxPages;
+        for (int page = 1; page <= maxPages; page++) {
+            PaystackResult<TransactionPage> r = paystack.listTransactions(env, new TransactionQuery(from, null, null, perPage, page));
             if (!(r instanceof PaystackResult.Ok<TransactionPage> ok)) {
                 throw new IllegalStateException("transaction list unavailable");
             }
@@ -210,8 +219,9 @@ public class ReconciliationService {
                 compareOne(env, t, runId, counts);
             }
             read += ok.value().items().size();
-            if (ok.value().items().size() < PER_PAGE) {
-                complete = read >= ok.value().total(); // the last page; with meta, everything Paystack counts was read
+            if (ok.value().items().size() < perPage) {
+                // the last page; only with meta.total (L3: -1 when absent) is everything Paystack counts proven read
+                complete = ok.value().total() >= 0 && read >= ok.value().total();
                 break;
             }
         }
@@ -327,9 +337,17 @@ public class ReconciliationService {
                 }
             }
         }
-        Long stale = jdbc.queryForObject("SELECT count(*) FROM master.billing_refunds WHERE environment = ? AND status = 'PENDING' AND created_at < ?",
-                Long.class, env.name(), java.sql.Timestamp.from(now.minus(REFUND_MIN_AGE)));
-        stalePendingRefunds.get(env).set(stale == null ? 0 : stale);
+    }
+
+    /** The gauge {@code shopfi.billing.refund.pending.stale{env}}: PENDING refund requests older than {@link #REFUND_MIN_AGE}; NaN when unreadable. */
+    double stalePendingRefunds(BillingEnvironment env) {
+        try {
+            Long stale = jdbc.queryForObject("SELECT count(*) FROM master.billing_refunds WHERE environment = ? AND status = 'PENDING' AND created_at < ?",
+                    Long.class, env.name(), java.sql.Timestamp.from(clock.now().minus(REFUND_MIN_AGE)));
+            return stale == null ? 0 : stale;
+        } catch (RuntimeException e) {
+            return Double.NaN;
+        }
     }
 
     private boolean stillPending(long refundId) {
@@ -337,32 +355,21 @@ public class ReconciliationService {
     }
 
     /**
-     * Every refund Paystack lists from {@code from} on, by our key, ONLY when the listing is PROVEN complete (BILL-06b M2): every page is
-     * read until the refunds read reach Paystack's {@code meta.total}. Null (an absence proves nothing) when a page is unavailable, the
-     * answer carries no {@code meta.total}, a short page comes before the total, or the total needs more than {@link #MAX_PAGES} pages.
+     * Every refund Paystack lists from {@code from} on, by our key, ONLY when the listing is PROVEN complete (BILL-06b M2, the shared walk
+     * {@link PaystackPlatformClient#listRefundsSince} since BILL-07b). Null (an absence proves nothing) when the listing is unavailable or
+     * not proven complete.
      */
     private Map<String, RefundResult> listRefundsSince(BillingEnvironment env, Instant from) {
+        if (!(paystack.listRefundsSince(env, from, null) instanceof PaystackResult.Ok<RefundListing> ok) || !ok.value().complete()) {
+            return null;
+        }
         Map<String, RefundResult> byKey = new java.util.HashMap<>();
-        long read = 0;
-        for (int page = 1; page <= MAX_PAGES; page++) {
-            PaystackResult<RefundPage> r = paystack.listRefundPage(env, from, null, PER_PAGE, page);
-            if (!(r instanceof PaystackResult.Ok<RefundPage> ok) || ok.value().total() < 0) {
-                return null;
-            }
-            for (RefundResult x : ok.value().items()) {
-                if (x.merchantNote() != null) {
-                    byKey.put(x.merchantNote(), x);
-                }
-            }
-            read += ok.value().items().size();
-            if (read >= ok.value().total()) {
-                return byKey;
-            }
-            if (ok.value().items().size() < PER_PAGE) {
-                return null; // fewer refunds than Paystack says it holds: not a proof
+        for (RefundResult x : ok.value().items()) {
+            if (x.merchantNote() != null) {
+                byKey.put(x.merchantNote(), x);
             }
         }
-        return null; // more refunds than we read: an absence would prove nothing
+        return byKey;
     }
 
     /** One complete listing without the request: record it; release it as FAILED (NOT_RECEIVED) when the rule is met. @return true when released */
@@ -393,11 +400,15 @@ public class ReconciliationService {
     }
 
     private void compareRefunds(BillingEnvironment env, Instant from, Instant to, long runId, int[] counts) {
-        PaystackResult<List<RefundResult>> listed = paystack.listRefunds(env, from, null, PER_PAGE, 1);
-        if (!(listed instanceof PaystackResult.Ok<List<RefundResult>> ok)) {
+        // BILL-07b L4a: every page of the window, not page 1 only (an orphan is an orphan whatever the completeness of the listing)
+        PaystackResult<RefundListing> listed = paystack.listRefundsSince(env, from, null);
+        if (!(listed instanceof PaystackResult.Ok<RefundListing> ok)) {
             throw new IllegalStateException("refund list unavailable");
         }
-        for (RefundResult r : ok.value()) {
+        if (!ok.value().complete()) {
+            log.warn("Reconciliation run {}: the refund listing of the window was not read to meta.total; the orphan scan is partial", runId);
+        }
+        for (RefundResult r : ok.value().items()) {
             if (r.transactionReference() == null || !BillingReferences.matchesEnvironment(r.transactionReference(), env)) {
                 continue;
             }
@@ -420,15 +431,11 @@ public class ReconciliationService {
                 RefundApplyService.Outcome o = tx.execute(s -> refundApply.apply(env, event, r, BillingActor.SYSTEM));
                 if (o == RefundApplyService.Outcome.COMPLETED || o == RefundApplyService.Outcome.FAILED) {
                     counts[1]++;
-                } else if (o == RefundApplyService.Outcome.ALREADY_APPLIED && "refund.processed".equals(event) && Boolean.TRUE.equals(jdbc.queryForObject(
-                        "SELECT EXISTS (SELECT 1 FROM master.billing_refunds WHERE refund_key = ? AND status = 'FAILED')", Boolean.class, key))) {
+                } else if (o == RefundApplyService.Outcome.ALREADY_APPLIED && "refund.processed".equals(event)) {
                     // BILL-06b: Paystack processed a refund we hold as FAILED (for example released as NOT_RECEIVED): never moved back, reported
-                    tx.executeWithoutResult(s -> {
-                        if (findings.raise(env, "STATUS_MISMATCH", r.transactionReference(), "refund-processed-after-failed:" + key, null, null, "FAILED",
-                                null, r.status(), r.amountPesewas(), runId)) {
-                            counts[2]++;
-                        }
-                    });
+                    if (Boolean.TRUE.equals(tx.execute(s -> findings.refundProcessedAfterFailed(env, r, runId)))) {
+                        counts[2]++;
+                    }
                 } else if (o == RefundApplyService.Outcome.MISMATCH) {
                     tx.executeWithoutResult(s -> {
                         if (findings.raise(env, "ORPHAN_REFUND", String.valueOf(r.id()), "mismatch", null, null, null, null, r.status(),
