@@ -268,6 +268,44 @@ class PaymentReleaseIntegrationTest extends AbstractConsoleIntegrationTest {
         assertThat(subscriptionField("access_state")).isEqualTo("FULL");
     }
 
+    /**
+     * BILL-06b L4 (kills Z14): a FLAGGED retry released while retries are still left schedules NO automatic retry: the payment state is FAILED (not
+     * RETRYING), no RETRY_SCHEDULED notice, and the rounds of the following days charge nothing (only the member or the console may pay again).
+     */
+    @Test
+    void releasingAFlaggedRetry_withRetriesLeft_schedulesNoAutomaticRetry_andTheRoundsChargeNothing() throws Exception {
+        putActive(GROWTH, "MONTHLY", 39900, Instant.parse("2027-02-15T09:00:00Z"));
+        String rn = "sub-t-" + tenantId + "-rn";
+        fake.script(rn, com.example.perfume_budget.platform.billing.fake.FakeOutcome.DECLINED);
+        billingClock.moveTo(now);
+        round.runOnce(now);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("PAST_DUE");
+        assertThat(subscriptionField("retry_schedule")).as("retries are scheduled after the declined renewal").isNotNull();
+        Instant failed = Instant.parse(string("SELECT to_char(grace_started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId));
+        // the first retry is charged, but verify reports another amount: flagged, held in flight
+        fake.script(rn, com.example.perfume_budget.platform.billing.fake.FakeOutcome.WRONG_AMOUNT);
+        Instant d1 = failed.plus(Duration.ofDays(1));
+        billingClock.moveTo(d1);
+        round.runOnce(d1);
+        String attempt = rn + "-1-2";
+        assertThat(paymentStatus(attempt)).isEqualTo("PENDING");
+        assertThat(string("SELECT flag_reason FROM master.billing_payments WHERE reference = ?", attempt)).isEqualTo("AMOUNT_MISMATCH");
+        long id = scalar("SELECT id FROM master.billing_payments WHERE reference = ?", attempt);
+        MockHttpServletResponse r = release(id, "Checked at Paystack: wrong amount on the retry", idem());
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
+        assertThat(body(r).at("/data/status").asText()).isEqualTo("FAILED");
+        assertThat(subscriptionField("payment_status")).as("no automatic retry after a released flagged charge: FAILED, not RETRYING").isEqualTo("FAILED");
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND dedupe_key = ?", tenantId, "retry-scheduled:" + id))
+                .as("no RETRY_SCHEDULED notice").isZero();
+        int charges = fake.totalChargesCreated();
+        for (int d : new int[]{2, 3, 5, 6}) {
+            Instant at = failed.plus(Duration.ofDays(d));
+            billingClock.moveTo(at);
+            round.runOnce(at);
+        }
+        assertThat(fake.totalChargesCreated()).as("the rounds never charge again by themselves").isEqualTo(charges);
+    }
+
     @Test
     void theHarnessPostBuilderIsAvailable() {
         assertThat(post("/x")).isNotNull();

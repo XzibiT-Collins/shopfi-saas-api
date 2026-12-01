@@ -95,9 +95,11 @@ public class RefundApplyService {
             if (!remote.equals("processed")) {
                 return Outcome.STILL_PENDING;
             }
-            if (!p.status().equals("SUCCESS")) {
+            if (!p.status().equals("SUCCESS") && !(p.flagged() && r.requestedByEmail() != null)) {
                 return Outcome.PAYMENT_NOT_SETTLED; // refund before its payment is settled locally: retried by the worker
             }
+            // BILL-06b: a console refund of a FLAGGED payment that is not SUCCESS locally exists only after the console's fresh verify showed
+            // Paystack holds it as a success (PlatformRefundService); Paystack just confirmed the refund, so it completes like any other
             jdbc.update("UPDATE master.billing_refunds SET status = 'COMPLETED', paystack_refund_id = ?, completed_at = ? WHERE id = ?",
                     fetched.id(), Timestamp.from(clock.now()), r.id());
             // a console refund keeps its reason and the admin who asked (billing.md 11.2); a system refund (card hold) keeps the actor of the apply

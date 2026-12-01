@@ -19,6 +19,7 @@ import com.example.perfume_budget.platform.billing.outbox.NoticeVariables;
 import com.example.perfume_budget.platform.billing.paystack.PaystackPlatformClient;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundCommand;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult;
+import com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction;
 import com.example.perfume_budget.platform.billing.paystack.PaystackResult;
 import com.example.perfume_budget.platform.billing.settings.BillingSettingsData;
 import com.example.perfume_budget.platform.billing.state.BillingEvent;
@@ -54,6 +55,16 @@ import java.util.Map;
  * {@code pending} stays PENDING (finished by the {@code refund.processed} webhook or reconciliation), {@code failed} frees the amount. A
  * request that provably never reached Paystack (circuit open, no connection, keys not usable) or that Paystack refused with a 4xx is
  * FAILED at once; an unknown outcome (timeout, 5xx, rate limit) stays PENDING and is NEVER sent again by this code.
+ *
+ * <p><b>A FLAGGED payment</b> (a verified mismatch that never became SUCCESS locally, in flight or released: owner decision 2026-12-01,
+ * BILL-06b) is refundable once a FRESH {@code verify}, made by this request before anything is written, shows Paystack holds it as a GHS
+ * {@code success} of the same reference: the remaining is then computed from the VERIFIED remote amount, the window from the charge's
+ * {@code created_at} (billing clock; Paystack's {@code paid_at} is recorded only), and the verification (amount, currency, customer, instants) is recorded in the {@code REFUND_REQUESTED} audit row. Nothing
+ * else changes: the payment keeps its status and flag, no state moves, and nothing ever refunds automatically.
+ *
+ * <p><b>Once Paystack accepted the request, the answer is never an error</b> (BILL-06b L3): if applying Paystack's answer fails (for
+ * example the database while issuing the credit note), the request stays PENDING and the answer is {@code 202}, which the idempotency store
+ * keeps, so a retry with the same key replays it and never creates a second refund; the webhook or reconciliation finishes it.
  */
 @Service
 @NotPlanGated(reason = "platform-scope billing admin action: master tables and Paystack only, never a tenant schema or a gated service")
@@ -61,6 +72,14 @@ public class PlatformRefundService {
 
     /** The answer: 200 completed or failed, 202 still pending. */
     public record Result(int status, ConsoleViews.RefundResult body) {
+    }
+
+    /** A fresh Paystack verify of a flagged payment that showed a GHS success of its reference (never printed with the customer). */
+    record Verified(long amountPesewas, String currency, String customerEmail, String customerCode, Instant paidAt, Instant verifiedAt) {
+        @Override
+        public String toString() {
+            return "Verified[amount=" + amountPesewas + " " + currency + "]";
+        }
     }
 
     private record Prepared(long refundId, String key, Payment payment, long amount, BillingEnvironment env) {
@@ -117,13 +136,27 @@ public class PlatformRefundService {
         Payment peek = payments.findById(paymentId).orElseThrow(BillingErrors::notFound);
         BillingSettingsData cfg = gate.require();
         requireConfirmation(r, cfg);
-        Prepared prep = tx.execute(s -> prepare(peek, r, admin, cfg));
+        Verified verified = null;
+        if (peek.flagged() && !peek.status().equals("SUCCESS") && !peek.purpose().equals("CARD_VERIFY") && peek.environment() != cfg.activeEnvironment()) {
+            throw BillingErrors.refundNotAllowed("WRONG_ENVIRONMENT"); // a flagged payment of the other environment is never verified
+        }
+        if (needsVerify(peek, cfg)) {
+            requireFlaggedWindow(peek, cfg);
+            verified = verifyFlagged(peek); // the provider call happens BEFORE any lock or row
+        }
+        Verified fresh = verified;
+        Prepared prep = tx.execute(s -> prepare(peek, r, admin, cfg, fresh));
         long refundId = prep.refundId();
         PaystackResult<RefundResult> res = paystack.refund(prep.env(), new RefundCommand(prep.payment().reference(), prep.amount(), prep.key()));
         if (res instanceof PaystackResult.Ok<RefundResult> ok) {
             RefundResult v = ok.value();
             String event = "failed".equals(v.status()) ? "refund.failed" : "refund.processed";
-            tx.executeWithoutResult(s -> refundApply.apply(prep.env(), event, v, admin));
+            try {
+                tx.executeWithoutResult(s -> refundApply.apply(prep.env(), event, v, admin));
+            } catch (RuntimeException e) {
+                // Paystack HAS the refund: the request stays PENDING (202, stored with the key) and the webhook or reconciliation applies it
+                meters.counter("shopfi.billing.refund.unresolved").increment();
+            }
         } else if (res instanceof PaystackResult.Unavailable<RefundResult> u && notSent(u.reason())) {
             failRequest(refundId, prep, admin, "NOT_SENT");
             throw BillingErrors.providerUnavailable();
@@ -139,23 +172,67 @@ public class PlatformRefundService {
         return new Result("PENDING".equals(view.status()) ? 202 : 200, new ConsoleViews.RefundResult(view, paymentViews.find(paymentId).orElseThrow()));
     }
 
+    /**
+     * A flagged payment that is not SUCCESS locally is verified afresh; every refusal that needs no provider data comes first, so a card
+     * hold, another environment or an unflagged failed payment never reaches Paystack.
+     */
+    private static boolean needsVerify(Payment p, BillingSettingsData cfg) {
+        return p.flagged() && !p.status().equals("SUCCESS") && !p.purpose().equals("CARD_VERIFY") && p.environment() == cfg.activeEnvironment();
+    }
+
+    /** The window of a flagged payment, checked before its verify (and again under the lock): an expired one never reaches Paystack. */
+    private void requireFlaggedWindow(Payment p, BillingSettingsData cfg) {
+        if (clock.now().isAfter(p.createdAt().plus(Duration.ofDays(cfg.refundMaxDays())))) {
+            throw BillingErrors.refundNotAllowed("WINDOW_EXPIRED");
+        }
+    }
+
+    private Verified verifyFlagged(Payment p) {
+        PaystackResult<Transaction> res = paystack.verify(p.environment(), p.reference());
+        if (res instanceof PaystackResult.Ok<Transaction> ok) {
+            Transaction t = ok.value();
+            if ("success".equals(t.status()) && p.reference().equals(t.reference()) && "GHS".equals(t.currency()) && t.amountPesewas() > 0) {
+                meters.counter("shopfi.billing.refund.flagged-verify", "outcome", "success").increment();
+                return new Verified(t.amountPesewas(), t.currency(), t.customerEmail(), t.customerCode(), t.paidAt(), clock.now());
+            }
+            meters.counter("shopfi.billing.refund.flagged-verify", "outcome", "not-refundable").increment();
+            throw BillingErrors.refundNotAllowed("PAYMENT_NOT_SUCCESSFUL");
+        }
+        if (res instanceof PaystackResult.NotConfigured<Transaction> || res instanceof PaystackResult.KeyRejected<Transaction>) {
+            throw BillingErrors.billingNotConfigured();
+        }
+        if (res instanceof PaystackResult.Rejected<Transaction>) {
+            meters.counter("shopfi.billing.refund.flagged-verify", "outcome", "not-refundable").increment();
+            throw BillingErrors.refundNotAllowed("PAYMENT_NOT_SUCCESSFUL"); // Paystack does not know it as a transaction: nothing to refund
+        }
+        throw BillingErrors.providerUnavailable(); // unknown: nothing was written, the key is free, the admin tries again
+    }
+
     private static boolean notSent(PaystackResult.Reason r) {
         return r == PaystackResult.Reason.CIRCUIT_OPEN || r == PaystackResult.Reason.BULKHEAD_FULL || r == PaystackResult.Reason.CONNECT_FAILED;
     }
 
     // ------------------------------------------------------------------------------------------------------------ the request row
 
-    private Prepared prepare(Payment peek, AdminRequests.RefundRequest r, BillingActor admin, BillingSettingsData cfg) {
+    private Prepared prepare(Payment peek, AdminRequests.RefundRequest r, BillingActor admin, BillingSettingsData cfg, Verified verified) {
         subscriptions.lock(peek.tenantId()); // lock order: the subscription row, then the payment row (as every billing writer)
-        Map<String, Object> row = jdbc.queryForMap("SELECT status, purpose, environment, amount_pesewas, paid_at, reference FROM master.billing_payments "
+        Map<String, Object> row = jdbc.queryForMap("SELECT status, purpose, environment, amount_pesewas, paid_at, created_at, flagged, reference FROM master.billing_payments "
                 + "WHERE id = ? FOR UPDATE", peek.id());
         String status = String.valueOf(row.get("status"));
         String purpose = String.valueOf(row.get("purpose"));
         BillingEnvironment env = BillingEnvironment.valueOf(String.valueOf(row.get("environment")));
         long amount = ((Number) row.get("amount_pesewas")).longValue();
         Instant paidAt = row.get("paid_at") == null ? null : ((Timestamp) row.get("paid_at")).toInstant();
+        boolean viaVerify = false;
         if (!status.equals("SUCCESS")) {
-            throw BillingErrors.refundNotAllowed("PAYMENT_NOT_SUCCESSFUL");
+            if (verified == null || !Boolean.TRUE.equals(row.get("flagged"))) {
+                throw BillingErrors.refundNotAllowed("PAYMENT_NOT_SUCCESSFUL");
+            }
+            // a flagged payment Paystack verified as a success just now: the VERIFIED amount is what can come back; the window runs from the
+            // charge's own created_at (Paystack's paid_at is another clock and is only recorded)
+            viaVerify = true;
+            amount = verified.amountPesewas();
+            paidAt = ((Timestamp) row.get("created_at")).toInstant(); // ONE time source: the billing clock wrote it, before the money moved
         }
         if (purpose.equals("CARD_VERIFY")) {
             throw BillingErrors.refundNotAllowed("CARD_VERIFY");
@@ -195,6 +272,18 @@ public class PlatformRefundService {
         after.put("refundId", id);
         after.put("amountPesewas", r.amountPesewas());
         after.put("cancelSubscription", cancelled);
+        if (viaVerify) {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("amountPesewas", verified.amountPesewas());
+            v.put("localAmountPesewas", ((Number) row.get("amount_pesewas")).longValue());
+            v.put("currency", verified.currency());
+            v.put("customerCode", verified.customerCode());
+            v.put("customerMatches", verified.customerEmail() != null && verified.customerEmail().equalsIgnoreCase(p.customerEmail()));
+            v.put("paidAt", verified.paidAt() == null ? null : verified.paidAt().toString());
+            v.put("verifiedAt", verified.verifiedAt().toString());
+            v.put("paymentStatus", status);
+            after.put("verifiedAtPaystack", v);
+        }
         audit.write(admin, p.tenantId(), p.tenantSlug(), "REFUND_REQUESTED", p.reference(), r.reason(), Map.of("refundedPesewas", held), after);
         return new Prepared(id, key, p, r.amountPesewas(), env);
     }

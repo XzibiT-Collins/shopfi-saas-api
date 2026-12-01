@@ -40,6 +40,7 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
         fake.reset();
         throttle.reset();
         billingClock.reset();
+        fake.refundClock(billingClock::now); // BILL-06b: refunds are listed by the same clock the app filters with
         com.example.perfume_budget.platform.billing.paystack.CircuitTestAccess.reset(paystackClient);
         resetBillingTables();
         webhookConfig.invalidate(); // tests edit the settings and credentials tables directly

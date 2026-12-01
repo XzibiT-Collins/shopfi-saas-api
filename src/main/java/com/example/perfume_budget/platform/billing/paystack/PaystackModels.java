@@ -44,6 +44,10 @@ public final class PaystackModels {
                                String merchantNote) {
     }
 
+    /** One page of {@code GET /refund}; {@code total} is Paystack's {@code meta.total}, -1 when the answer carried no meta. */
+    public record RefundPage(List<RefundResult> items, int page, long total) {
+    }
+
     public record TransactionPage(List<Transaction> items, int page, int perPage, long total) {
     }
 
