@@ -75,8 +75,48 @@ FROM tenant_subscriptions s;
 -- the INCLUDE columns let the range sums run as index-only scans
 CREATE INDEX idx_bpay_rep_paid ON billing_payments (environment, paid_at) INCLUDE (amount_pesewas, fees_pesewas, plan_id, plan_interval, tenant_id, id)
     WHERE status = 'SUCCESS' AND purpose <> 'CARD_VERIFY';
-CREATE INDEX idx_bpay_rep_first ON billing_payments (tenant_id, environment, paid_at, id) WHERE status = 'SUCCESS' AND purpose <> 'CARD_VERIFY';
 CREATE INDEX idx_bpay_rep_failed ON billing_payments (environment, created_at) INCLUDE (amount_pesewas, plan_id, plan_interval) WHERE status = 'FAILED';
 CREATE INDEX idx_brefund_rep_done ON billing_refunds (environment, completed_at) INCLUDE (amount_pesewas, payment_id) WHERE status = 'COMPLETED';
 -- trial conversion: the paid first period of a trial (period_start = the trial end)
 CREATE INDEX idx_bpay_rep_first_period ON billing_payments (tenant_id, environment, period_start) WHERE status = 'SUCCESS' AND purpose IN ('TRIAL_CONVERSION', 'RETRY');
+
+-- "New subscriptions" (billing.md 14.2): the FIRST successful non-verification payment per tenant and environment. Kept as a derived
+-- table by a trigger on the ledger, so the report reads at most one row per tenant instead of an anti-join over every payment
+-- (a 24-month range on a 500k-payment ledger). The upsert keeps the earliest (paid_at, id), so the order in which payments become
+-- SUCCESS does not matter; SUCCESS is final (the ledger trigger refuses any move away from it), so a row never has to be removed.
+CREATE TABLE billing_report_first_payments
+(
+    tenant_id     BIGINT                   NOT NULL,
+    environment   VARCHAR(4)               NOT NULL,
+    payment_id    BIGINT                   NOT NULL,
+    paid_at       TIMESTAMP WITH TIME ZONE NOT NULL,
+    plan_id       BIGINT,
+    plan_interval VARCHAR(7),
+    CONSTRAINT pk_billing_report_first_payments PRIMARY KEY (tenant_id, environment)
+);
+CREATE INDEX idx_brfp_time ON billing_report_first_payments (environment, paid_at) INCLUDE (plan_id, plan_interval);
+
+CREATE FUNCTION billing_report_first_payment() RETURNS trigger AS
+$$
+BEGIN
+    IF NEW.status = 'SUCCESS' AND NEW.purpose <> 'CARD_VERIFY' AND NEW.paid_at IS NOT NULL
+        AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'SUCCESS' OR OLD.paid_at IS DISTINCT FROM NEW.paid_at) THEN
+        INSERT INTO billing_report_first_payments AS f (tenant_id, environment, payment_id, paid_at, plan_id, plan_interval)
+        VALUES (NEW.tenant_id, NEW.environment, NEW.id, NEW.paid_at, NEW.plan_id, NEW.plan_interval)
+        ON CONFLICT (tenant_id, environment) DO UPDATE
+            SET payment_id = EXCLUDED.payment_id, paid_at = EXCLUDED.paid_at, plan_id = EXCLUDED.plan_id, plan_interval = EXCLUDED.plan_interval
+            WHERE (EXCLUDED.paid_at, EXCLUDED.payment_id) < (f.paid_at, f.payment_id);
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_billing_payments_report_first
+    AFTER INSERT OR UPDATE OF status, paid_at ON billing_payments
+    FOR EACH ROW EXECUTE FUNCTION billing_report_first_payment();
+
+INSERT INTO billing_report_first_payments (tenant_id, environment, payment_id, paid_at, plan_id, plan_interval)
+SELECT DISTINCT ON (tenant_id, environment) tenant_id, environment, id, paid_at, plan_id, plan_interval
+FROM billing_payments
+WHERE status = 'SUCCESS' AND purpose <> 'CARD_VERIFY' AND paid_at IS NOT NULL
+ORDER BY tenant_id, environment, paid_at, id;

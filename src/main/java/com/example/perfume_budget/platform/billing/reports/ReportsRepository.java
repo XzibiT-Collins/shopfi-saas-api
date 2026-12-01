@@ -54,6 +54,10 @@ public class ReportsRepository {
         return new Where("p.", "plan_id", "plan_interval", q);
     }
 
+    private static Where first(ReportQuery q) {
+        return new Where("f.", "plan_id", "plan_interval", q);
+    }
+
     private static Where historyAfter(ReportQuery q) {
         return new Where("h.", "plan_id", "billing_interval", q);
     }
@@ -80,11 +84,17 @@ public class ReportsRepository {
     public record Money(long gross, Long fees, long refunded) {
     }
 
+    /** Gross and fees from the per-plan sums (one range scan for both), refunded from the refund ledger. */
     public Money revenue(ReportQuery q) {
-        Where w = payment(q);
-        Map<String, Object> g = jdbc.queryForMap("SELECT coalesce(sum(p.amount_pesewas), 0) AS gross, sum(p.fees_pesewas) AS fees FROM master.billing_payments p "
-                + "WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql, args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
-        return new Money(((Number) g.get("gross")).longValue(), g.get("fees") == null ? null : ((Number) g.get("fees")).longValue(), refunded(q));
+        long gross = 0;
+        Long fees = null;
+        for (PlanMoney p : grossByPlan(q)) {
+            gross += p.amount();
+            if (p.fees() != null) {
+                fees = (fees == null ? 0 : fees) + p.fees();
+            }
+        }
+        return new Money(gross, fees, refunded(q));
     }
 
     private long refunded(ReportQuery q) {
@@ -110,15 +120,16 @@ public class ReportsRepository {
         return a.toArray();
     }
 
-    public record PlanMoney(String code, String name, Integer sortOrder, long amount) {
+    /** {@code fees} is the sum of the recorded Paystack fees of the group, {@code null} when none of its payments has one. */
+    public record PlanMoney(String code, String name, Integer sortOrder, long amount, Long fees) {
     }
 
     public List<PlanMoney> grossByPlan(ReportQuery q) {
         Where w = payment(q);
-        return jdbc.query("SELECT coalesce(p.plan_code, 'UNKNOWN'), coalesce(p.plan_name, 'Unknown'), min(pl.sort_order), sum(p.amount_pesewas) "
+        return jdbc.query("SELECT coalesce(p.plan_code, 'UNKNOWN'), coalesce(p.plan_name, 'Unknown'), min(pl.sort_order), sum(p.amount_pesewas), sum(p.fees_pesewas)::bigint "
                 + "FROM master.billing_payments p LEFT JOIN master.plans pl ON pl.id = p.plan_id WHERE " + SUCCESS
                 + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql + " GROUP BY 1, 2",
-                (rs, i) -> new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4)),
+                (rs, i) -> new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4), rs.getObject(5) == null ? null : rs.getLong(5)),
                 args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
     }
 
@@ -127,17 +138,18 @@ public class ReportsRepository {
                 + "FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id LEFT JOIN master.plans pl ON pl.id = p.plan_id "
                 + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'"
                 + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : "") + " GROUP BY 1, 2",
-                (rs, i) -> new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4)), filterArgs(q, true));
+                (rs, i) -> new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4), null), filterArgs(q, true));
     }
 
     // ------------------------------------------------------------------------------------------------------ payment counts
 
-    /** Subscriptions whose FIRST successful non-verification payment (per tenant and environment) is in the range. */
+    /**
+     * Subscriptions whose FIRST successful non-verification payment (per tenant and environment) is in the range: one row per tenant in
+     * {@code billing_report_first_payments} (V59, kept by a ledger trigger), filtered by that payment's plan and interval snapshot.
+     */
     public long newSubscriptions(ReportQuery q) {
-        Where w = payment(q);
-        Long v = jdbc.queryForObject("SELECT count(*) FROM master.billing_payments p WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql
-                + " AND NOT EXISTS (SELECT 1 FROM master.billing_payments o WHERE o.tenant_id = p.tenant_id AND o.environment = p.environment "
-                + "AND o.status = 'SUCCESS' AND o.purpose <> 'CARD_VERIFY' AND (o.paid_at < p.paid_at OR (o.paid_at = p.paid_at AND o.id < p.id)))",
+        Where w = first(q);
+        Long v = jdbc.queryForObject("SELECT count(*) FROM master.billing_report_first_payments f WHERE f.paid_at >= ? AND f.paid_at < ? AND " + w.sql,
                 Long.class, args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
         return v == null ? 0 : v;
     }
@@ -278,12 +290,10 @@ public class ReportsRepository {
     }
 
     public Map<LocalDateTime, long[]> newByBucket(ReportQuery q, ReportBuckets g) {
-        Where w = payment(q);
+        Where w = first(q);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
-        jdbc.query("SELECT " + bucket(g, "p.paid_at") + ", count(*) FROM master.billing_payments p WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql
-                        + " AND NOT EXISTS (SELECT 1 FROM master.billing_payments o WHERE o.tenant_id = p.tenant_id AND o.environment = p.environment "
-                        + "AND o.status = 'SUCCESS' AND o.purpose <> 'CARD_VERIFY' AND (o.paid_at < p.paid_at OR (o.paid_at = p.paid_at AND o.id < p.id))) GROUP BY 1",
-                (RowCallbackHandler) rs -> fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        jdbc.query("SELECT " + bucket(g, "f.paid_at") + ", count(*) FROM master.billing_report_first_payments f WHERE f.paid_at >= ? AND f.paid_at < ? AND " + w.sql
+                        + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 1), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
         return out;
     }
 

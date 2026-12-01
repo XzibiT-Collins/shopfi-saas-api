@@ -28,6 +28,7 @@ abstract class AbstractReportsIntegrationTest extends AbstractBillingIntegration
             c.setAutoCommit(false);
             s.execute("ALTER TABLE master.billing_subscription_history DISABLE TRIGGER USER");
             s.execute("DELETE FROM master.billing_subscription_history");
+            s.execute("DELETE FROM master.billing_report_first_payments"); // derived from the ledger, which the billing harness empties
             s.execute("ALTER TABLE master.billing_subscription_history ENABLE TRIGGER USER");
             c.commit();
         } catch (java.sql.SQLException e) {

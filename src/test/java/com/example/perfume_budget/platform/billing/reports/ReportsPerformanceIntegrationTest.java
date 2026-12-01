@@ -57,8 +57,9 @@ class ReportsPerformanceIntegrationTest extends AbstractReportsIntegrationTest {
         generate();
         ReportQuery month = new ReportQuery(Instant.parse("2026-02-01T00:00:00Z"), Instant.parse("2026-03-01T00:00:00Z"), BillingEnvironment.LIVE, null, null);
         ReportQuery quarter = new ReportQuery(Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-04-01T00:00:00Z"), BillingEnvironment.LIVE, 2L, BillingInterval.MONTHLY);
-        for (ReportQuery q : new ReportQuery[]{month, quarter}) { // per-query profile (printed only, the bound is on the endpoints below)
-            StringBuilder b = new StringBuilder("BILL07-PERF-QUERY " + (q == month ? "month" : "quarter"));
+        ReportQuery all24 = new ReportQuery(Instant.parse("2025-01-01T00:00:00Z"), Instant.parse("2027-01-01T00:00:00Z"), BillingEnvironment.LIVE, null, null);
+        for (ReportQuery q : new ReportQuery[]{month, quarter, all24}) { // per-query profile (printed only, the bound is on the endpoints below)
+            StringBuilder b = new StringBuilder("BILL07-PERF-QUERY " + (q == month ? "month" : q == quarter ? "quarter" : "24months"));
             b.append(" revenue=").append(bestOf3(() -> repo.revenue(q))).append("ms");
             b.append(" asAt=").append(bestOf3(() -> repo.asAt(q, q.to()))).append("ms");
             b.append(" cancellations=").append(bestOf3(() -> repo.cancellations(q))).append("ms");
@@ -97,9 +98,9 @@ class ReportsPerformanceIntegrationTest extends AbstractReportsIntegrationTest {
         String refundPlan = String.join("\n", jdbc.queryForList("EXPLAIN SELECT sum(r.amount_pesewas) FROM master.billing_refunds r WHERE r.status = 'COMPLETED' "
                 + "AND r.completed_at >= '2026-02-01' AND r.completed_at < '2026-03-01' AND r.environment = 'LIVE'", String.class));
         assertThat(refundPlan).contains("idx_brefund_rep_done").doesNotContain("Seq Scan on billing_refunds");
-        String firstPlan = String.join("\n", jdbc.queryForList("EXPLAIN SELECT 1 FROM master.billing_payments o WHERE o.tenant_id = 100001 AND o.environment = 'LIVE' "
-                + "AND o.status = 'SUCCESS' AND o.purpose <> 'CARD_VERIFY' AND o.paid_at < '2026-02-01'", String.class));
-        assertThat(firstPlan).contains("idx_bpay_rep_first");
+        assertThat(String.join("\n", jdbc.queryForList("EXPLAIN SELECT count(*) FROM master.billing_report_first_payments f WHERE f.paid_at >= '2026-02-01' "
+                + "AND f.paid_at < '2026-03-01' AND f.environment = 'LIVE'", String.class))).doesNotContain("Seq Scan on billing_payments");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM master.billing_report_first_payments", Long.class)).as("one row per tenant").isEqualTo(50000L);
 
         // the export of a month of this ledger streams (generated once: 500k rows are not inserted twice)
         long[] n = {0};

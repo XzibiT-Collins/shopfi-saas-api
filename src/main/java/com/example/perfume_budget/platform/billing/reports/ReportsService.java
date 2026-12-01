@@ -43,7 +43,19 @@ public class ReportsService {
     }
 
     public ReportViews.Summary summary(ReportQuery q) {
-        ReportsRepository.Money money = repo.revenue(q);
+        // one range scan per ledger table: the totals are the sums of the per-plan rows (which add up to them by construction)
+        List<ReportsRepository.PlanMoney> grossRows = repo.grossByPlan(q);
+        List<ReportsRepository.PlanMoney> refundRows = repo.refundedByPlan(q);
+        long gross = 0;
+        Long fees = null;
+        for (ReportsRepository.PlanMoney g : grossRows) {
+            gross += g.amount();
+            if (g.fees() != null) {
+                fees = (fees == null ? 0 : fees) + g.fees();
+            }
+        }
+        long refunded = refundRows.stream().mapToLong(ReportsRepository.PlanMoney::amount).sum();
+        ReportsRepository.Money money = new ReportsRepository.Money(gross, fees, refunded);
         ReportsRepository.AsAt asAt = repo.asAt(q, q.to());
         ReportsRepository.Cancels cancels = repo.cancellations(q);
         ReportsRepository.Failed failed = repo.failed(q);
@@ -54,17 +66,17 @@ public class ReportsService {
                 new ReportViews.Revenue(money.gross(), money.refunded(), money.gross() - money.refunded(), money.fees()),
                 asAt.mrr(), asAt.active(), repo.newSubscriptions(q), new ReportViews.Cancellations(cancels.scheduled(), cancels.effective()),
                 new ReportViews.FailedPayments(failed.count(), failed.amount()), new ReportViews.TrialConversion(trials.ended(), trials.converted(), rate),
-                new ReportViews.Outstanding(asAt.riskSubscriptions(), asAt.riskAmount()), byPlan(q), arpu, ReportViews.definitions());
+                new ReportViews.Outstanding(asAt.riskSubscriptions(), asAt.riskAmount()), byPlan(grossRows, refundRows), arpu, ReportViews.definitions());
     }
 
-    private List<ReportViews.PlanRevenue> byPlan(ReportQuery q) {
+    private static List<ReportViews.PlanRevenue> byPlan(List<ReportsRepository.PlanMoney> grossRows, List<ReportsRepository.PlanMoney> refundRows) {
         record Acc(String name, Integer sort, long gross, long refunded) {
         }
         Map<String, Acc> m = new LinkedHashMap<>();
-        for (ReportsRepository.PlanMoney g : repo.grossByPlan(q)) {
+        for (ReportsRepository.PlanMoney g : grossRows) {
             m.put(g.code(), new Acc(g.name(), g.sortOrder(), g.amount(), 0));
         }
-        for (ReportsRepository.PlanMoney r : repo.refundedByPlan(q)) {
+        for (ReportsRepository.PlanMoney r : refundRows) {
             Acc a = m.get(r.code());
             m.put(r.code(), a == null ? new Acc(r.name(), r.sortOrder(), 0, r.amount()) : new Acc(a.name(), a.sort(), a.gross(), r.amount()));
         }

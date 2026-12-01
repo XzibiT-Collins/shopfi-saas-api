@@ -103,6 +103,23 @@ class ReportsReconciliationIntegrationTest extends AbstractReportsIntegrationTes
     }
 
     @Test
+    void theFirstPaymentIsTheEarliest_whateverTheOrderPaymentsBecomeSuccessful() throws Exception {
+        // tenant 205: a payment in the range succeeds first, then an OLDER one (paid before the range) is recorded: not new in the range
+        payment(20, 205, "e", "LIVE", "sub-l-205-rn-1-1", "RENEWAL", 1, "SUCCESS", 14900, "2027-01-15T00:00:00Z", null, null);
+        assertThat(get("/summary?from=" + FROM + "&to=" + TO + "&environment=LIVE").get("newSubscriptions").asLong()).isEqualTo(1);
+        payment(21, 205, "e", "LIVE", "sub-l-205-tc-0-1", "TRIAL_CONVERSION", 1, "SUCCESS", 14900, "2026-11-15T00:00:00Z", null, null);
+        assertThat(get("/summary?from=" + FROM + "&to=" + TO + "&environment=LIVE").get("newSubscriptions").asLong()).isZero();
+        // tenant 206: INITIATED -> SUCCESS through the ledger's forward move; a failure and a hold never count
+        payment(22, 206, "f", "LIVE", "sub-l-206-tc-0-1", "TRIAL_CONVERSION", 1, "INITIATED", 14900, null, "2027-01-20T00:00:00Z", null);
+        payment(23, 206, "f", "LIVE", "sub-l-206-cv-0-1", "CARD_VERIFY", 1, "SUCCESS", 100, "2026-11-01T00:00:00Z", null, null);
+        payment(24, 206, "f", "LIVE", "sub-l-206-rn-9-1", "RENEWAL", 1, "FAILED", 14900, null, "2026-11-02T00:00:00Z", null);
+        assertThat(get("/summary?from=" + FROM + "&to=" + TO + "&environment=LIVE").get("newSubscriptions").asLong()).isZero();
+        exec("UPDATE master.billing_payments SET status = 'SUCCESS', paid_at = '2027-01-20T00:00:05Z', verified_at = now() WHERE id = 22");
+        assertThat(get("/summary?from=" + FROM + "&to=" + TO + "&environment=LIVE").get("newSubscriptions").asLong()).isEqualTo(1);
+        assertThat(get("/summary?from=" + FROM + "&to=" + TO + "&environment=TEST").get("newSubscriptions").asLong()).isZero();
+    }
+
+    @Test
     void emptyLedger_isZerosAndNulls() throws Exception {
         JsonNode s = get("/summary?from=" + FROM + "&to=" + TO + "&environment=LIVE");
         assertThat(s.get("revenue").get("netRevenuePesewas").asLong()).isZero();
