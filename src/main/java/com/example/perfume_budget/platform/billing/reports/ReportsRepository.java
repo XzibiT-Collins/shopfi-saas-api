@@ -223,14 +223,15 @@ public class ReportsRepository {
     private static final String CANCEL_EFFECTIVE = "h.lifecycle_status IN ('CANCELED', 'EXPIRED') AND (h.prev_lifecycle_status IS NULL "
             + "OR h.prev_lifecycle_status NOT IN ('CANCELED', 'EXPIRED')) AND h.billing_mode = 'PAYSTACK'";
 
+    /** Two counts, each on its own partial index of the history (V59): requests, and transitions into an ended status. */
     public Cancels cancellations(ReportQuery q) {
         Where w = historyAfter(q);
-        return jdbc.query("SELECT coalesce(sum(CASE WHEN " + CANCEL_SCHEDULED + " THEN 1 ELSE 0 END), 0), coalesce(sum(CASE WHEN " + CANCEL_EFFECTIVE
-                + " THEN 1 ELSE 0 END), 0) FROM master.billing_subscription_history h WHERE h.occurred_at >= ? AND h.occurred_at < ? AND " + w.sql,
-                rs -> {
-                    rs.next();
-                    return new Cancels(rs.getLong(1), rs.getLong(2));
-                }, args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        Object[] a = args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray());
+        Long scheduled = jdbc.queryForObject("SELECT count(*) FROM master.billing_subscription_history h WHERE h.occurred_at >= ? AND h.occurred_at < ? AND "
+                + CANCEL_SCHEDULED + " AND " + w.sql, Long.class, a);
+        Long effective = jdbc.queryForObject("SELECT count(*) FROM master.billing_subscription_history h WHERE h.occurred_at >= ? AND h.occurred_at < ? AND "
+                + CANCEL_EFFECTIVE + " AND " + w.sql, Long.class, a);
+        return new Cancels(scheduled == null ? 0 : scheduled, effective == null ? 0 : effective);
     }
 
     public record Trials(long ended, long converted) {

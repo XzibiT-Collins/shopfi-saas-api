@@ -48,6 +48,9 @@ CREATE TABLE billing_subscription_history
 CREATE INDEX idx_bsh_time ON billing_subscription_history (occurred_at, id);
 CREATE INDEX idx_bsh_tenant ON billing_subscription_history (tenant_id, occurred_at);
 CREATE INDEX idx_bsh_trial_start ON billing_subscription_history (tenant_id, trial_ends_at) WHERE event_type = 'TRIAL_STARTED' AND trial_zero_length;
+-- cancellations: requests, and transitions into an ended status
+CREATE INDEX idx_bsh_cancel_requested ON billing_subscription_history (occurred_at) WHERE event_type = 'CANCEL_REQUESTED';
+CREATE INDEX idx_bsh_ended ON billing_subscription_history (occurred_at) WHERE lifecycle_status IN ('CANCELED', 'EXPIRED');
 -- trial conversion: the rows that LEAVE a trial, by the trial end they held
 CREATE INDEX idx_bsh_trial_exit ON billing_subscription_history (prev_trial_ends_at) WHERE prev_lifecycle_status = 'TRIALING' AND lifecycle_status <> 'TRIALING';
 
@@ -77,6 +80,8 @@ CREATE INDEX idx_bpay_rep_paid ON billing_payments (environment, paid_at) INCLUD
     WHERE status = 'SUCCESS' AND purpose <> 'CARD_VERIFY';
 CREATE INDEX idx_bpay_rep_failed ON billing_payments (environment, created_at) INCLUDE (amount_pesewas, plan_id, plan_interval) WHERE status = 'FAILED';
 CREATE INDEX idx_brefund_rep_done ON billing_refunds (environment, completed_at) INCLUDE (amount_pesewas, payment_id) WHERE status = 'COMPLETED';
+-- refunds by the plan of the refunded payment: index-only lookups of the payment's snapshot
+CREATE INDEX idx_bpay_rep_snapshot ON billing_payments (id) INCLUDE (purpose, plan_id, plan_interval, plan_code, plan_name);
 -- trial conversion: the paid first period of a trial (period_start = the trial end)
 CREATE INDEX idx_bpay_rep_first_period ON billing_payments (tenant_id, environment, period_start) WHERE status = 'SUCCESS' AND purpose IN ('TRIAL_CONVERSION', 'RETRY');
 
