@@ -134,8 +134,24 @@ public class PlatformRefundService {
         }
     }
 
-    public Result refund(long paymentId, AdminRequests.RefundRequest r, BillingActor admin) {
-        Payment peek = payments.findById(paymentId).orElseThrow(BillingErrors::notFound);
+    /**
+     * The payment the refund is for ({@code 404} when unknown), read BEFORE the Idempotency-Key is taken. BILL-07c AC6 (PO decision
+     * 2026-12-01): the refund of a FLAGGED payment that is not {@code SUCCESS} (11.6.1) never moves the subscription, so
+     * {@code cancelSubscription: true} is body validation, {@code 400} on that field: nothing is verified, written or audited and the key
+     * stays free. This read decides the flagged path of {@link #refund} too (a status never moves back to in flight from {@code SUCCESS}).
+     */
+    public Payment target(long paymentId, AdminRequests.RefundRequest r) {
+        Payment p = payments.findById(paymentId).orElseThrow(BillingErrors::notFound);
+        if (r.cancelSubscription() && p.flagged() && !p.status().equals("SUCCESS")) {
+            throw new PlanValidationException("cancelSubscription",
+                    "must not be true for a flagged payment: its refund never moves the subscription (cancel it with its own action)");
+        }
+        return p;
+    }
+
+    /** @param peek the payment from {@link #target}, read before the key was taken */
+    public Result refund(Payment peek, AdminRequests.RefundRequest r, BillingActor admin) {
+        long paymentId = peek.id();
         BillingSettingsData cfg = gate.require();
         requireConfirmation(r, cfg);
         Verified verified = null;

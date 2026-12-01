@@ -85,6 +85,33 @@ class CardVerifyRefundRetryIntegrationTest extends AbstractConsoleIntegrationTes
         assertThat(refundStatus()).isEqualTo("PENDING");
     }
 
+    /** BILL-07c AC3 (PR #87 L3, kills Q3; adopted from the reviewer's probe): an unproven listing that is NOT empty never re-requests either. */
+    @Test
+    void aNonEmptyUnprovenListing_neverReRequests() {
+        hundredNewerRefunds(billingClock.now().minus(Duration.ofSeconds(200)));
+        fake.refundListMeta(5);
+        cardRefunds.retryOwed(50);
+        assertThat(postsForTheHold()).as("an unproven, non-empty listing never re-requests").isZero();
+        assertThat(refundStatus()).isEqualTo("PENDING");
+        fake.refundListMeta(-1);
+        cardRefunds.retryOwed(50);
+        assertThat(postsForTheHold()).as("no meta at all, non-empty").isZero();
+        assertThat(refundStatus()).isEqualTo("PENDING");
+    }
+
+    /** BILL-07c AC3 (adopted probe): our key behind 200 newer refunds (page 3 is short, total reached) is applied; two rounds send nothing. */
+    @Test
+    void ourKeyOnAShortLastPage_isApplied_andTwoRoundsSendNothing() {
+        Instant at = billingClock.now().minus(Duration.ofSeconds(250));
+        fake.createRefundAtPaystack(holdRef, 100, key, "processed", at);
+        hundredNewerRefunds(at);
+        hundredNewerRefunds(at.plusSeconds(200));
+        cardRefunds.retryOwed(50);
+        cardRefunds.retryOwed(50);
+        assertThat(postsForTheHold()).isZero();
+        assertThat(refundStatus()).isEqualTo("COMPLETED");
+    }
+
     @Test
     void aListingProvenCompleteWithoutOurKey_requestsTheRefundOnce_withTheKeyAndTheExplicitAmount_fromBeforeTheRequest() {
         fake.refundsAre("processed");

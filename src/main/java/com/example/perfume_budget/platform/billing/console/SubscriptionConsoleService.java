@@ -279,12 +279,12 @@ public class SubscriptionConsoleService {
                 s.interval() == BillingInterval.ANNUAL ? lock : plan.price(BillingInterval.ANNUAL));
         Optional<PriceChangeNotices.Notice> notice = notices.find(t.id());
         List<ConsoleViews.AdminPayment> pays = paymentViews.ofTenant(t.id(), 50);
-        boolean releasable = releasable(t.id(), now).isPresent();
+        Long releasable = releasable(t.id(), now).map(Payment::id).orElse(null); // BILL-07c AC7: the RELEASE_PAYMENT target
         return new ConsoleViews.SubscriptionDetail(t, new MemberViews.PlanRef(plan.id(), plan.code(), plan.name(), plan.monthlyPricePesewas(),
                 plan.annualPricePesewas()), s.interval().name(),
                 new MemberViews.State(s.lifecycle().name(), s.cancelAtPeriodEnd(), s.complimentary(), s.payment().name(), s.access().name()),
                 s.mode().name(), s.environment(), s.manualRestriction(),
-                AdminActions.allowed(s, releasable).stream().map(Enum::name).toList(), sec(s.trialEndsAt()),
+                AdminActions.allowed(s, releasable != null).stream().map(Enum::name).toList(), releasable, sec(s.trialEndsAt()),
                 s.periodStart() == null || s.periodEnd() == null ? null : new MemberViews.Period(sec(s.periodStart()), sec(s.periodEnd())),
                 sec(s.anchorAt()), sec(s.nextBillingAt()), prices, grace(s, env), s.pendingPlanId() == null ? null : summaries.pendingView(s),
                 notice.map(n -> new MemberViews.PriceChange(n.oldPricePesewas(), n.newPricePesewas(), sec(n.notifiedAt()),

@@ -180,9 +180,10 @@ class ConsoleReadsIntegrationTest extends AbstractConsoleIntegrationTest {
         successPayment(rn(1, 1), 39900, now.minusSeconds(60));
         JsonNode d = detail();
         assertThat(d.fieldNames()).toIterable().containsExactly("tenant", "plan", "interval", "state", "billingMode", "environment", "manualRestriction",
-                "allowedActions", "trialEndsAt", "currentPeriod", "anchorAt", "nextBillingAt", "lockedPricesPesewas", "grace", "pendingChange", "priceChange",
+                "allowedActions", "releasablePaymentId", "trialEndsAt", "currentPeriod", "anchorAt", "nextBillingAt", "lockedPricesPesewas", "grace", "pendingChange", "priceChange",
                 "complimentary", "card", "version", "timeline", "payments", "documents", "adjustments", "recentAudit");
         assertThat(d.at("/tenant/slug").asText()).isEqualTo(slug);
+        assertThat(d.get("releasablePaymentId").isNull()).as("nothing in flight to release").isTrue();
         assertThat(d.at("/plan/code").asText()).isEqualTo("GROWTH");
         assertThat(d.at("/lockedPricesPesewas/MONTHLY").asLong()).isEqualTo(39900);
         assertThat(d.at("/card/last4").asText()).matches("[0-9]{4}");

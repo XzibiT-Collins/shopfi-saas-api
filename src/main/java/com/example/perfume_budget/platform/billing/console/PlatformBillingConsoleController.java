@@ -141,9 +141,10 @@ public class PlatformBillingConsoleController {
         AdminRequests.RefundRequest r = AdminRequests.refund(request);
         refunds.requireConfirmation(r, settings.current());
         String k = AdminIdempotency.requireKey(key);
+        var target = refunds.target(id, r); // 404, and the flagged cancelSubscription 400, before the key is taken (BILL-07c AC6)
         BillingActor admin = BillingActor.admin(actor);
         return answer(idempotency.run(actor.id(), "pa:refund:" + id, k, request, () -> {
-            PlatformRefundService.Result res = refunds.refund(id, r, admin);
+            PlatformRefundService.Result res = refunds.refund(target, r, admin);
             return new ConsoleViews.Answer(res.status(), mapper.valueToTree(CustomApiResponse.success(res.body())));
         }));
     }

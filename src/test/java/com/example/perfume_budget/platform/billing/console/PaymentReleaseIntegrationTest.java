@@ -211,6 +211,35 @@ class PaymentReleaseIntegrationTest extends AbstractConsoleIntegrationTest {
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
     }
 
+    /**
+     * BILL-07c AC7 (FE-04 Q2): the subscription detail names the payment the console may release ({@code releasablePaymentId}), by the same
+     * rule as {@code RELEASE_PAYMENT} (the in-flight payment, INITIATED or PENDING, never a card hold; flagged, or 24 hours old); null otherwise.
+     */
+    @Test
+    void theDetailNamesTheReleasablePayment_exactlyWhenReleasePaymentIsAllowed() throws Exception {
+        assertThat(detail().get("releasablePaymentId").isNull()).as("nothing in flight").isTrue();
+        // the flagged first charge: releasable at once
+        flaggedFirstCharge();
+        JsonNode d = detail();
+        assertThat(d.get("allowedActions").toString()).contains("RELEASE_PAYMENT");
+        assertThat(d.get("releasablePaymentId").asLong()).isEqualTo(paymentId);
+        assertThat(release(paymentId, "Checked at Paystack: wrong amount", idem()).getStatus()).isEqualTo(200);
+        assertThat(detail().get("releasablePaymentId").isNull()).as("released: no longer in flight").isTrue();
+        // a card verification hold in flight for days is never releasable (and never the in-flight payment)
+        exec("INSERT INTO master.billing_payments (tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, status, attempt_no, "
+                + "customer_email, created_at) VALUES (?,?,?, 'TEST', ?, 'CARD_VERIFY', 100, 'PENDING', 1, ?, ?::timestamptz)", tenantId, slug, ownerEmail(),
+                "sub-card-t-" + "c".repeat(24), ownerEmail(), now.minus(Duration.ofDays(3)).toString());
+        assertThat(detail().get("releasablePaymentId").isNull()).as("a card hold").isTrue();
+        // an unflagged charge (INITIATED here) becomes releasable after 24 hours only
+        long id = insertPayment("sub-t-" + tenantId + "-rn-0-3", "RETRY", 14900, "INITIATED", 3);
+        exec("UPDATE master.billing_payments SET created_at = ?::timestamptz WHERE id = ?", now.minus(Duration.ofHours(23)).toString(), id);
+        assertThat(detail().get("releasablePaymentId").isNull()).as("23 hours old, unflagged").isTrue();
+        assertThat(allowed()).doesNotContain("RELEASE_PAYMENT");
+        exec("UPDATE master.billing_payments SET created_at = ?::timestamptz WHERE id = ?", now.minus(Duration.ofHours(24)).toString(), id);
+        assertThat(detail().get("releasablePaymentId").asLong()).isEqualTo(id);
+        assertThat(allowed()).contains("RELEASE_PAYMENT");
+    }
+
     @Test
     void notReleasable_aSettledPayment_aCardHold_anUnknownId() throws Exception {
         long ok = successPayment("sub-t-" + tenantId + "-rn-1-1", 39900, now.minus(Duration.ofDays(1)));
