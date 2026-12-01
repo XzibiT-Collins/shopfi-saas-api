@@ -166,4 +166,34 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
         assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2026-12-07T00:00:00Z&environment=LIVE").get("activeSubscriptions").asLong()).isZero();
         assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2026-12-20T00:00:00Z&environment=LIVE").get("mrrPesewas").asLong()).isZero();
     }
+
+    @Test
+    void theRealComplimentaryFlag_takesTheSubscriptionOutOfMrr_andBackWhenItEnds() throws Exception {
+        tenants.ensureTenant("billrep-c");
+        long id = scalar("SELECT id FROM master.tenants WHERE slug = 'billrep-c'");
+        Instant t0 = Instant.parse("2026-12-01T00:00:00Z");
+        Instant t1 = t0.plusSeconds(86400 * 14);
+        stateService.startTrial(id, BillingEvent.of(BillingEventType.TRIAL_STARTED, t0).withPlan(2L, BillingInterval.MONTHLY)
+                .withTrialEndsAt(t1).withNextBillingAt(t1).withLockedPrice(39900L).withEnvironment("LIVE"), BillingActor.SYSTEM);
+        stateService.submit(id, BillingEvent.of(BillingEventType.TRIAL_CHARGE_SUCCEEDED, t1).withPeriod(t1, t1.plusSeconds(86400 * 30))
+                .withNextBillingAt(t1.plusSeconds(86400 * 30)), BillingActor.SYSTEM, null, null);
+        // BILL-06 grant (the event ComplimentaryService submits): SCALE, complimentary until a date
+        Instant grant = Instant.parse("2026-12-20T00:00:00Z");
+        int version = (int) scalar("SELECT version FROM master.tenant_subscriptions WHERE tenant_id = ?", id);
+        stateService.submitChecked(id, version, BillingEvent.of(BillingEventType.COMPLIMENTARY_GRANTED, grant).withPlan(3L, BillingInterval.MONTHLY)
+                .withLockedPrice(99900L).withComplimentaryUntil(Instant.parse("2027-01-10T00:00:00Z")), BillingActor.SYSTEM, null, "test", "COMPLIMENTARY_GRANTED");
+        assertThat(string("SELECT complimentary::text FROM master.tenant_subscriptions WHERE tenant_id = ?", id)).isEqualTo("true");
+        assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2026-12-19T00:00:00Z&environment=LIVE").get("mrrPesewas").asLong()).isEqualTo(39900);
+        var during = get("/summary?from=2026-12-01T00:00:00Z&to=2026-12-25T00:00:00Z&environment=LIVE");
+        assertThat(during.get("mrrPesewas").asLong()).as("complimentary is excluded from MRR").isZero();
+        assertThat(during.get("activeSubscriptions").asLong()).isZero();
+        // the end (with a card): the paid SCALE subscription counts again
+        Instant end = Instant.parse("2027-01-10T00:00:00Z");
+        version = (int) scalar("SELECT version FROM master.tenant_subscriptions WHERE tenant_id = ?", id);
+        stateService.submitChecked(id, version, BillingEvent.of(BillingEventType.COMPLIMENTARY_ENDED, end).withHasCard(true).withAnchorAt(end),
+                BillingActor.SYSTEM, null, "test", "COMPLIMENTARY_ENDED");
+        assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2027-01-11T00:00:00Z&environment=LIVE").get("mrrPesewas").asLong()).isEqualTo(99900);
+        // and the past stays as it was
+        assertThat(get("/summary?from=2026-12-01T00:00:00Z&to=2026-12-25T00:00:00Z&environment=LIVE")).isEqualTo(during);
+    }
 }

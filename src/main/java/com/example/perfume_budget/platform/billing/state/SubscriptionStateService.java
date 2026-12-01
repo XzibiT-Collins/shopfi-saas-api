@@ -87,6 +87,25 @@ public class SubscriptionStateService {
     }
 
     /**
+     * BILL-06: an ADMIN event applied to the version the console loaded. The row is locked first, so a stale {@code expectedVersion}
+     * is {@code 409 SUBSCRIPTION_VERSION_CONFLICT} and nothing is written; a tenant without a row gets its MANUAL row (version 0).
+     */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public Applied submitChecked(long tenantId, int expectedVersion, BillingEvent event, BillingActor actor, String reference,
+                                 String reason, String auditAction) {
+        SubState before = lockOrCreateManual(tenantId);
+        if (before.version() != expectedVersion) {
+            throw com.example.perfume_budget.platform.billing.BillingErrors.subscriptionVersionConflict(expectedVersion, before.version());
+        }
+        SubState next = SubscriptionTransitions.apply(before, event);
+        List<String> broken = StateInvariants.violations(next);
+        if (!broken.isEmpty()) {
+            throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
+        }
+        return persist(before, next, event.type(), actor, reference, reason, auditAction == null ? auditAction(event.type()) : auditAction, event.now());
+    }
+
+    /**
      * As {@link #submit} but an event that is illegal for the current state is NOT thrown through the transactional proxy (that
      * would mark the caller's transaction rollback-only): it is reported as an empty result and nothing is written. Used by
      * the webhook worker and reconciliation, where an out-of-order event is a normal case that must never regress state.
@@ -242,6 +261,10 @@ public class SubscriptionStateService {
         Map<String, Object> a = diff(before, next, false);
         String slug = jdbc.queryForObject("SELECT slug FROM master.tenants WHERE id = ?", String.class, next.tenantId());
         audit.write(actor, next.tenantId(), slug, action, reference, reason, b, a);
+        // the console timeline (11.2): both full states and the event code, insert-only, same transaction
+        jdbc.update("INSERT INTO master.billing_subscription_transitions (tenant_id, at, event, from_state, to_state, actor_type, reference) "
+                        + "VALUES (?,?,?,?::jsonb,?::jsonb,?,?)", next.tenantId(), java.sql.Timestamp.from(at == null ? clock.now() : at),
+                type.name(), before == null ? null : stateJson(before), stateJson(next), actor.type(), reference);
         if (before == null || before.mode() != next.mode()) {
             health.refresh(actor); // a subscription entering or leaving PAYSTACK mode can start or end a BILLING_DISABLED pause
         }
@@ -300,6 +323,13 @@ public class SubscriptionStateService {
         return m;
     }
 
+    /** The five state fields of the contract's {@code BillingState} (billing.md 3), nothing else. */
+    static String stateJson(SubState s) {
+        return "{\"lifecycleStatus\":\"" + s.lifecycle().name() + "\",\"cancelAtPeriodEnd\":" + s.cancelAtPeriodEnd()
+                + ",\"complimentary\":" + s.complimentary() + ",\"paymentStatus\":\"" + s.payment().name()
+                + "\",\"accessState\":\"" + s.access().name() + "\"}";
+    }
+
     private static String str(Instant i) {
         return i == null ? null : i.toString();
     }
@@ -346,6 +376,7 @@ public class SubscriptionStateService {
             case UPGRADE_APPLIED -> "PLAN_UPGRADED";
             case PENDING_CHANGE_SET -> "DOWNGRADE_SCHEDULED";
             case PENDING_CHANGE_CLEARED -> "PENDING_CHANGE_CLEARED";
+            case ADMIN_ACTIVATED -> "ADMIN_ACTIVATED";
         };
     }
 }

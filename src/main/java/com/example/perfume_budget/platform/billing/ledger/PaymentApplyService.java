@@ -99,6 +99,7 @@ public class PaymentApplyService {
         if (mismatch != null) {
             if (!p.flagged()) {
                 payments.flag(p.id(), mismatch);
+                notifyUnderReview(p);
                 Map<String, Object> after = new LinkedHashMap<>();
                 after.put("flagReason", mismatch);
                 audit.write(actor, p.tenantId(), p.tenantSlug(), "PAYMENT_FLAGGED", reference, mismatch, null, after);
@@ -251,8 +252,26 @@ public class PaymentApplyService {
             return; // already flagged (with its own reason): the audit must not claim another one
         }
         audit.write(actor, p.tenantId(), p.tenantSlug(), "PAYMENT_FLAGGED", p.reference(), why, null, Map.of("flagReason", why));
+        notifyUnderReview(p);
         findings.raise(p.environment(), "STATUS_MISMATCH", p.reference(), "settled-nothing:" + why, p.tenantId(), p.tenantSlug(),
                 "SUCCESS", p.amountPesewas(), "success", p.amountPesewas(), null);
+    }
+
+    /**
+     * The member is told once, at once, that a payment is under review (billing.md 16.2, 17.3): an e-mail through the outbox (kind
+     * PAYMENT_FAILED, the variant marked {@code underReview}, dedupe key per payment so a replay sends nothing more) and the in-app banner
+     * PAYMENT_UNDER_REVIEW. Call it ONLY where the flag was newly set; allow-listed variables only, no reason, no provider data.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void notifyUnderReview(Payment p) {
+        if (p.purpose().equals("CARD_VERIFY")) {
+            return;
+        }
+        Map<String, String> vars = new LinkedHashMap<>(notices.shop(p.tenantId()));
+        vars.put("amount", NoticeVariables.amount(p.amountPesewas()));
+        vars.put("underReview", "true");
+        vars.put("billingUrl", "/admin/settings/billing");
+        outbox.enqueue(NotificationKind.PAYMENT_FAILED, "payment-under-review:" + p.id(), p.tenantId(), vars);
     }
 
     private void advanceOnFailure(Payment p, BillingActor actor, Instant now) {

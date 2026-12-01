@@ -147,26 +147,37 @@ public final class SubscriptionTransitions {
                 require(LIVE.contains(l), t, from);
                 return from.with(l, from.payment(), recompute(from, e.now())).withFlags(from.cancelAtPeriodEnd(), false, false, from.mode());
             }
-            case COMPLIMENTARY_GRANTED: // E16
-                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.NONE, AccessState.FULL)
+            case COMPLIMENTARY_GRANTED: { // E16
+                SubState granted = from.with(LifecycleStatus.ACTIVE, PaymentStatus.NONE, AccessState.FULL)
                         .withFlags(false, true, false, from.mode()).withoutPendingChange().withReason(null)
                         .withComplimentaryUntil(e.complimentaryUntil())
                         .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), null, null);
-            case COMPLIMENTARY_ENDED: // E17
+                if (e.planId() != null) { // BILL-06 (7.9): the granted plan; its price lock is the catalog price at the grant
+                    granted = granted.withPlan(e.planId(), e.interval() != null ? e.interval() : from.interval(),
+                            e.lockedPricePesewas() != null ? e.lockedPricePesewas() : from.lockedPricePesewas());
+                }
+                return granted;
+            }
+            case COMPLIMENTARY_ENDED: { // E17
                 require(l == LifecycleStatus.ACTIVE && from.complimentary(), t, from);
                 if (e.hasCard()) {
-                    return from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL)
+                    SubState resumed = from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL)
                             .withFlags(false, false, false, from.mode()).withComplimentaryUntil(null)
                             .withDates(e.periodStart() != null ? e.periodStart() : e.now(), e.periodEnd(), from.trialEndsAt(), null,
                                     e.nextBillingAt() != null ? e.nextBillingAt() : e.now());
+                    return e.environment() != null ? resumed.withEnvironment(e.environment()) : resumed;
                 }
+                // BILL-06 (8.7): no card. The billed point is the end instant (period start = period end = it), so a card added during the
+                // grace is charged ONE renewal for the term that starts there; nothing else about the old period survives
                 return from.with(LifecycleStatus.PAST_DUE, PaymentStatus.FAILED, AccessState.GRACE)
                         .withFlags(false, false, false, from.mode()).withComplimentaryUntil(null).withReason("NO_CARD")
-                        .withDates(from.periodStart(), from.periodEnd(), from.trialEndsAt(), e.graceEndsAt(), null);
+                        .withDates(e.now(), e.now(), from.trialEndsAt(), e.graceEndsAt(), null);
+            }
             case TRIAL_EXTENDED: // E18
                 require(l == LifecycleStatus.TRIALING, t, from);
+                // the first charge moves with the trial end (a PAYSTACK trial's next_billing_at IS its trial end, 11.1)
                 return from.withDates(from.periodStart(), from.periodEnd(), e.trialEndsAt() != null ? e.trialEndsAt() : from.trialEndsAt(),
-                        from.graceEndsAt(), from.nextBillingAt());
+                        from.graceEndsAt(), from.mode() == BillingMode.PAYSTACK && e.trialEndsAt() != null ? e.trialEndsAt() : from.nextBillingAt());
             case CARD_ATTACHED: { // E19
                 require((l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE) && from.mode() == BillingMode.MANUAL, t, from);
                 PaymentStatus p = from.payment() == PaymentStatus.NONE && !from.complimentary() ? PaymentStatus.CURRENT : from.payment();
@@ -204,6 +215,12 @@ public final class SubscriptionTransitions {
             case PENDING_CHANGE_CLEARED:
                 require(LIVE.contains(l) && from.pendingPlanId() != null, t, from);
                 return from.withoutPendingChange();
+            case ADMIN_ACTIVATED: // BILL-06 (7.11 ACTIVATE): any live or ended state; never complimentary (guard above)
+                // MANUAL and open-ended, or a fixed term whose end is next_billing_at (E12 job); the paid period of the old life is gone
+                return from.with(LifecycleStatus.ACTIVE, PaymentStatus.NONE, AccessState.FULL)
+                        .withFlags(false, false, false, BillingMode.MANUAL).withoutPendingChange().withReason(null)
+                        .withComplimentaryUntil(null)
+                        .withDates(from.periodStart(), null, from.trialEndsAt(), null, e.nextBillingAt());
             case BRIDGE_ACTIVATED:
                 requireBridge(from, t);
                 return from.with(LifecycleStatus.ACTIVE, PaymentStatus.NONE, AccessState.FULL)

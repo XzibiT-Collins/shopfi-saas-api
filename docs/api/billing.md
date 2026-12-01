@@ -99,10 +99,11 @@ Roles: "ADMIN" = tenant `hasRole('ADMIN')`; "FRONT_DESK" = `hasAnyRole('ADMIN','
 | `POST /api/v1/platform/billing/credentials/{environment}/verify` | 200 | test the keys with Paystack |
 | `GET /api/v1/platform/billing/subscriptions` | 200 | all subscriptions, filters, paged |
 | `GET /api/v1/platform/billing/subscriptions/{slug}` | 200 | detail incl. timeline, payments, documents, adjustments, audit |
-| `POST /api/v1/platform/billing/subscriptions/{slug}/actions` | 200 | manual actions (activate, restrict, restore, extend trial, change plan, cancel, retry, clear pending change) |
+| `POST /api/v1/platform/billing/subscriptions/{slug}/actions` | 200 / 202 | manual actions (activate, restrict, restore, extend trial, change plan, cancel now / at period end, reactivate, retry, clear pending change) |
 | `POST` / `DELETE /api/v1/platform/billing/subscriptions/{slug}/complimentary` | 200 | grant / end a complimentary plan |
 | `GET /api/v1/platform/billing/subscriptions/{slug}/history` | 200 | merged billing history |
 | `POST /api/v1/platform/billing/payments/{id}/refund` | 200 / 202 | refund (money only), `Idempotency-Key` |
+| `POST /api/v1/platform/billing/payments/{id}/release` | 200 | release a payment held in flight (flagged, or kept pending for 24 hours), audited, `Idempotency-Key` (11.10) |
 | `POST /api/v1/platform/billing/tenants/{slug}/personal-data-redaction` | 200 | erase a member's personal data at render time, stored rows unchanged (10.6) |
 | `GET /api/v1/platform/billing/audit`, `GET /api/v1/platform/tenants/{slug}/billing-audit` | 200 | billing audit, paged |
 | `GET /api/v1/platform/billing/documents`, `GET .../documents/{id}`, `GET .../documents/{id}/pdf`, `POST .../documents/{id}/resend` | 200 / 202 | documents of every tenant |
@@ -2680,7 +2681,7 @@ See 6.4. **This supersedes PLAN-03 AC6** ("a price change affects only the next 
 ### 7.9 Complimentary plans (O13, FR-22)
 
 `POST /api/v1/platform/billing/subscriptions/{slug}/complimentary` `{planId, until, reason, allowInactive?, expectedVersion}`: grants the plan with `complimentary = true`, lifecycle `ACTIVE`, access `FULL`, payment `NONE` (E16; any pending change and cancellation flag are cleared; a running trial or paid period is replaced). Billing is paused: no charges, no renewal or trial reminders (only the complimentary-ending notices, section 16), `next_billing_at` empty, no card required. `until`: a future instant at most 5 years ahead, or `null` for open-ended; an inactive plan needs `allowInactive: true`. Fully audited with the reason. `DELETE` (body `{reason, expectedVersion}`) ends it now. Both need an `Idempotency-Key`.
-**At the end** (E17): with a card on file the paid subscription resumes (a renewal charge is due at the end instant, anchor = the end instant, the same failure policy); without a card the failure policy `NO_CARD` applies (grace, reminders, no charge attempts). Complimentary subscriptions are excluded from revenue, MRR and active counts (section 14). `409 NOT_COMPLIMENTARY` for the end call on a paid subscription.
+**At the end** (E17, by the admin `DELETE` or by the billing round when `until` has passed; the round runs it with billing off too, it is an admin decision and not a charge): with a card on file (PAYSTACK mode, a usable authorization in the subscription's environment) the paid subscription resumes: ACTIVE, `CURRENT`, the granted plan stays, the billed point is the end instant (`currentPeriod` start = end = the end instant, `nextBillingAt` = anchor = the end instant) and the renewal job charges ONE renewal of the granted plan at the price lock taken at the grant, in its next round, under the normal failure policy (the end itself charges nothing). Without a card the failure policy `NO_CARD` applies (grace from the settings, reminders, ZERO charge attempts; with `graceDays = 0` the access is restricted by the next round): the billed point is the end instant too, so a card verified during the grace is charged ONE renewal for the term that starts there (8.7), a verified success restores `ACTIVE` / `FULL` and converts the tenant to `PAYSTACK` (E8). A grant is refused with `409 PAYMENT_PENDING` while a charge is in flight (it would settle into a complimentary subscription: resolve or release it first, 11.10). Complimentary subscriptions are excluded from revenue, MRR and active counts (section 14). `409 NOT_COMPLIMENTARY` for the end call on a paid subscription.
 
 ### 7.10 Refunds (FR-22, BR-08, O11)
 
@@ -2891,18 +2892,19 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
 
 ### 7.11 Manual admin actions (FR-22, BR-10)
 
-`POST /api/v1/platform/billing/subscriptions/{slug}/actions` `{action, reason, expectedVersion, ...}`; `reason` required (plain text 5..500), `expectedVersion` required (stale: `409 SUBSCRIPTION_VERSION_CONFLICT`), SUPER_ADMIN only, throttled per admin. **Every action that moves money (`CHANGE_PLAN` with `charge: true`, `RETRY_PAYMENT_NOW`) and the complimentary grant / end (7.9) require an `Idempotency-Key`** (a network retry replays the stored answer instead of a confusing `409`); the other actions rely on `expectedVersion`. Each action runs through `SubscriptionStateService`, is audited (actor admin id and e-mail, reason, before / after), evicts the cache after commit, and answers with the new `SubscriptionDetail`. A state in which the action is illegal: `409 ACTION_NOT_ALLOWED` with the `action`, `lifecycleStatus` and `accessState`; this includes every money or access action on a `complimentary` subscription (`CHANGE_PLAN` with `charge: true`, `RETRY_PAYMENT_NOW`, `CANCEL_AT_PERIOD_END`, `CANCEL_NOW`, `RESTRICT`, `EXTEND_TRIAL`, `ACTIVATE`: end the complimentary plan first, 7.9). The legal set for the current state is `allowedActions` of the subscription detail (11.2).
+`POST /api/v1/platform/billing/subscriptions/{slug}/actions` `{action, reason, expectedVersion, ...}`; `reason` required (plain text 5..500), `expectedVersion` required (stale: `409 SUBSCRIPTION_VERSION_CONFLICT`), SUPER_ADMIN only, throttled per admin. **Every action that moves money (`CHANGE_PLAN` with `charge: true`, `RETRY_PAYMENT_NOW`) and the complimentary grant / end (7.9) require an `Idempotency-Key`** (a network retry replays the stored answer instead of a confusing `409`); the other actions rely on `expectedVersion`. Each action runs through `SubscriptionStateService`, is audited (actor admin id and e-mail, reason, before / after), evicts the cache after commit, and answers with the new `SubscriptionDetail`. A state in which the action is illegal: `409 ACTION_NOT_ALLOWED` with the `action`, `lifecycleStatus` and `accessState`; this includes every money or access action on a `complimentary` subscription (`CHANGE_PLAN` with `charge: true`, `RETRY_PAYMENT_NOW`, `CANCEL_AT_PERIOD_END`, `CANCEL_NOW`, `RESTRICT`, `EXTEND_TRIAL`, `ACTIVATE`: end the complimentary plan first, 7.9). The legal set for the current state is `allowedActions` of the subscription detail (11.2). An action with a payment or subscription decision of its own (`GRANT_COMPLIMENTARY`, `END_COMPLIMENTARY`, `RELEASE_PAYMENT`) is listed there but has its own route and is not accepted by `actions` (`400` on the `action` field).
 
 | `action` | Extra fields | Legal from | Effect |
 |---|---|---|---|
-| `ACTIVATE` | `until?` (future, <= 5 years) | any live or ended state | `ACTIVE`, access `FULL`, payment `NONE`; without `until` the tenant becomes `MANUAL` and open-ended; with `until` a fixed term that ends in `EXPIRED` (E12). Not for a `complimentary` subscription (use the complimentary endpoints) |
+| `ACTIVATE` | `until?` (future, <= 5 years) | any live or ended state | `ACTIVE`, access `FULL`, payment `NONE`, `MANUAL` mode (the paid period of the old life is gone, a pending change and a cancellation flag are cleared); without `until` open-ended; with `until` a fixed term whose end is `nextBillingAt`: the billing round ends it (E12, `EXPIRED`, `READ_ONLY`, `SUBSCRIPTION_ENDED` mail). Not for a `complimentary` subscription (use the complimentary endpoints); `409 PAYMENT_PENDING` while a charge is in flight (it would settle into a manual subscription: resolve or release it first) |
 | `RESTRICT` | | `TRIALING`, `ACTIVE`, `PAST_DUE`, not complimentary, not already restricted | access `READ_ONLY` now, `manualRestriction = true` (survives payments until `RESTORE`) |
 | `RESTORE` | | with `manualRestriction` | clears it and recomputes the access from the lifecycle and grace rules |
 | `EXTEND_TRIAL` | `trialEndsAt` (later than the current, in the future, <= now + 365 days) | `TRIALING` | E18: moves the first charge and the reminders (unsent trial reminders are rescheduled) |
-| `CHANGE_PLAN` | `planId`, `interval?`, `charge?`, `allowInactive?` | `TRIALING`, `ACTIVE`, `PAST_DUE`, not complimentary | immediate, no charge; with `charge: true` through the normal prorated path (the stored card is charged; **`Idempotency-Key` required**) |
+| `CHANGE_PLAN` | `planId`, `interval?`, `charge?`, `allowInactive?` | `TRIALING`, `ACTIVE`, `PAST_DUE`, not complimentary | immediate, no charge, the price lock becomes the catalog price of the new plan and interval (a pending change is cleared; an inactive or private target needs `allowInactive: true`, else `409 CHANGE_NOT_ALLOWED PLAN_NOT_PURCHASABLE`); with `charge: true` through the normal prorated path of the member API with the console as caller (classification and amount from server state, the stored card is charged, a downgrade or interval change is scheduled for the period end as for a member; the member rules `CHANGE_NOT_ALLOWED` apply, `409 PAYMENT_FAILED` on a decline, `202` when the outcome is not known yet; **`Idempotency-Key` required**); the SUPER_ADMIN's reason is audited as `ADMIN_PLAN_CHANGED` (`ADMIN_PLAN_CHANGE_PENDING` for a `202`) |
 | `CANCEL_NOW` | | `TRIALING`, `ACTIVE`, `PAST_DUE`, not complimentary | E11 now: `CANCELED`, `READ_ONLY` (no refund) |
 | `CANCEL_AT_PERIOD_END` | | same, flag not set | E9 |
-| `RETRY_PAYMENT_NOW` | | `PAST_DUE` | ONE attempt through the section 8 path (`PAYMENT_PENDING` while one is in flight; **`Idempotency-Key` required**) |
+| `REACTIVATE` | | same, flag set | E10: the admin's reversal of a scheduled cancellation on the tenant's behalf (an ended subscription is not offered it) |
+| `RETRY_PAYMENT_NOW` | | `PAST_DUE` in `PAYSTACK` mode, or in a `NO_CARD` grace | ONE attempt through the section 8 path with the card on file (`409 CARD_REQUIRED` without one, `409 BILLING_NOT_CONFIGURED` with billing off; `409 PAYMENT_PENDING` while one is in flight, with `reason PAYMENT_UNDER_REVIEW` when it is flagged: a flagged payment is never retried, re-sent or re-verified, release it first, 11.10; **`Idempotency-Key` required**). `200` with the detail, `202` when the attempt's outcome is not known yet (it stays `PENDING`) |
 | `CLEAR_PENDING_CHANGE` | | with a pending change | clears it |
 
 <!-- example: action-activate-request valid SubscriptionActionRequest -->
@@ -2970,6 +2972,15 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
   "action": "CANCEL_AT_PERIOD_END",
   "reason": "Owner asked to stop renewals",
   "expectedVersion": 9
+}
+```
+
+<!-- example: action-reactivate-request valid SubscriptionActionRequest -->
+```json
+{
+  "action": "REACTIVATE",
+  "reason": "Owner asked to keep the subscription",
+  "expectedVersion": 10
 }
 ```
 
@@ -3333,7 +3344,8 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
       "RESTORE",
       "CHANGE_PLAN",
       "CANCEL_NOW",
-      "CANCEL_AT_PERIOD_END"
+      "CANCEL_AT_PERIOD_END",
+      "GRANT_COMPLIMENTARY"
     ]
   }
 }
@@ -3400,7 +3412,8 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
       "EXTEND_TRIAL",
       "CHANGE_PLAN",
       "CANCEL_NOW",
-      "CANCEL_AT_PERIOD_END"
+      "CANCEL_AT_PERIOD_END",
+      "GRANT_COMPLIMENTARY"
     ]
   }
 }
@@ -3422,7 +3435,7 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
 <!-- example: action-billing-managed response BillingManagedEnvelope 409 -->
 ```json
 {
-  "description": "This store is billed through Paystack. Use the billing actions.",
+  "description": "This tenant is billed through Paystack; change it with the billing actions.",
   "data": {
     "code": "BILLING_MANAGED"
   }
@@ -4203,13 +4216,14 @@ The states, dates, `nextBilling`, `grace`, `pendingChange`, `priceChange`, `card
 
 ### 9.3 Banners
 
-The banners are codes and values, never display text; the frontend owns the copy (BILL-FE-02b AC6). Priority order (highest first, at most 10): `ACCESS_RESTRICTED`, `PAYMENT_FAILED_GRACE`, `PAYMENT_PENDING`, `TRIAL_NO_CARD`, `TRIAL_ENDING`, `CARD_EXPIRING`, `PRICE_CHANGE_NOTICE`, `CANCELLATION_SCHEDULED`, `COMPLIMENTARY_ENDING`, `INVOICE_AVAILABLE`.
+The banners are codes and values, never display text; the frontend owns the copy (BILL-FE-02b AC6). Priority order (highest first, at most 10): `ACCESS_RESTRICTED`, `PAYMENT_FAILED_GRACE`, `PAYMENT_PENDING`, `PAYMENT_UNDER_REVIEW`, `TRIAL_NO_CARD`, `TRIAL_ENDING`, `CARD_EXPIRING`, `PRICE_CHANGE_NOTICE`, `CANCELLATION_SCHEDULED`, `COMPLIMENTARY_ENDING`, `INVOICE_AVAILABLE`.
 
 | `kind` | Present when | `severity` | `dismissible` | `params` (only these) | FRONT_DESK |
 |---|---|---|---|---|---|
 | `ACCESS_RESTRICTED` | `accessState = READ_ONLY` from billing (grace over, ended, manual restriction) | `CRITICAL` | no | `graceEndsAt?`, `amountPesewas?` (owed) | yes: `graceEndsAt` only |
 | `PAYMENT_FAILED_GRACE` | `accessState = GRACE` | `WARNING` | no | `graceEndsAt`, `nextRetryAt`, `amountPesewas` | yes: `graceEndsAt` only |
 | `PAYMENT_PENDING` | `paymentStatus = PENDING` | `INFO` | no | `amountPesewas` | no |
+| `PAYMENT_UNDER_REVIEW` | the payment in flight is FLAGGED (a verified mismatch, 11.10): nothing for the member to do | `INFO` | no | `amountPesewas` | no |
 | `TRIAL_NO_CARD` | `TRIALING` in `MANUAL` mode without a card | `WARNING` | no | `trialEndsAt`, `daysLeft`, `cardOnFile` (false) | no |
 | `TRIAL_ENDING` | `TRIALING` and within the largest `trialReminderDaysBefore` window | `INFO` | session | `trialEndsAt`, `daysLeft`, `cardOnFile`, `amountPesewas` (the first charge) | yes: `trialEndsAt`, `daysLeft` |
 | `CARD_EXPIRING` | the default card expires this or next month | `WARNING` | session | `expMonth`, `expYear`, `last4` | no |
@@ -6297,7 +6311,7 @@ Quick filters of the console map onto these: All (none), Trialing (`trialing=tru
 
 ### 11.2 `GET /api/v1/platform/billing/subscriptions/{slug}`
 
-The detail: the three state fields, `manualRestriction`, the schedule (`currentPeriod`, `anchorAt`, `nextBillingAt`, `grace.retrySchedule`), the pending change, the price lock (`lockedPricesPesewas`), the price change notice, the complimentary info, card display data, the `timeline` of transitions (newest first, each with `from` / `to` state, event code, actor type and reference), `payments` (admin view with environment, fees, verification, flags and the refund arithmetic), `documents`, `adjustments` and the `recentAudit` rows. `allowedActions` lists the manual actions legal for the CURRENT state (`ACTIVATE`, `RESTRICT`, `RESTORE`, `EXTEND_TRIAL`, `CHANGE_PLAN`, `CANCEL_NOW`, `CANCEL_AT_PERIOD_END`, `RETRY_PAYMENT_NOW`, `CLEAR_PENDING_CHANGE`), computed by the state function that validates them, so the console's action menu (BILL-FE-01b) never derives it; an action outside it answers `409 ACTION_NOT_ALLOWED`. Complimentary subscriptions list none (end the complimentary plan first). `version` is the lock input of every write below. A tenant without a subscription row (a `MANUAL` tenant never converted) answers with `billingMode MANUAL` and the legacy projection (`lifecycleStatus` from `subscription_status`, empty lists).
+The detail: the three state fields, `manualRestriction`, the schedule (`currentPeriod`, `anchorAt`, `nextBillingAt`, `grace.retrySchedule`), the pending change, the price lock (`lockedPricesPesewas`), the price change notice, the complimentary info, card display data, the `timeline` of transitions (newest first, each with `from` / `to` state, event code, actor type and reference), `payments` (admin view with environment, fees, verification, flags and the refund arithmetic; the newest 50, card verification holds included, a hold's refund is refused with `REFUND_NOT_ALLOWED CARD_VERIFY`), `documents`, `adjustments` and the `recentAudit` rows. `allowedActions` lists the manual actions legal for the CURRENT state (`ACTIVATE`, `RESTRICT`, `RESTORE`, `EXTEND_TRIAL`, `CHANGE_PLAN`, `CANCEL_NOW`, `CANCEL_AT_PERIOD_END`, `REACTIVATE`, `RETRY_PAYMENT_NOW`, `CLEAR_PENDING_CHANGE`, then `GRANT_COMPLIMENTARY` (legal from every state, a re-grant of a complimentary plan included), `END_COMPLIMENTARY` (a complimentary subscription only) and `RELEASE_PAYMENT` (a payment is held in flight that the console may release, 11.10)), always in that order, computed by the state function that validates them, so the console's action menu (BILL-FE-01b) never derives it; an action outside it answers `409 ACTION_NOT_ALLOWED`. A complimentary subscription lists `GRANT_COMPLIMENTARY` and `END_COMPLIMENTARY` only (end the complimentary plan first; `RELEASE_PAYMENT` too while a payment is held). The `timeline` is the insert-only log of accepted transitions (a migration of BILL-06 starts it: transitions before it have no entry); `complimentary.since`, `reason` and `grantedBy` come from the audit row of the grant. `lockedPricesPesewas` holds the price lock for the subscription's interval and the catalog price of its plan for the other. `version` is the lock input of every write below. A tenant without a subscription row (a `MANUAL` tenant never converted) answers with `billingMode MANUAL` and the legacy projection (`lifecycleStatus` from `subscription_status`, `version 0`, empty lists); the first admin action creates its row. The list (11.1) holds the tenants that HAVE a subscription row.
 
 <!-- example: subscription-detail response SubscriptionDetailEnvelope 200 -->
 ```json
@@ -6637,7 +6651,8 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
       "CHANGE_PLAN",
       "CANCEL_NOW",
       "CANCEL_AT_PERIOD_END",
-      "RETRY_PAYMENT_NOW"
+      "RETRY_PAYMENT_NOW",
+      "GRANT_COMPLIMENTARY"
     ]
   }
 }
@@ -6645,7 +6660,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
 
 ### 11.3 Manual actions
 
-`POST .../subscriptions/{slug}/actions`: the body shapes and rules are in 7.11 (`SubscriptionActionRequest`, one shape per action). Results: `200` `SubscriptionDetail`; errors `400` (field map: missing or short reason, unknown action, bad value), `404`, `409 SUBSCRIPTION_VERSION_CONFLICT`, `409 ACTION_NOT_ALLOWED`, `409 BILLING_NOT_CONFIGURED` for actions that need Paystack when billing is off, `429`, `503 PROVIDER_UNAVAILABLE` for `RETRY_PAYMENT_NOW` / `CHANGE_PLAN` with `charge`.
+`POST .../subscriptions/{slug}/actions`: the body shapes and rules are in 7.11 (`SubscriptionActionRequest`, one shape per action). Results: `200` `SubscriptionDetail`, or `202` `SubscriptionDetail` when a charge the action started has an outcome that is not known yet (the payment is `PENDING` in `payments`; it is never charged again, `verify`, the webhook or reconciliation finish it); errors `400` (field map: missing or short reason, unknown action, unknown field, bad value; `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` for the money actions), `404`, `409 SUBSCRIPTION_VERSION_CONFLICT`, `409 ACTION_NOT_ALLOWED`, `409 PAYMENT_PENDING` (`ACTIVATE`, `RETRY_PAYMENT_NOW`, a grant: a charge is in flight; `reason PAYMENT_UNDER_REVIEW` when it is flagged), `409 CARD_REQUIRED`, `409 CHANGE_NOT_ALLOWED` and `409 PAYMENT_FAILED` (a charged `CHANGE_PLAN`, the member rules of 9.6), `409 BILLING_NOT_CONFIGURED` for actions that need Paystack when billing is off, `429`, `503 PROVIDER_UNAVAILABLE` when nothing was sent. The check order is 17.1: authorization, throttle (`platform-action`, 30 per 10 minutes per admin; refunds `platform-refund`, 10 per 10 minutes), body, tenant (`404`), then state, version and idempotency. The replay store of the console is the member store of section 1 with the scope `(platform admin, endpoint)` and is dropped after 24 hours by the billing round.
 
 ### 11.4 Complimentary plans
 
@@ -6994,7 +7009,10 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         }
       }
     ],
-    "allowedActions": []
+    "allowedActions": [
+      "GRANT_COMPLIMENTARY",
+      "END_COMPLIMENTARY"
+    ]
   }
 }
 ```
@@ -7345,7 +7363,8 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
       "CHANGE_PLAN",
       "CANCEL_NOW",
       "CANCEL_AT_PERIOD_END",
-      "RETRY_PAYMENT_NOW"
+      "RETRY_PAYMENT_NOW",
+      "GRANT_COMPLIMENTARY"
     ]
   }
 }
@@ -7487,7 +7506,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
 
 ### 11.6 Refunds
 
-`POST /api/v1/platform/billing/payments/{id}/refund`: semantics, bounds and errors in 7.10 and 6.7. `200` (completed) or `202` (pending) `RefundResult` (`refund` + the payment's admin view with the new arithmetic).
+`POST /api/v1/platform/billing/payments/{id}/refund`: semantics, bounds and errors in 7.10 and 6.7. `200` (completed) or `202` (pending) `RefundResult` (`refund` + the payment's admin view with the new arithmetic). The request row is inserted before Paystack is called, in one transaction that locks the subscription and the payment and recomputes `refundableRemaining` from the ledger (completed and pending refunds both count; two simultaneous refunds serialize and can never exceed `amount - refunded`); the amount sent to Paystack is always the explicit bounded amount. A request that provably never reached Paystack (circuit open, no connection) is `FAILED` and answers `503 PROVIDER_UNAVAILABLE`; keys that Paystack rejects answer `409 BILLING_NOT_CONFIGURED` (the request is `FAILED`); a `4xx` refusal by Paystack or a `failed` refund answers `200` with `refund.status FAILED` (the amount is free again); an unknown outcome (timeout, `5xx`, rate limit) stays `PENDING` (`202`) and is never sent again by this code (the webhook or reconciliation finishes it). `cancelSubscription: true` schedules the non-renewal with the request (a subscription that cannot take it, ended or complimentary, simply does not: `refund.cancelledSubscription false`). The completed refund writes the adjustment with the SUPER_ADMIN's reason and e-mail, issues the credit note and queues `REFUND_ISSUED`. Refunds only move forward: `PENDING` to `COMPLETED` or `FAILED`.
 
 ### 11.7 Documents of every tenant (BILL-05 AC7)
 
@@ -7644,6 +7663,80 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
 ### 11.9 Reconciliation and webhook event health
 
 Sections 12.7 (`GET /webhook-events`, `POST /webhook-events/{id}/retry`) and 13 (`/reconciliation/**`).
+
+### 11.10 Releasing a payment held in flight (BILL-06; 8.4, 21 item 44)
+
+A subscription has ONE in-flight payment slot (invariant 5). Two things can hold it for ever: a payment FLAGGED by a verified mismatch (a wrong amount, currency or customer on a first charge or renewal; nothing retries, re-sends or re-verifies it, the member's retry and card update answer `409 PAYMENT_PENDING` with `reason PAYMENT_UNDER_REVIEW`), and a charge Paystack keeps `pending` for ever (the billing round restricts access anyway after the 24-hour cap and raises the `grace-expiry-forced` finding and the metric `shopfi.billing.grace.expiry-forced`, which has an alert rule). `POST /api/v1/platform/billing/payments/{id}/release` `{reason}` + `Idempotency-Key` (SUPER_ADMIN, throttled with the actions) is the audited decision of the platform, taken after it looked at the payment at Paystack, that the payment will not settle. It makes NO provider call. In one transaction (the subscription row, then the payment row, locked): the payment becomes `FAILED` (`failureCode VERIFICATION_MISMATCH` for a flagged payment, `UNKNOWN` otherwise; the flag stays for ever), what a failed charge of its kind does is applied by the failure handler (a first charge or renewal enters the failure policy, a retry takes the next attempt, an upgrade puts its marker back; a FLAGGED payment schedules no automatic retry, so the member retries or updates the card), the open reconciliation findings of its reference are resolved with the reason, and `PAYMENT_RELEASED` is audited with the real SUPER_ADMIN. A flagged payment that left flight no longer blocks a member retry; a flagged payment that is still in flight, or that SUCCEEDED, still does. A late verified success of the released reference still settles through the normal apply path (a flagged one stays flagged and changes no state, a finding asks for refund review). The answer is the payment's admin view (`AdminPaymentView`). Not releasable: `409 PAYMENT_NOT_RELEASABLE` with `reason` `NOT_IN_FLIGHT` (the payment is not `INITIATED` or `PENDING`), `CARD_VERIFY` (a verification hold belongs to the signup) or `TOO_RECENT` (not flagged and in flight for less than 24 hours: the jobs resolve it). Unknown payment: the identical `404`.
+
+<!-- example: release-request valid ReleasePaymentRequest -->
+```json
+{
+  "reason": "Checked at Paystack: the charge never completed, customer to retry"
+}
+```
+
+<!-- example: release-request-short invalid ReleasePaymentRequest 400 -->
+```json
+{
+  "reason": "ok"
+}
+```
+
+<!-- example: release-result response AdminPaymentEnvelope 200 -->
+```json
+{
+  "description": null,
+  "data": {
+    "id": 9005,
+    "reference": "sub-l-12-tc-0-1",
+    "purpose": "TRIAL_CONVERSION",
+    "status": "FAILED",
+    "amountPesewas": 39900,
+    "currency": "GHS",
+    "attemptNo": 1,
+    "environment": "LIVE",
+    "planCode": "GROWTH",
+    "interval": "MONTHLY",
+    "periodStart": "2026-12-11T09:30:00Z",
+    "periodEnd": "2027-01-11T09:30:00Z",
+    "createdAt": "2026-12-11T09:30:00Z",
+    "paidAt": null,
+    "verifiedAt": "2027-01-02T10:00:00Z",
+    "feesPesewas": null,
+    "failureCode": "VERIFICATION_MISMATCH",
+    "flagged": true,
+    "flagReason": "AMOUNT_MISMATCH",
+    "refundedPesewas": 0,
+    "pendingRefundPesewas": 0,
+    "refundableRemainingPesewas": 0,
+    "refundableUntil": null,
+    "documents": []
+  }
+}
+```
+
+<!-- example: release-not-releasable response PaymentNotReleasableEnvelope 409 -->
+```json
+{
+  "description": "This payment is still being resolved automatically. Release it only after it has been in flight for 24 hours.",
+  "data": {
+    "code": "PAYMENT_NOT_RELEASABLE",
+    "reason": "TOO_RECENT"
+  }
+}
+```
+
+<!-- example: payment-under-review-error response PaymentPendingEnvelope 409 -->
+```json
+{
+  "description": "Your payment is under review. No further action is needed; contact support if you have questions.",
+  "data": {
+    "code": "PAYMENT_PENDING",
+    "paymentId": 9005,
+    "reason": "PAYMENT_UNDER_REVIEW"
+  }
+}
+```
 
 ## 12. The Paystack webhook receiver (FR-15, 4.3, M5, M6; BILL-01b)
 
@@ -7943,7 +8036,7 @@ The field checks of a verified charge (any mismatch: the payment is **flagged** 
 
 ### 12.8 Metrics and alerts (BILL-01b AC11)
 
-`shopfi.billing.webhook.received|invalid|duplicate|failed`, `shopfi.billing.job.lag|failures`, `shopfi.billing.reconcile.findings`, outbox depth; alert rules in `prometheus-alerts.yml`: invalid-signature bursts, failed events, job lag (a billing-managed trial overdue), stuck reconciliation, open findings.
+`shopfi.billing.webhook.received|invalid|duplicate|failed`, `shopfi.billing.job.lag|failures`, `shopfi.billing.reconcile.findings`, outbox depth; alert rules in `prometheus-alerts.yml`: invalid-signature bursts, failed events, job lag (a billing-managed trial overdue), stuck reconciliation, open findings, and (BILL-06) `shopfi.billing.grace.expiry-forced` (access was restricted while a payment stayed pending: release or resolve it in the console, 11.10) with `shopfi.billing.payment.released`.
 
 ## 13. Reconciliation (FR-15, 4.3; BILL-01b)
 
@@ -8415,6 +8508,7 @@ Billing data is MASTER data, so billing notifications do not use the tenant outb
 | `TRIAL_ENDS_TODAY` | the UTC day the trial ends | E, B | at 00:00 UTC of that day | shopName, trialEndsAt, amount | `trial-ends-today:{tenantId}:{trialEndsAtEpoch}` |
 | `TRIAL_ENDED` | the trial ended WITHOUT a charge (cancelled, or no card) | E, B `ACCESS_RESTRICTED` | event (E11, E20) | shopName, trialEndsAt | `trial-ended:{tenantId}:{trialEndsAtEpoch}` |
 | `PAYMENT_SUCCEEDED` | a charge became `SUCCESS` | E | event | shopName, planName, amount, invoiceNumber | `payment-succeeded:{paymentId}` |
+| `PAYMENT_FAILED` (variant `underReview`) | a payment was FLAGGED, immediately, once (`payment-under-review:{paymentId}`): "your payment is under review, no action needed, contact support"; variables shopName, amount, billingUrl, underReview; no reason, no provider data | E, B `PAYMENT_UNDER_REVIEW` | event | shopName, amount, billingUrl, underReview | `payment-under-review:{paymentId}` |
 | `PAYMENT_FAILED` | the first attempt of a charge failed (states the grace end and the next retry date) | E, B `PAYMENT_FAILED_GRACE` | event (E5) | shopName, amount, graceEndsAt, nextRetryAt, cardLast4 | `payment-failed:{paymentId}` |
 | `RETRY_SCHEDULED` | a later attempt failed and another is scheduled | E | event (E6) | amount, nextRetryAt, graceEndsAt | `retry-scheduled:{paymentId}` |
 | `GRACE_STARTED` | grace began without a failed charge (`NO_CARD`) | E, B | event (E17 / E20) | shopName, graceEndsAt | `grace-started:{tenantId}:{graceStartedAtEpoch}` |
@@ -8477,7 +8571,8 @@ All bodies are the envelope; `ApiCodeException` shape `{"description", "data": {
 | 404 | none | | not found, another tenant's id, expired card setup token, unknown environment |
 | 409 | `BILLING_NOT_CONFIGURED` | | billing disabled or no verified credentials for an action that needs Paystack |
 | 409 | `CARD_REQUIRED` | | an action needs a card on file |
-| 409 | `PAYMENT_PENDING` | `paymentId?` | a charge is already in flight for the subscription |
+| 409 | `PAYMENT_PENDING` | `paymentId?`, `reason?` | a charge is already in flight for the subscription; `reason PAYMENT_UNDER_REVIEW` when that payment is FLAGGED (a verified mismatch): it is never retried, re-sent or re-verified, the platform resolves it in the console (11.10), so a client must not poll for it and the member has nothing to do: the wording is "your payment is under review, no further action needed, contact support" |
+| 409 | `PAYMENT_NOT_RELEASABLE` | `reason` | release of a payment that is not releasable (11.10): `NOT_IN_FLIGHT`, `CARD_VERIFY`, `TOO_RECENT` |
 | 409 | `PAYMENT_FAILED` | `payment` | a plan-change or subscribe charge was declined (no state change) |
 | 409 | `CHANGE_NOT_ALLOWED` | `reason` | `NOT_ACTIVE`, `PAYMENT_OVERDUE`, `ENDED`, `COMPLIMENTARY`, `MANUAL_MODE`, `PLAN_NOT_PURCHASABLE`, `UPGRADE_WITH_INTERVAL_CHANGE`, `TRIAL_ENDED`, `NOTHING_DUE` |
 | 409 | `PENDING_CHANGE_CONFLICT` | | concurrent write on the one-pending-change slot |
@@ -8513,7 +8608,7 @@ The entitlement cache value gains `accessState` and `billingManaged` (BILL-01c).
 ### 17.5 Audit (FR-26, BR-10, S6)
 
 `billing_audit_log` is append-only (a trigger refuses `UPDATE` and `DELETE`, a test proves it through JDBC) and every row is written in the SAME transaction as the change. Shape `BillingAuditRow`: `occurredAt`, `actorType` (`SYSTEM`, `WEBHOOK`, `MEMBER`, `PLATFORM_ADMIN`), `actorId` and `actorEmail` (the ADMIN user or the platform admin; null for `SYSTEM` / `WEBHOOK`), `tenantId` (immutable id) and `tenantSlug`, `action`, `reference` (the Paystack reference when there is one), `reason` (the free text of an admin action), `before` / `after` (JSON objects of the changed fields only).
-**`before` / `after` never contain a secret, an authorization code, a card number, a webhook body or a provider message.** `action` is a fixed upper-case code, at least: `SUBSCRIPTION_CREATED`, `TRIAL_CHARGE_SUCCEEDED`, `PAYMENT_ATTEMPTED`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_FLAGGED`, `RETRY_SCHEDULED`, `GRACE_STARTED`, `ACCESS_RESTRICTED`, `ACCESS_RESTORED`, `PLAN_UPGRADED`, `DOWNGRADE_SCHEDULED`, `PLAN_CHANGE_APPLIED`, `PENDING_CHANGE_CLEARED`, `CANCELLATION_REQUESTED`, `CANCELLATION_REVERSED`, `SUBSCRIPTION_ENDED`, `RESUBSCRIBED`, `CARD_AUTHORIZED`, `CARD_REPLACED`, `REFUND_REQUESTED`, `REFUND_COMPLETED`, `REFUND_FAILED`, `COMPLIMENTARY_GRANTED`, `COMPLIMENTARY_ENDED`, `TRIAL_EXTENDED`, `ADMIN_ACTIVATED`, `ADMIN_RESTRICTED`, `ADMIN_RESTORED`, `ADMIN_PLAN_CHANGED`, `PRICE_CHANGE_NOTICED`, `PRICE_CHANGE_APPLIED`, `RECONCILIATION_FINDING_RAISED`, `RECONCILIATION_FINDING_RESOLVED`, `WEBHOOK_EVENT_RETRIED`, `SETTINGS_CHANGED` (a reference to the settings audit row), `CREDENTIALS_CHANGED`, `CREDENTIALS_VERIFIED`, `CARD_DEACTIVATED`, `CARD_DEACTIVATION_FAILED`, `TRIAL_WITHHELD`, `BILLING_PAUSED`, `BILLING_RESUMED`, `CARD_SETUP_PAUSED`, `PERSONAL_DATA_REDACTED`, `REFUND_MISMATCH`. The V6 tenant audit `action` CHECK is extended only if the tenant audit is also written. Ledger rows (`billing_payments`, `billing_adjustments`, documents) keep a snapshot of the tenant name and owner e-mail and are never deleted by a tenant purge.
+**`before` / `after` never contain a secret, an authorization code, a card number, a webhook body or a provider message.** `action` is a fixed upper-case code, at least: `SUBSCRIPTION_CREATED`, `TRIAL_CHARGE_SUCCEEDED`, `PAYMENT_ATTEMPTED`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_FLAGGED`, `RETRY_SCHEDULED`, `GRACE_STARTED`, `ACCESS_RESTRICTED`, `ACCESS_RESTORED`, `PLAN_UPGRADED`, `DOWNGRADE_SCHEDULED`, `PLAN_CHANGE_APPLIED`, `PENDING_CHANGE_CLEARED`, `CANCELLATION_REQUESTED`, `CANCELLATION_REVERSED`, `SUBSCRIPTION_ENDED`, `RESUBSCRIBED`, `CARD_AUTHORIZED`, `CARD_REPLACED`, `REFUND_REQUESTED`, `REFUND_COMPLETED`, `REFUND_FAILED`, `COMPLIMENTARY_GRANTED`, `COMPLIMENTARY_ENDED`, `TRIAL_EXTENDED`, `ADMIN_ACTIVATED`, `ADMIN_RESTRICTED`, `ADMIN_RESTORED`, `ADMIN_PLAN_CHANGED`, `PRICE_CHANGE_NOTICED`, `PRICE_CHANGE_APPLIED`, `RECONCILIATION_FINDING_RAISED`, `RECONCILIATION_FINDING_RESOLVED`, `WEBHOOK_EVENT_RETRIED`, `SETTINGS_CHANGED` (a reference to the settings audit row), `CREDENTIALS_CHANGED`, `CREDENTIALS_VERIFIED`, `CARD_DEACTIVATED`, `CARD_DEACTIVATION_FAILED`, `TRIAL_WITHHELD`, `BILLING_PAUSED`, `BILLING_RESUMED`, `CARD_SETUP_PAUSED`, `PERSONAL_DATA_REDACTED`, `REFUND_MISMATCH`, and from BILL-06 `PAYMENT_RELEASED`, `ADMIN_PAYMENT_RETRY`, `ADMIN_PLAN_CHANGE_PENDING`. The V6 tenant audit `action` CHECK is extended only if the tenant audit is also written. Ledger rows (`billing_payments`, `billing_adjustments`, documents) keep a snapshot of the tenant name and owner e-mail and are never deleted by a tenant purge.
 
 ## 18. Rate limits (S10)
 
@@ -8659,6 +8754,7 @@ A PDF library is added: **Apache PDFBox 3.0.x** (picked by BILL-05; Apache-2.0, 
 21. **BILL-04 (failure handling).** A failed attempt a member starts AFTER the grace ended leaves the access `READ_ONLY` and the payment `FAILED` (E6 applies to every `PAST_DUE` state; only a `GRACE` subscription gets `RETRYING`); a released charge (21 item 23) enters the failure policy of its kind (a trial conversion or renewal: E5, a retry: E6, an upgrade: the marker only, a new-subscription charge: nothing), see `UnreceivedChargeRelease`.
 22. **BILL-04 (non-retryable declines).** The verified transaction does not carry Paystack's gateway response, so a decline such as an expired or revoked card is not distinguished from any other decline: the remaining retries run (each fails fast) and the dunning mail asks for a new card. Detecting `AUTHORIZATION_REVOKED` / `CARD_EXPIRED` is a follow-up that needs the gateway response summarised by the client.
 23. **BILL-04 (no card at a renewal).** A billed subscription found without a usable authorization at its renewal enters the failure policy with no attempt (E5, no schedule, `PAYMENT_FAILED` mail) instead of being skipped silently; a card added during the grace is charged once (8.6).
+25. **BILL-06 (`PAYMENT_UNDER_REVIEW`).** The 409 for a flagged first charge is the existing code `PAYMENT_PENDING` with the extra key `reason: PAYMENT_UNDER_REVIEW` (an old client that only knows `PAYMENT_PENDING` keeps working; a new one stops polling). OWNER DECISION 2026-11-30 (Option A): there is no automatic refund-then-retry and no member-triggered release; the member side is humane, not actionable: the member gets an immediate in-app banner `PAYMENT_UNDER_REVIEW` and one e-mail (the `PAYMENT_FAILED` variant `underReview`, once per flagged payment) saying the payment is under review, no action is needed, contact support; the console release stays the ops tool and a refund that is slow or unknown stays blocked with that path. 26. **BILL-06 (release).** The audited console `release` of a payment held in flight is `POST /payments/{id}/release` (11.10), with `RELEASE_PAYMENT` in `allowedActions`; it makes no provider call, a flagged payment stays flagged and no longer blocks the member once released. 27. **BILL-06 (REACTIVATE).** E10 names the admin as a raiser, so the admin action `REACTIVATE` (the reverse of `CANCEL_AT_PERIOD_END`) is added to 7.11. 28. **BILL-06 (complimentary).** `allowedActions` of a complimentary subscription is `GRANT_COMPLIMENTARY`, `END_COMPLIMENTARY`; the granted plan and its price lock stay at the end; the end with a card is a renewal due at the end instant, the end without a card makes the end instant the billed point of the `NO_CARD` grace (7.9, 8.7). 29. **BILL-06 (manual term).** A fixed `ACTIVATE` term is stored as `next_billing_at` of a `MANUAL` subscription and ended by the billing round (E12). 30. **BILL-06 (timeline).** The console timeline reads the insert-only table `billing_subscription_transitions` (both full states and the event code, written with every transition). 31. **BILL-06 (refund answers).** A refund Paystack refuses or fails answers `200` with `refund.status FAILED`; `cancelSubscription` is applied with the request (7.10, 11.6). 32. **BILL-06 (idempotency scope).** The replay store of the console is the member store with the scope `(platform admin, endpoint)`; an answer that is an error is not stored (the key is freed).
 24. **BILL-04 (alerts).** An in-flight payment that blocks a renewal raises a `STATUS_MISMATCH` finding with the key `in-flight-blocks-renewal` (once per blocking payment) and the metric `shopfi.billing.renewal.blocked`.
 
 ### 20.4 O9: tax treatment (STILL PENDING; kept: prices are tax-inclusive with an optional configurable tax line, empty until supplied)
@@ -8754,7 +8850,7 @@ Security signs off each billing ticket against this list (the board's S1-S10), t
 
 43. **Every success settles or is flagged (QA).** A verified success of a `TRIAL_CONVERSION`, `RENEWAL` or `RETRY` payment either advances the subscription through a legal transition or is recorded, flagged with exactly one reason (`ENVIRONMENT_MISMATCH`, `PERIOD_MISMATCH`, `DUPLICATE_PERIOD` for a period that was already paid, `STALE_PERIOD` for an older one, `STATE_MISMATCH`), audited with that reason (never a reason the row does not carry) and given a `STATUS_MISMATCH` reconciliation finding for refund review; a sweep test enumerates every payment kind against every legal subscription state. A charge kind always stores both period bounds (CHECK), a flag reason exists iff the payment is flagged (CHECK), and a null period can never be set once the payment left flight (trigger). BILL-04: a flagged duplicate-period payment must be refundable from the console.
 
-44. **BILL-04 (retry references, QA L1).** A retry of a failed FIRST charge (period index 0) uses `rn-0-<attempt>` (`rn-0-2`, `rn-0-3`, ...), purpose `RETRY`; a renewal's period index is one more than the highest `tc` / `rn` index the tenant ever used, so a reference is never reused. A flagged (mismatched) charge is never retried, re-sent or re-verified; it keeps the in-flight slot until ops resolves its finding (a console `release` action is a BILL-06 follow-up), so the member's retry answers `409 PAYMENT_PENDING` meanwhile.
+44. **BILL-04 (retry references, QA L1).** A retry of a failed FIRST charge (period index 0) uses `rn-0-<attempt>` (`rn-0-2`, `rn-0-3`, ...), purpose `RETRY`; a renewal's period index is one more than the highest `tc` / `rn` index the tenant ever used, so a reference is never reused. A flagged (mismatched) charge is never retried, re-sent or re-verified; it keeps the in-flight slot until the platform releases it in the console (11.10, audited, no provider call), so the member's retry answers `409 PAYMENT_PENDING` with `reason PAYMENT_UNDER_REVIEW` meanwhile.
 
 ### 21.1 The docs checker
 

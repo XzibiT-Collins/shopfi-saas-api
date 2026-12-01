@@ -319,6 +319,7 @@
         "TRIAL_ENDING",
         "TRIAL_NO_CARD",
         "PAYMENT_PENDING",
+        "PAYMENT_UNDER_REVIEW",
         "PAYMENT_FAILED_GRACE",
         "ACCESS_RESTRICTED",
         "CARD_EXPIRING",
@@ -3858,7 +3859,7 @@
       }
     },
     "AdminPaymentView": {
-      "description": "Console view of a charge attempt: adds environment, fees, verification, flags and refund arithmetic. refundableRemaining = amount - refunded - pendingRefund (0 unless SUCCESS, not CARD_VERIFY, inside refund_max_days).",
+      "description": "Console view of a charge attempt: adds environment, fees, verification, flags and refund arithmetic. refundableRemaining = amount - refunded - pendingRefund (0 unless SUCCESS, not CARD_VERIFY, in the ACTIVE environment, inside refund_max_days).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -4362,8 +4363,12 @@
               "CHANGE_PLAN",
               "CANCEL_NOW",
               "CANCEL_AT_PERIOD_END",
+              "REACTIVATE",
               "RETRY_PAYMENT_NOW",
-              "CLEAR_PENDING_CHANGE"
+              "CLEAR_PENDING_CHANGE",
+              "GRANT_COMPLIMENTARY",
+              "END_COMPLIMENTARY",
+              "RELEASE_PAYMENT"
             ]
           }
         },
@@ -4727,6 +4732,27 @@
           "properties": {
             "action": {
               "const": "CANCEL_AT_PERIOD_END"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "expectedVersion": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "reason",
+            "expectedVersion"
+          ],
+          "properties": {
+            "action": {
+              "const": "REACTIVATE"
             },
             "reason": {
               "$ref": "#/$defs/Reason"
@@ -6237,6 +6263,7 @@
         "CARD_REQUIRED",
         "CARD_AUTH_FAILED",
         "PAYMENT_PENDING",
+        "PAYMENT_NOT_RELEASABLE",
         "PAYMENT_FAILED",
         "CHANGE_NOT_ALLOWED",
         "PENDING_CHANGE_CONFLICT",
@@ -6620,6 +6647,11 @@
             },
             "paymentId": {
               "type": "integer"
+            },
+            "reason": {
+              "enum": [
+                "PAYMENT_UNDER_REVIEW"
+              ]
             }
           }
         }
@@ -6789,6 +6821,68 @@
         "deltaPesewas": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "ReleasePaymentRequest": {
+      "description": "POST /payments/{id}/release. The reason is audited with the SUPER_ADMIN.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/Reason"
+        }
+      }
+    },
+    "AdminPaymentEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "data"
+      ],
+      "properties": {
+        "description": {
+          "type": "null"
+        },
+        "data": {
+          "$ref": "#/$defs/AdminPaymentView"
+        }
+      }
+    },
+    "PaymentNotReleasableEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "data"
+      ],
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "reason"
+          ],
+          "properties": {
+            "code": {
+              "const": "PAYMENT_NOT_RELEASABLE"
+            },
+            "reason": {
+              "enum": [
+                "NOT_IN_FLIGHT",
+                "CARD_VERIFY",
+                "TOO_RECENT"
+              ]
+            }
+          }
         }
       }
     }

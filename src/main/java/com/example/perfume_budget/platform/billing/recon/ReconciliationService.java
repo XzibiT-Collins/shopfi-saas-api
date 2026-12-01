@@ -216,7 +216,9 @@ public class ReconciliationService {
         Payment p = local.get();
         if (t.amountPesewas() != p.amountPesewas()) {
             tx.executeWithoutResult(s -> {
-                payments.flag(p.id(), "AMOUNT_MISMATCH");
+                if (payments.flag(p.id(), "AMOUNT_MISMATCH") == 1) {
+                    paymentApply.notifyUnderReview(p);
+                }
                 if (findings.raise(env, "AMOUNT_MISMATCH", t.reference(), "local:" + p.status() + "|remote:" + t.status() + ":" + t.amountPesewas(),
                         p.tenantId(), p.tenantSlug(), p.status(), p.amountPesewas(), t.status(), t.amountPesewas(), runId)) {
                     counts[2]++;

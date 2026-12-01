@@ -181,7 +181,7 @@ public class MemberCardService {
         }
         Long inFlight = recovery.inFlightWhilePastDue(caller.tenantId());
         if (inFlight != null) {
-            throw BillingErrors.paymentPending(inFlight); // a charge is already in flight: the card is not replaced under it (8.6)
+            throw BillingErrors.paymentPending(inFlight, payments); // a charge is already in flight: the card is not replaced under it (8.6)
         }
         PaystackResult<Transaction> res = paystack.verify(co.env(), reference);
         if (res instanceof PaystackResult.NotConfigured<Transaction> || res instanceof PaystackResult.KeyRejected<Transaction>) {

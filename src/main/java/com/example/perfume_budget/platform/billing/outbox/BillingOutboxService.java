@@ -37,4 +37,20 @@ public class BillingOutboxService {
             throw new IllegalArgumentException("outbox payload is not serialisable");
         }
     }
+
+    /**
+     * An extended trial moves its reminders: the trial notices of the OLD trial end that are queued and not yet sent are dropped (the
+     * reminder job schedules the new ones from the new end; their dedupe keys carry the end instant, so nothing is suppressed).
+     * @return how many rows were dropped
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int cancelUnsentTrialNotices(long tenantId, java.time.Instant oldTrialEnd) {
+        if (oldTrialEnd == null) {
+            return 0;
+        }
+        long epoch = oldTrialEnd.getEpochSecond();
+        return jdbc.update("DELETE FROM master.billing_outbox WHERE tenant_id = ? AND status = 'PENDING' AND ((kind = 'TRIAL_REMINDER' AND dedupe_key LIKE ?) "
+                + "OR (kind = 'TRIAL_ENDS_TODAY' AND dedupe_key = ?))", tenantId, "trial-reminder:" + tenantId + ":" + epoch + ":%",
+                "trial-ends-today:" + tenantId + ":" + epoch);
+    }
 }
