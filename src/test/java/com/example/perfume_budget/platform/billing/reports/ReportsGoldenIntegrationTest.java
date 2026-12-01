@@ -61,14 +61,14 @@ class ReportsGoldenIntegrationTest extends AbstractReportsIntegrationTest {
         hist(null, state(108, 2, M, AC, PaymentStatus.NONE, BillingMode.MANUAL, false, null, null, null), BillingEventType.BRIDGE_ACTIVATED, "2026-12-02T10:00:00Z");
         hist(null, state(109, 1, M, TR, PaymentStatus.CURRENT, BillingMode.PAYSTACK, false, "LIVE", 14900L, "2027-01-10T10:00:00Z"), BillingEventType.TRIAL_STARTED, "2026-12-20T10:00:00Z");
 
-        payment(9200, 104, "kente", "LIVE", "sub-l-104-tc-0-1", "TRIAL_CONVERSION", 2, "SUCCESS", 39900, "2026-10-03T08:00:05Z", null, 599L);
+        payment(9200, 104, "kente", "LIVE", "sub-l-104-tc-0-1", "TRIAL_CONVERSION", 2, "SUCCESS", 39900, "2026-10-03T08:00:05Z", null, 599L, "2026-09-19T08:00:00Z");
         payment(9201, 104, "kente", "LIVE", "sub-l-104-rn-1-1", "RENEWAL", 2, "SUCCESS", 383040, "2026-12-03T08:00:05Z", null, null);
-        payment(9207, 102, "dora", "LIVE", "sub-l-102-tc-0-1", "TRIAL_CONVERSION", 1, "SUCCESS", 14900, "2026-12-15T10:00:04Z", null, null);
-        payment(9202, 103, "lumen", "LIVE", "sub-l-103-tc-0-1", "TRIAL_CONVERSION", 1, "SUCCESS", 14900, "2026-12-05T10:00:06Z", null, null);
-        payment(9001, 101, "acme", "LIVE", "sub-l-12-tc-0-1", "TRIAL_CONVERSION", 2, "SUCCESS", 39900, "2026-12-11T09:30:07Z", null, null);
+        payment(9207, 102, "dora", "LIVE", "sub-l-102-tc-0-1", "TRIAL_CONVERSION", 1, "SUCCESS", 14900, "2026-12-15T10:00:04Z", null, null, "2026-12-15T10:00:00Z");
+        payment(9202, 103, "lumen", "LIVE", "sub-l-103-tc-0-1", "TRIAL_CONVERSION", 1, "SUCCESS", 14900, "2026-12-05T10:00:06Z", null, null, "2026-12-05T10:00:00Z");
+        payment(9001, 101, "acme", "LIVE", "sub-l-12-tc-0-1", "TRIAL_CONVERSION", 2, "SUCCESS", 39900, "2026-12-11T09:30:07Z", null, null, "2026-12-11T09:30:00Z");
         payment(9206, 109, "tori", "LIVE", "sub-l-109-cv-0-1", "CARD_VERIFY", 1, "SUCCESS", 100, "2026-12-20T10:00:04Z", null, null);
         payment(9002, 101, "acme", "LIVE", "sub-l-12-up-1-1", "UPGRADE", 3, "SUCCESS", 40645, "2026-12-21T09:30:05Z", null, null);
-        payment(9203, 105, "zuri", "LIVE", "sub-l-105-tc-0-1", "TRIAL_CONVERSION", 2, "FAILED", 39900, null, "2026-12-28T10:00:03Z", null);
+        payment(9203, 105, "zuri", "LIVE", "sub-l-105-tc-0-1", "TRIAL_CONVERSION", 2, "FAILED", 39900, null, "2026-12-28T10:00:03Z", null, "2026-12-28T10:00:00Z");
         payment(9205, 108, "olu", "TEST", "sub-t-108-rn-1-1", "RENEWAL", 2, "SUCCESS", 12345, "2026-12-09T11:00:00Z", null, null);
         refund(3001, 9001, 101, "LIVE", 10000, "COMPLETED", "2026-12-30T10:00:05Z");
     }
@@ -119,6 +119,20 @@ class ReportsGoldenIntegrationTest extends AbstractReportsIntegrationTest {
         assertThat(annual.get("activeSubscriptions").asLong()).isEqualTo(1);
         // the upgraded acme left GROWTH when it moved to SCALE: the GROWTH MRR as at `to` does not include it
         assertThat(get("/summary?" + Q + "&planId=3").get("mrrPesewas").asLong()).isEqualTo(99900);
+    }
+
+    @Test
+    void aSuccessfulRetryOfTheFirstCharge_convertsTheTrial_evenWhenPaidAfterTheRange() throws Exception {
+        assertThat(get("/summary?" + Q).at("/trialConversion/converted").asLong()).isEqualTo(2);
+        payment(9400, 105, "zuri", "LIVE", "sub-l-105-rn-0-2", "RETRY", 2, "SUCCESS", 39900, "2027-01-06T10:00:00Z", null, null, "2026-12-28T10:00:00Z");
+        JsonNode s = get("/summary?" + Q);
+        assertThat(s.at("/trialConversion/converted").asLong()).isEqualTo(3);
+        assertThat(s.at("/trialConversion/rateBps").asInt()).isEqualTo(7500);
+        assertThat(s.at("/revenue/grossCollectedPesewas").asLong()).as("paid after `to`: not revenue of the range").isEqualTo(493385);
+        // a failed retry, or a success for another period, converts nothing
+        payment(9401, 106, "quin", "LIVE", "sub-l-106-rn-0-2", "RETRY", 1, "FAILED", 14900, null, "2026-12-21T10:00:00Z", null, "2026-12-20T10:00:00Z");
+        payment(9402, 106, "quin", "LIVE", "sub-l-106-rn-1-1", "RENEWAL", 1, "SUCCESS", 14900, "2026-12-22T10:00:00Z", null, null, "2027-01-20T10:00:00Z");
+        assertThat(get("/summary?" + Q).at("/trialConversion/converted").asLong()).isEqualTo(3);
     }
 
     @Test

@@ -228,8 +228,12 @@ public class ReportsRepository {
             + "AND h.prev_trial_ends_at >= ? AND h.prev_trial_ends_at < ? "
             + "AND NOT EXISTS (SELECT 1 FROM master.billing_subscription_history z WHERE z.tenant_id = h.tenant_id AND z.event_type = 'TRIAL_STARTED' "
             + "AND z.trial_zero_length AND z.trial_ends_at = h.prev_trial_ends_at)";
+    /**
+     * Converted: the first billed period of the trial was paid. Every first charge (the trial-end charge, a retry of it after a decline,
+     * the NO_CARD charge) bills the period that starts AT the trial end, so the match is on {@code period_start}, not on the clock.
+     */
     private static final String CONVERTED = "EXISTS (SELECT 1 FROM master.billing_payments c WHERE c.tenant_id = h.tenant_id AND c.environment = h.prev_environment "
-            + "AND c.status = 'SUCCESS' AND c.purpose = 'TRIAL_CONVERSION' AND c.paid_at >= h.prev_trial_ends_at)";
+            + "AND c.status = 'SUCCESS' AND c.purpose IN ('TRIAL_CONVERSION', 'RETRY') AND c.period_start = h.prev_trial_ends_at)";
 
     public Trials trials(ReportQuery q) {
         Where w = historyPrev(q);

@@ -60,6 +60,12 @@ abstract class AbstractReportsIntegrationTest extends AbstractBillingIntegration
     }
 
     long payment(long id, long tenant, String slug, String env, String ref, String purpose, long plan, String status, long amount, String paidAt, String createdAt, Long fees) {
+        return payment(id, tenant, slug, env, ref, purpose, plan, status, amount, paidAt, createdAt, fees, "2026-01-01T00:00:00Z");
+    }
+
+    /** As above with the start of the billed period (a first charge bills the period that starts at the trial end). */
+    long payment(long id, long tenant, String slug, String env, String ref, String purpose, long plan, String status, long amount, String paidAt, String createdAt, Long fees,
+                 String periodStart) {
         String code = plan == 1 ? "STARTER" : plan == 2 ? "GROWTH" : "SCALE";
         String name = plan == 1 ? "Starter" : plan == 2 ? "Growth" : "Scale";
         boolean charge = purpose.equals("TRIAL_CONVERSION") || purpose.equals("RENEWAL") || purpose.equals("RETRY");
@@ -67,7 +73,7 @@ abstract class AbstractReportsIntegrationTest extends AbstractBillingIntegration
                 + "attempt_no, customer_email, paid_at, created_at, fees_pesewas, plan_id, plan_code, plan_name, plan_interval, plan_price_pesewas, period_start, period_end) "
                 + "VALUES (?,?,?,?,?,?,?,?,?,1,?,?::timestamptz,?::timestamptz,?,?,?,?, 'MONTHLY', ?, ?::timestamptz, ?::timestamptz)",
                 id, tenant, slug, slug + "@x.test", env, ref, purpose, amount, status, slug + "@x.test", paidAt, createdAt != null ? createdAt : paidAt, fees,
-                plan, code, name, amount, charge ? "2026-01-01T00:00:00Z" : null, charge ? "2026-02-01T00:00:00Z" : null);
+                plan, code, name, amount, charge ? periodStart : null, charge ? java.time.Instant.parse(periodStart).plusSeconds(30L * 86400).toString() : null);
         return id;
     }
 
