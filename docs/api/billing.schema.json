@@ -5951,7 +5951,15 @@
             ],
             "properties": {
               "planCode": {
-                "$ref": "#/$defs/PlanCode"
+                "description": "The plan code of the payments' snapshot; null for the payments without a plan snapshot (planName is then \"Unknown plan\")",
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/PlanCode"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "planName": {
                 "type": "string"

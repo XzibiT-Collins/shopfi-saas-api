@@ -69,22 +69,39 @@ public class ReportsService {
                 new ReportViews.Outstanding(asAt.riskSubscriptions(), asAt.riskAmount()), byPlan(grossRows, refundRows), arpu, ReportViews.definitions());
     }
 
+    /** Display name of the group of payments without a plan snapshot ({@code planCode} is {@code null}; billing.md 14.5). */
+    public static final String UNKNOWN_PLAN_NAME = "Unknown plan";
+
+    /**
+     * Revenue by plan CODE: gross and refunds of the same code are ADDED into one row (a code is one row whatever its names were),
+     * so the rows add up to the totals. Ordered by the plan's sortOrder, then code; the no-snapshot group ({@code null} code) last.
+     */
     private static List<ReportViews.PlanRevenue> byPlan(List<ReportsRepository.PlanMoney> grossRows, List<ReportsRepository.PlanMoney> refundRows) {
-        record Acc(String name, Integer sort, long gross, long refunded) {
+        final class Acc {
+            String name;
+            Integer sort;
+            long gross;
+            long refunded;
         }
-        Map<String, Acc> m = new LinkedHashMap<>();
+        Map<String, Acc> m = new java.util.HashMap<>(); // HashMap: the null code is a key of its own
         for (ReportsRepository.PlanMoney g : grossRows) {
-            m.put(g.code(), new Acc(g.name(), g.sortOrder(), g.amount(), 0));
+            Acc a = m.computeIfAbsent(g.code(), k -> new Acc());
+            a.gross += g.amount();
+            a.name = a.name == null ? g.name() : a.name;
+            a.sort = a.sort == null ? g.sortOrder() : a.sort;
         }
         for (ReportsRepository.PlanMoney r : refundRows) {
-            Acc a = m.get(r.code());
-            m.put(r.code(), a == null ? new Acc(r.name(), r.sortOrder(), 0, r.amount()) : new Acc(a.name(), a.sort(), a.gross(), r.amount()));
+            Acc a = m.computeIfAbsent(r.code(), k -> new Acc());
+            a.refunded += r.amount();
+            a.name = a.name == null ? r.name() : a.name;
+            a.sort = a.sort == null ? r.sortOrder() : a.sort;
         }
         return m.entrySet().stream()
-                .sorted(Comparator.comparing((Map.Entry<String, Acc> e) -> e.getValue().sort(), Comparator.nullsLast(Comparator.naturalOrder()))
-                        .thenComparing(Map.Entry::getKey))
-                .map(e -> new ReportViews.PlanRevenue(e.getKey(), e.getValue().name(), e.getValue().gross(), e.getValue().refunded(),
-                        e.getValue().gross() - e.getValue().refunded())).toList();
+                .sorted(Comparator.comparing((Map.Entry<String, Acc> e) -> e.getKey() == null)
+                        .thenComparing(e -> e.getValue().sort, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(Map.Entry::getKey, Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(e -> new ReportViews.PlanRevenue(e.getKey(), e.getKey() == null ? UNKNOWN_PLAN_NAME : e.getValue().name, e.getValue().gross,
+                        e.getValue().refunded, e.getValue().gross - e.getValue().refunded)).toList();
     }
 
     public static final List<String> METRICS = List.of("MRR", "REVENUE", "NEW", "CANCELLED", "FAILED", "CONVERSION");

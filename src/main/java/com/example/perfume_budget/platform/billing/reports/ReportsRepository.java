@@ -121,25 +121,37 @@ public class ReportsRepository {
     }
 
     /** {@code fees} is the sum of the recorded Paystack fees of the group, {@code null} when none of its payments has one. */
+    /**
+     * One group of revenue by plan. {@code code} is the plan CODE of the payment's snapshot, {@code null} for a payment without a
+     * snapshot (never a placeholder string, which a real plan code could take). The group is the code alone: a plan renamed between
+     * two payments of the range stays ONE row, named by the current plan (else the latest snapshot of the group), so the rows always
+     * add up to the totals. {@code fees} is the sum of the recorded Paystack fees, {@code null} when none of the group has one.
+     */
     public record PlanMoney(String code, String name, Integer sortOrder, long amount, Long fees) {
+    }
+
+    /** Name and sort order of a group: the current plan with that code, else the snapshot name of the group's latest payment. */
+    private static final String PLAN_LOOKUP = " LEFT JOIN master.plans pl ON pl.code = g.code LEFT JOIN master.billing_payments lp ON lp.id = g.last_id";
+
+    private static PlanMoney planMoney(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4), rs.getObject(5) == null ? null : rs.getLong(5));
     }
 
     public List<PlanMoney> grossByPlan(ReportQuery q) {
         Where w = payment(q);
-        return jdbc.query("SELECT g.code, g.name, pl.sort_order, g.amount, g.fees FROM (SELECT coalesce(p.plan_code, 'UNKNOWN') AS code, "
-                + "coalesce(p.plan_name, 'Unknown') AS name, min(p.plan_id) AS plan_id, sum(p.amount_pesewas) AS amount, sum(p.fees_pesewas)::bigint AS fees "
-                + "FROM master.billing_payments p WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql + " GROUP BY 1, 2) g "
-                + "LEFT JOIN master.plans pl ON pl.id = g.plan_id",
-                (rs, i) -> new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4), rs.getObject(5) == null ? null : rs.getLong(5)),
-                args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
+        return jdbc.query("SELECT g.code, coalesce(pl.name, lp.plan_name), pl.sort_order, g.amount, g.fees FROM (SELECT p.plan_code AS code, max(p.id) AS last_id, "
+                + "sum(p.amount_pesewas) AS amount, sum(p.fees_pesewas)::bigint AS fees "
+                + "FROM master.billing_payments p WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql + " GROUP BY p.plan_code) g"
+                + PLAN_LOOKUP, (rs, i) -> planMoney(rs), args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
     }
 
+    /** Completed refunds of the range grouped by the plan code of the refunded payment (same grouping and naming as the gross). */
     public List<PlanMoney> refundedByPlan(ReportQuery q) {
-        return jdbc.query("SELECT coalesce(p.plan_code, 'UNKNOWN'), coalesce(p.plan_name, 'Unknown'), min(pl.sort_order), sum(r.amount_pesewas) "
-                + "FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id LEFT JOIN master.plans pl ON pl.id = p.plan_id "
+        return jdbc.query("SELECT g.code, coalesce(pl.name, lp.plan_name), pl.sort_order, g.amount, NULL FROM (SELECT p.plan_code AS code, max(p.id) AS last_id, "
+                + "sum(r.amount_pesewas) AS amount FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id "
                 + "WHERE r.status = 'COMPLETED' AND r.completed_at >= ? AND r.completed_at < ? AND r.environment = ? AND p.purpose <> 'CARD_VERIFY'"
-                + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : "") + " GROUP BY 1, 2",
-                (rs, i) -> new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4), null), filterArgs(q, true));
+                + (q.planId() != null ? " AND p.plan_id = ?" : "") + (q.interval() != null ? " AND p.plan_interval = ?" : "") + " GROUP BY p.plan_code) g"
+                + PLAN_LOOKUP, (rs, i) -> planMoney(rs), filterArgs(q, true));
     }
 
     // ------------------------------------------------------------------------------------------------------ payment counts

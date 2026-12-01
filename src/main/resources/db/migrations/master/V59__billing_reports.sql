@@ -76,7 +76,7 @@ FROM tenant_subscriptions s;
 
 -- Ledger indexes (every predicate below is the report's own: SUCCESS non-verification payments, FAILED attempts, COMPLETED refunds);
 -- the INCLUDE columns let the range sums run as index-only scans
-CREATE INDEX idx_bpay_rep_paid ON billing_payments (environment, paid_at) INCLUDE (amount_pesewas, fees_pesewas, plan_id, plan_interval, plan_code, plan_name)
+CREATE INDEX idx_bpay_rep_paid ON billing_payments (environment, paid_at) INCLUDE (amount_pesewas, fees_pesewas, plan_id, plan_interval, plan_code, id)
     WHERE status = 'SUCCESS' AND purpose <> 'CARD_VERIFY';
 CREATE INDEX idx_bpay_rep_failed ON billing_payments (environment, created_at) INCLUDE (amount_pesewas, plan_id, plan_interval) WHERE status = 'FAILED';
 CREATE INDEX idx_brefund_rep_done ON billing_refunds (environment, completed_at) INCLUDE (amount_pesewas, payment_id) WHERE status = 'COMPLETED';
