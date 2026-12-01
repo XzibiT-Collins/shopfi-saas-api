@@ -273,6 +273,10 @@ class PlatformRefundIntegrationTest extends AbstractConsoleIntegrationTest {
         assertThat(missing.getStatus()).isEqualTo(400);
         assertThat(body(missing).at("/data/confirmAmountPesewas").asText()).isEqualTo("must repeat the amount for refunds above the confirmation threshold");
         assertThat(cPost(path, refundJson(150000, ",\"confirmAmountPesewas\":149999"), idem()).getStatus()).isEqualTo(400);
+        // BILL-06b L5 (kills Z9): one pesewa above the threshold already needs the amount typed again
+        MockHttpServletResponse plusOne = cPost(path, refundJson(100001, null), idem());
+        assertThat(plusOne.getStatus()).as("threshold + 1 " + plusOne.getContentAsString()).isEqualTo(400);
+        assertThat(body(plusOne).at("/data/confirmAmountPesewas").asText()).isEqualTo("must repeat the amount for refunds above the confirmation threshold");
         assertThat(refundRows(p, null)).isZero();
         fake.refundsAre("processed");
         assertThat(cPost(path, refundJson(150000, ",\"confirmAmountPesewas\":150000"), idem()).getStatus()).isEqualTo(200);

@@ -47,6 +47,16 @@ public class ReconciliationService {
     private static final int PER_PAGE = 100;
     private static final int MAX_PAGES = 50;
 
+    /**
+     * BILL-06b L2: a PENDING refund request that Paystack does not list is released as FAILED (its amount freed) only after this age, after
+     * at least {@link #REFUND_MIN_ABSENT_ANSWERS} complete refund listings without it, at least one of them after the age (the same shape as
+     * the charge rule, billing.md 21 item 23).
+     */
+    public static final Duration REFUND_MIN_AGE = Duration.ofHours(1);
+    public static final int REFUND_MIN_ABSENT_ANSWERS = 2;
+    /** A refund still PENDING after this age (whatever the reason) raises a finding; the gauge counts every PENDING refund older than an hour. */
+    public static final Duration REFUND_FINDING_AFTER = Duration.ofHours(24);
+
     public record Run(long id, String kind, String environment, String trigger, Instant startedAt, Instant finishedAt, String status,
                       int checked, int healed, int findings) {
     }
@@ -62,12 +72,16 @@ public class ReconciliationService {
     private final TransactionTemplate tx;
     private final com.example.perfume_budget.platform.billing.ledger.UnreceivedChargeRelease unreceived;
     private final io.micrometer.core.instrument.MeterRegistry meters;
+    private final com.example.perfume_budget.platform.billing.audit.BillingAuditService audit;
+    private final Map<BillingEnvironment, java.util.concurrent.atomic.AtomicLong> stalePendingRefunds = new java.util.EnumMap<>(BillingEnvironment.class);
 
     public ReconciliationService(JdbcTemplate jdbc, PaystackPlatformClient paystack, BillingPaymentRepository payments,
                                  PaymentApplyService paymentApply, RefundApplyService refundApply, FindingService findings,
                                  BillingSettingsService settings, BillingClock clock, PlatformTransactionManager txManager,
                                  io.micrometer.core.instrument.MeterRegistry meters,
-                                 com.example.perfume_budget.platform.billing.ledger.UnreceivedChargeRelease unreceived) {
+                                 com.example.perfume_budget.platform.billing.ledger.UnreceivedChargeRelease unreceived,
+                                 com.example.perfume_budget.platform.billing.audit.BillingAuditService audit) {
+        this.audit = audit;
         this.unreceived = unreceived;
         this.meters = meters;
         this.jdbc = jdbc;
@@ -79,6 +93,12 @@ public class ReconciliationService {
         this.settings = settings;
         this.clock = clock;
         this.tx = new TransactionTemplate(txManager);
+        for (BillingEnvironment e : BillingEnvironment.values()) {
+            java.util.concurrent.atomic.AtomicLong g = new java.util.concurrent.atomic.AtomicLong();
+            stalePendingRefunds.put(e, g);
+            io.micrometer.core.instrument.Gauge.builder("shopfi.billing.refund.pending.stale", g, java.util.concurrent.atomic.AtomicLong::get)
+                    .tag("env", e.name()).register(meters);
+        }
     }
 
     /** Thrown by {@link #start} when a run for the environment is already RUNNING (409 RECONCILIATION_IN_PROGRESS). */
@@ -120,6 +140,7 @@ public class ReconciliationService {
             Instant from = run.kind().equals("FULL") ? now.minus(Duration.ofDays(cfg.reconcileFullScanDays()))
                     : now.minus(Duration.ofHours(cfg.reconcileLookbackHours()));
             healStuck(env, cfg, now, counts);
+            resolveStuckRefunds(env, cfg, now, run.id(), counts);
             compareTransactionList(env, from, now, run.id(), counts);
             compareRefunds(env, from, now, run.id(), counts);
         } catch (RuntimeException e) {
@@ -248,6 +269,107 @@ public class ReconciliationService {
 
     // ------------------------------------------------------------------------------------------ refunds
 
+    private record StuckRefund(long id, String key, Instant createdAt, long tenantId, String tenantSlug, String reference, long amount) {
+    }
+
+    /**
+     * BILL-06b L2: every local PENDING refund request older than the threshold is looked up in ONE complete Paystack refund listing that
+     * starts before the oldest of them. Listed: healed through the shared apply path (processed / failed). Not listed: the absence is
+     * recorded ({@code REFUND_UNCONFIRMED}) and, under the rule of {@link #REFUND_MIN_AGE}, the request becomes FAILED with
+     * {@code NOT_RECEIVED} and its amount is free again. An incomplete or unavailable listing proves nothing and counts nothing. A request
+     * still PENDING after {@link #REFUND_FINDING_AFTER} raises a {@code STATUS_MISMATCH} finding; the gauge {@code shopfi.billing.refund.pending.stale}
+     * reports how many are older than an hour (alert rule).
+     */
+    private void resolveStuckRefunds(BillingEnvironment env, BillingSettingsData cfg, Instant now, long runId, int[] counts) {
+        Instant threshold = now.minus(Duration.ofMinutes(Math.max(1, cfg.reconcileIntervalMinutes())));
+        List<StuckRefund> stuck = jdbc.query("SELECT r.id, r.refund_key, r.created_at, r.tenant_id, p.tenant_slug, p.reference, r.amount_pesewas "
+                        + "FROM master.billing_refunds r JOIN master.billing_payments p ON p.id = r.payment_id "
+                        + "WHERE r.environment = ? AND r.status = 'PENDING' AND r.created_at < ? ORDER BY r.id LIMIT 200",
+                (rs, i) -> new StuckRefund(rs.getLong(1), rs.getString(2), rs.getTimestamp(3).toInstant(), rs.getLong(4), rs.getString(5),
+                        rs.getString(6), rs.getLong(7)), env.name(), java.sql.Timestamp.from(threshold));
+        if (!stuck.isEmpty()) {
+            Map<String, RefundResult> listed = listRefundsSince(env, stuck.get(0).createdAt().minus(Duration.ofMinutes(10)));
+            for (StuckRefund r : stuck) {
+                counts[0]++;
+                RefundResult remote = listed == null ? null : listed.get(r.key());
+                if (remote != null) {
+                    String event = "processed".equals(remote.status()) ? "refund.processed" : "failed".equals(remote.status()) ? "refund.failed" : null;
+                    if (event != null) {
+                        RefundApplyService.Outcome o = tx.execute(s -> refundApply.apply(env, event, remote, BillingActor.SYSTEM));
+                        if (o == RefundApplyService.Outcome.COMPLETED || o == RefundApplyService.Outcome.FAILED) {
+                            counts[1]++;
+                        }
+                    }
+                } else if (listed != null && Boolean.TRUE.equals(tx.execute(s -> onRefundAbsent(r, now)))) {
+                    counts[1]++;
+                }
+            }
+            for (StuckRefund r : stuck) {
+                if (r.createdAt().plus(REFUND_FINDING_AFTER).isBefore(now) && stillPending(r.id())) {
+                    tx.executeWithoutResult(s -> {
+                        if (findings.raise(env, "STATUS_MISMATCH", r.reference(), "refund-unresolved:" + r.key(), r.tenantId(), r.tenantSlug(),
+                                "REFUND_PENDING", r.amount(), "unconfirmed", null, runId)) {
+                            counts[2]++;
+                        }
+                    });
+                }
+            }
+        }
+        Long stale = jdbc.queryForObject("SELECT count(*) FROM master.billing_refunds WHERE environment = ? AND status = 'PENDING' AND created_at < ?",
+                Long.class, env.name(), java.sql.Timestamp.from(now.minus(REFUND_MIN_AGE)));
+        stalePendingRefunds.get(env).set(stale == null ? 0 : stale);
+    }
+
+    private boolean stillPending(long refundId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT status = 'PENDING' FROM master.billing_refunds WHERE id = ?", Boolean.class, refundId));
+    }
+
+    /** Every refund Paystack lists from {@code from} on, by our key; null when the listing is unavailable or longer than we read. */
+    private Map<String, RefundResult> listRefundsSince(BillingEnvironment env, Instant from) {
+        Map<String, RefundResult> byKey = new java.util.HashMap<>();
+        for (int page = 1; page <= MAX_PAGES; page++) {
+            PaystackResult<List<RefundResult>> r = paystack.listRefunds(env, from, null, PER_PAGE, page);
+            if (!(r instanceof PaystackResult.Ok<List<RefundResult>> ok)) {
+                return null;
+            }
+            for (RefundResult x : ok.value()) {
+                if (x.merchantNote() != null) {
+                    byKey.put(x.merchantNote(), x);
+                }
+            }
+            if (ok.value().size() < PER_PAGE) {
+                return byKey;
+            }
+        }
+        return null; // more refunds than we read: an absence would prove nothing
+    }
+
+    /** One complete listing without the request: record it; release it as FAILED (NOT_RECEIVED) when the rule is met. @return true when released */
+    private boolean onRefundAbsent(StuckRefund r, Instant now) {
+        List<String> status = jdbc.queryForList("SELECT status FROM master.billing_refunds WHERE id = ? FOR UPDATE", String.class, r.id());
+        if (status.isEmpty() || !status.get(0).equals("PENDING")) {
+            return false; // settled by a webhook since the scan
+        }
+        Map<String, Object> at = new java.util.LinkedHashMap<>();
+        at.put("refundId", r.id());
+        at.put("at", now.toString());
+        audit.write(BillingActor.SYSTEM, r.tenantId(), r.tenantSlug(), "REFUND_UNCONFIRMED", r.reference(), "refund not listed by Paystack", null, at);
+        Instant windowEnd = r.createdAt().plus(REFUND_MIN_AGE);
+        Long answers = jdbc.queryForObject("SELECT count(*) FROM master.billing_audit_log WHERE action = 'REFUND_UNCONFIRMED' AND reference = ? "
+                + "AND (after_state->>'refundId')::bigint = ?", Long.class, r.reference(), r.id());
+        Long late = jdbc.queryForObject("SELECT count(*) FROM master.billing_audit_log WHERE action = 'REFUND_UNCONFIRMED' AND reference = ? "
+                + "AND (after_state->>'refundId')::bigint = ? AND (after_state->>'at')::timestamptz > ?", Long.class, r.reference(), r.id(),
+                java.sql.Timestamp.from(windowEnd));
+        if (!windowEnd.isBefore(now) || answers == null || answers < REFUND_MIN_ABSENT_ANSWERS || late == null || late < 1) {
+            return false;
+        }
+        jdbc.update("UPDATE master.billing_refunds SET status = 'FAILED', completed_at = ? WHERE id = ? AND status = 'PENDING'",
+                java.sql.Timestamp.from(now), r.id());
+        audit.write(BillingActor.SYSTEM, r.tenantId(), r.tenantSlug(), "REFUND_FAILED", r.reference(), "NOT_RECEIVED", null, Map.of("refundId", r.id()));
+        meters.counter("shopfi.billing.refund.released").increment();
+        return true;
+    }
+
     private void compareRefunds(BillingEnvironment env, Instant from, Instant to, long runId, int[] counts) {
         PaystackResult<List<RefundResult>> listed = paystack.listRefunds(env, from, null, PER_PAGE, 1);
         if (!(listed instanceof PaystackResult.Ok<List<RefundResult>> ok)) {
@@ -276,6 +398,15 @@ public class ReconciliationService {
                 RefundApplyService.Outcome o = tx.execute(s -> refundApply.apply(env, event, r, BillingActor.SYSTEM));
                 if (o == RefundApplyService.Outcome.COMPLETED || o == RefundApplyService.Outcome.FAILED) {
                     counts[1]++;
+                } else if (o == RefundApplyService.Outcome.ALREADY_APPLIED && "refund.processed".equals(event) && Boolean.TRUE.equals(jdbc.queryForObject(
+                        "SELECT EXISTS (SELECT 1 FROM master.billing_refunds WHERE refund_key = ? AND status = 'FAILED')", Boolean.class, key))) {
+                    // BILL-06b: Paystack processed a refund we hold as FAILED (for example released as NOT_RECEIVED): never moved back, reported
+                    tx.executeWithoutResult(s -> {
+                        if (findings.raise(env, "STATUS_MISMATCH", r.transactionReference(), "refund-processed-after-failed:" + key, null, null, "REFUND_FAILED",
+                                null, r.status(), r.amountPesewas(), runId)) {
+                            counts[2]++;
+                        }
+                    });
                 } else if (o == RefundApplyService.Outcome.MISMATCH) {
                     tx.executeWithoutResult(s -> {
                         if (findings.raise(env, "ORPHAN_REFUND", String.valueOf(r.id()), "mismatch", null, null, null, null, r.status(),

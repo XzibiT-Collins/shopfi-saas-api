@@ -62,6 +62,23 @@ groups:
         annotations:
           summary: "A held billing payment was released from the console (flagged={{ $labels.flagged }})"
           description: "A platform admin released a payment held in flight. The release is audited (PAYMENT_RELEASED, with the reason); a late success of the same reference still settles or is flagged for refund review."
+      - alert: BillingRefundUnresolved
+        # BILL-06b L2/L3 (billing.md 11.6, 13): a console refund whose outcome is unknown, or that Paystack accepted but could not be applied here
+        expr: sum(increase(shopfi_billing_refund_unresolved_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A platform refund ended without a known result"
+          description: "A console refund is PENDING because Paystack's answer was unknown or could not be applied. Reconciliation finishes it or, when Paystack never received it, releases it as FAILED; watch BillingRefundPendingStale."
+      - alert: BillingRefundPendingStale
+        # BILL-06b L2: refunds still PENDING more than an hour after the request (gauge set by every reconciliation run)
+        expr: max by (env) (shopfi_billing_refund_pending_stale) > 0
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "Platform refunds are stuck PENDING ({{ $labels.env }})"
+          description: "At least one refund request has been PENDING for over an hour. After 24 hours reconciliation raises a STATUS_MISMATCH finding (refund-unresolved); check the refund at Paystack and resolve the finding (billing.md 13)."
       - alert: BillingPaused
         # Option A (owner decision 2026-11-28): shops keep full access while OUR keys are rejected, so this must be loud
         expr: shopfi_billing_paused == 1

@@ -17,8 +17,9 @@ import java.util.function.Supplier;
  * the scope {@code (platform admin, endpoint)}: the admin id is stored negated in the tenant column (a tenant id is always positive), so
  * the two scopes can never meet. The same key with the same request replays the FIRST answer (status and body, no second charge, no
  * second audit row); another request under the key is {@code 409 IDEMPOTENCY_KEY_REUSED}. An answer that is an ERROR is not stored: the
- * key is freed, because every error of these endpoints means nothing was changed (a refund whose outcome is unknown answers {@code 202},
- * which IS stored). Bodies are never logged; nothing stored carries a secret or an authorization.
+ * key is freed, because every error of these endpoints means nothing was changed: a refund whose outcome is unknown, and a refund that
+ * Paystack accepted but whose result could not be applied here (BILL-06b L3), answer {@code 202}, which IS stored, so a retry with the same
+ * key can never send a second refund. Bodies are never logged; nothing stored carries a secret or an authorization.
  */
 @Component
 public class AdminIdempotency {
