@@ -150,6 +150,52 @@ class ReportsGoldenIntegrationTest extends AbstractReportsIntegrationTest {
         assertThat(s.at("/cancellations/effective").asLong()).isEqualTo(1);
     }
 
+    /** A payment row with an explicit plan snapshot (code and name), or none at all ({@code code == null}). */
+    private void snapshotPayment(long id, long tenant, String slug, String ref, String code, String name, long amount, String paidAt) {
+        exec("INSERT INTO master.billing_payments (id, tenant_id, tenant_slug, tenant_owner_email, environment, reference, purpose, amount_pesewas, status, "
+                + "attempt_no, customer_email, paid_at, created_at, plan_id, plan_code, plan_name, plan_interval, plan_price_pesewas) "
+                + "VALUES (?,?,?,?,'LIVE',?,'UPGRADE',?,'SUCCESS',1,?,?::timestamptz,?::timestamptz,?,?,?,?,?)",
+                id, tenant, slug, slug + "@x.test", ref, amount, slug + "@x.test", paidAt, paidAt, code == null ? null : 2L, code, name,
+                code == null ? null : "MONTHLY", code == null ? null : amount);
+    }
+
+    @Test
+    void aRenamedPlanIsOneRow_andAPaymentWithoutSnapshotIsANullCodeRow_rowsAddUpToTheTotals() throws Exception {
+        // GROWTH was called "Growth Classic" when this payment was taken (the name is editable; the payment keeps its snapshot)
+        snapshotPayment(9500, 104, "kente", "sub-l-104-up-7-1", "GROWTH", "Growth Classic", 5000, "2026-12-04T10:00:00Z");
+        refund(3500, 9500, 104, "LIVE", 2000, "COMPLETED", "2026-12-06T10:00:00Z");
+        // a payment from before the plan snapshot existed (V56): no code, no name
+        snapshotPayment(9501, 104, "kente", "sub-l-104-up-8-1", null, null, 700, "2026-12-05T10:00:00Z");
+        refund(3501, 9501, 104, "LIVE", 300, "COMPLETED", "2026-12-07T10:00:00Z");
+        // a real plan whose code is the old placeholder must stay its own row
+        snapshotPayment(9502, 104, "kente", "sub-l-104-up-9-1", "UNKNOWN", "Unknown Co", 400, "2026-12-05T11:00:00Z");
+
+        var r = asAdmin(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(BASE + "/summary?" + Q), null);
+        assertThat(new com.example.perfume_budget.contract.BillingDocExamples().validate("ReportsSummaryEnvelope", body(r))).as(r.getContentAsString()).isEmpty();
+        JsonNode s = body(r).get("data");
+        long gross = 0, refunded = 0, net = 0;
+        java.util.List<String> codes = new java.util.ArrayList<>();
+        for (JsonNode p : s.get("revenueByPlan")) {
+            gross += p.get("grossPesewas").asLong();
+            refunded += p.get("refundedPesewas").asLong();
+            net += p.get("netPesewas").asLong();
+            codes.add(p.get("planCode").isNull() ? null : p.get("planCode").asText());
+        }
+        assertThat(gross).isEqualTo(s.at("/revenue/grossCollectedPesewas").asLong()).isEqualTo(493385 + 5000 + 700 + 400);
+        assertThat(refunded).isEqualTo(s.at("/revenue/refundedPesewas").asLong()).isEqualTo(10000 + 2000 + 300);
+        assertThat(net).isEqualTo(s.at("/revenue/netRevenuePesewas").asLong());
+        assertThat(codes).containsExactly("STARTER", "GROWTH", "SCALE", "UNKNOWN", null);
+        JsonNode growth = s.get("revenueByPlan").get(1);
+        assertThat(growth.get("planName").asText()).as("the current name of the plan").isEqualTo("Growth");
+        assertThat(growth.get("grossPesewas").asLong()).isEqualTo(422940 + 5000);
+        assertThat(growth.get("refundedPesewas").asLong()).isEqualTo(10000 + 2000);
+        assertThat(s.get("revenueByPlan").get(3).get("planName").asText()).as("no current plan: the snapshot name").isEqualTo("Unknown Co");
+        JsonNode none = s.get("revenueByPlan").get(4);
+        assertThat(none.get("planName").asText()).isEqualTo("Unknown plan");
+        assertThat(none.get("grossPesewas").asLong()).isEqualTo(700);
+        assertThat(none.get("refundedPesewas").asLong()).isEqualTo(300);
+    }
+
     @Test
     void feesAreSeparateAndNullWhenUnknown() throws Exception {
         assertThat(get("/summary?" + Q).get("revenue").get("feesPesewas").isNull()).isTrue();
