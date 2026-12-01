@@ -96,12 +96,13 @@ CREATE TABLE billing_report_first_payments
 );
 CREATE INDEX idx_brfp_time ON billing_report_first_payments (environment, paid_at) INCLUDE (plan_id, plan_interval);
 
+-- schema-qualified: the trigger fires on connections whose search_path is a tenant schema
 CREATE FUNCTION billing_report_first_payment() RETURNS trigger AS
 $$
 BEGIN
     IF NEW.status = 'SUCCESS' AND NEW.purpose <> 'CARD_VERIFY' AND NEW.paid_at IS NOT NULL
         AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'SUCCESS' OR OLD.paid_at IS DISTINCT FROM NEW.paid_at) THEN
-        INSERT INTO billing_report_first_payments AS f (tenant_id, environment, payment_id, paid_at, plan_id, plan_interval)
+        INSERT INTO master.billing_report_first_payments AS f (tenant_id, environment, payment_id, paid_at, plan_id, plan_interval)
         VALUES (NEW.tenant_id, NEW.environment, NEW.id, NEW.paid_at, NEW.plan_id, NEW.plan_interval)
         ON CONFLICT (tenant_id, environment) DO UPDATE
             SET payment_id = EXCLUDED.payment_id, paid_at = EXCLUDED.paid_at, plan_id = EXCLUDED.plan_id, plan_interval = EXCLUDED.plan_interval
