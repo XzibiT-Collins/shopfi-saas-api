@@ -44,6 +44,19 @@ class BillingConsoleAlertRulesTest {
     }
 
     @Test
+    void unresolvedAndStalePendingRefundsHaveAlerts_onTheMetricsTheCodeEmits() throws IOException {
+        Map<String, Object> unresolved = rule("BillingRefundUnresolved");
+        assertThat((String) unresolved.get("expr")).contains("shopfi_billing_refund_unresolved_total").contains("> 0");
+        Map<String, Object> stale = rule("BillingRefundPendingStale");
+        assertThat((String) stale.get("expr")).contains("shopfi_billing_refund_pending_stale").contains("> 0");
+        assertThat(((Map<?, ?>) stale.get("labels")).get("severity")).isEqualTo("critical");
+        assertThat(Files.readString(Path.of("src/main/java/com/example/perfume_budget/platform/billing/console/PlatformRefundService.java")))
+                .contains("\"shopfi.billing.refund.unresolved\"");
+        assertThat(Files.readString(Path.of("src/main/java/com/example/perfume_budget/platform/billing/recon/ReconciliationService.java")))
+                .contains("\"shopfi.billing.refund.pending.stale\"");
+    }
+
+    @Test
     void theRulesAreLoadedByPrometheus() throws IOException {
         assertThat(Files.readString(Path.of("prometheus.yml"))).contains("prometheus-alerts.yml");
     }
