@@ -100,6 +100,42 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
     }
 
     @Autowired ReportsService reportsService;
+    @Autowired javax.sql.DataSource dataSource;
+
+    /**
+     * BILL-07c AC3 (PR #87 L3, kills Q5; adopted from the reviewer's probe): the report statement timeout is transaction-local
+     * ({@code set_config(..., true)}): after reports on every route, no pooled connection keeps it.
+     */
+    @Test
+    void theReportTimeout_neverLeaksToThePool() throws Exception {
+        String r = "from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z&environment=LIVE";
+        reportsService.statementTimeoutMs(4321);
+        try {
+            for (String p : List.of("/summary?", "/timeseries?metric=MRR&granularity=day&", "/export.csv?")) {
+                for (int i = 0; i < 3; i++) {
+                    var res = asAdmin(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(BASE + p + r), null);
+                    assertThat(res.getStatus()).as(res.getContentAsString()).isEqualTo(200);
+                }
+            }
+        } finally {
+            reportsService.statementTimeoutMs(15000);
+        }
+        List<java.sql.Connection> held = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < 5; i++) {
+                java.sql.Connection c = dataSource.getConnection();
+                held.add(c);
+                try (java.sql.ResultSet rs = c.createStatement().executeQuery("SHOW statement_timeout")) {
+                    rs.next();
+                    assertThat(rs.getString(1)).as("pooled connection " + i).isNotEqualTo("4321ms");
+                }
+            }
+        } finally {
+            for (java.sql.Connection c : held) {
+                c.close();
+            }
+        }
+    }
 
     /**
      * BILL-07b AC4: every report runs under {@code SET LOCAL statement_timeout} (configurable); a report that runs past it is a clean

@@ -381,6 +381,18 @@ class PlatformRefundIntegrationTest extends AbstractConsoleIntegrationTest {
         assertThat(body(r).at("/data/payment/refundableRemainingPesewas").asLong()).isZero();
     }
 
+    /** BILL-07c AC6: only a flagged payment that is NOT SUCCESS refuses cancelSubscription; a flagged SUCCESS one keeps the 7.10 rule. */
+    @Test
+    void aFlaggedSuccessPayment_withCancelSubscription_keepsTheRule_theNonRenewalIsScheduled() throws Exception {
+        fake.refundsAre("processed");
+        long p = refundable(1, 39900, now.minus(Duration.ofDays(2)));
+        exec("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = 'DUPLICATE_PERIOD' WHERE id = ?", p);
+        MockHttpServletResponse r = cPost("/payments/" + p + "/refund", refundJson(5000, ",\"cancelSubscription\":true"), idem());
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
+        assertThat(body(r).at("/data/refund/cancelledSubscription").asBoolean()).isTrue();
+        assertThat(subscriptionField("cancel_at_period_end")).isEqualTo("true");
+    }
+
     @Test
     void theLedgerRefusesToEditARefundOrItsAdjustment_evenThroughSql() throws Exception {
         fake.refundsAre("processed");

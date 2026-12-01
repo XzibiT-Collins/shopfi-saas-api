@@ -4305,6 +4305,7 @@
         "environment",
         "manualRestriction",
         "allowedActions",
+        "releasablePaymentId",
         "trialEndsAt",
         "currentPeriod",
         "anchorAt",
@@ -4371,6 +4372,18 @@
               "RELEASE_PAYMENT"
             ]
           }
+        },
+        "releasablePaymentId": {
+          "description": "BILL-07c: the id of the payment the console may release (11.10), the payment behind RELEASE_PAYMENT in allowedActions; null when none.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ]
         },
         "trialEndsAt": {
           "oneOf": [
@@ -4896,7 +4909,15 @@
           "$ref": "#/$defs/RefundView"
         },
         "payment": {
-          "$ref": "#/$defs/AdminPaymentView"
+          "description": "null only in the degraded 202 (billing.md 11.6.1, BILL-07b QA-L1): the refund was sent and the payment view could not be read.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/AdminPaymentView"
+            }
+          ]
         }
       }
     },

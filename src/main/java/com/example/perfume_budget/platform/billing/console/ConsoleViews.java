@@ -57,7 +57,8 @@ public final class ConsoleViews {
     }
 
     public record SubscriptionDetail(TenantRef tenant, MemberViews.PlanRef plan, String interval, MemberViews.State state, String billingMode,
-                                     String environment, boolean manualRestriction, List<String> allowedActions, Instant trialEndsAt,
+                                     String environment, boolean manualRestriction, List<String> allowedActions, Long releasablePaymentId,
+                                     Instant trialEndsAt,
                                      MemberViews.Period currentPeriod, Instant anchorAt, Instant nextBillingAt, LockedPrices lockedPricesPesewas,
                                      Grace grace, MemberViews.PendingChange pendingChange, MemberViews.PriceChange priceChange,
                                      ComplimentaryInfo complimentary, MemberViews.Card card, int version, List<Transition> timeline,

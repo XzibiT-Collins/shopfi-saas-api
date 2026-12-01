@@ -228,6 +228,13 @@ public class PaystackPlatformClient {
     /** The page size and the page limit of {@link #listRefundsSince} (billing.md 13, "Refund listings"). */
     public static final int LIST_PER_PAGE = 100;
     public static final int LIST_MAX_PAGES = 50;
+    /** The page size of {@link #listRefundsSince}; only {@link #refundListPagingForTests} changes it (a cheap test of the page limit). */
+    private volatile int refundListPerPage = LIST_PER_PAGE;
+
+    /** Tests only (BILL-07c): the page size of {@link #listRefundsSince}; 0 restores the default (100). */
+    void refundListPagingForTests(int perPage) {
+        this.refundListPerPage = perPage > 0 ? perPage : LIST_PER_PAGE;
+    }
 
     /**
      * BILL-07b: the WHOLE refund listing from {@code from} (to {@code to} when given), page after page until the refunds read reach
@@ -239,8 +246,9 @@ public class PaystackPlatformClient {
     public PaystackResult<RefundListing> listRefundsSince(BillingEnvironment env, Instant from, Instant to) {
         Map<Long, RefundResult> byId = new java.util.LinkedHashMap<>();
         long read = 0;
+        int perPage = refundListPerPage;
         for (int page = 1; page <= LIST_MAX_PAGES; page++) {
-            PaystackResult<RefundPage> r = listRefundPage(env, from, to, LIST_PER_PAGE, page);
+            PaystackResult<RefundPage> r = listRefundPage(env, from, to, perPage, page);
             if (!(r instanceof PaystackResult.Ok<RefundPage> ok)) {
                 return page == 1 ? sameFailure(r) : new PaystackResult.Ok<>(new RefundListing(List.copyOf(byId.values()), false));
             }
@@ -252,7 +260,7 @@ public class PaystackPlatformClient {
             if (total >= 0 && read >= total) {
                 return new PaystackResult.Ok<>(new RefundListing(List.copyOf(byId.values()), true));
             }
-            if (ok.value().items().size() < LIST_PER_PAGE) {
+            if (ok.value().items().size() < perPage) {
                 break; // the end of the listing, short of meta.total (or without it): not a proof
             }
         }

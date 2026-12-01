@@ -169,6 +169,22 @@ class BillingConsoleDocContractTest extends AbstractConsoleIntegrationTest {
         new TransactionTemplate(cardTxm).executeWithoutResult(s -> issuer.issueForPayment(p2));
         fake.seedTransaction("sub-t-" + tenantId + "-rn-8-1", 39900, ownerEmail(), "success");
         shape("refund-result-pending", cPost("/payments/" + p2 + "/refund", "{\"amountPesewas\":5000,\"reason\":\"Goodwill refund after the failed renewal\"}", idem()));
+        // BILL-07c: the degraded 202 (the answer cannot be read after Paystack accepted: payment null) and the flagged cancelSubscription 400
+        long p3 = successPayment("sub-t-" + tenantId + "-rn-11-1", 39900, now.minus(Duration.ofDays(1)));
+        fake.seedTransaction("sub-t-" + tenantId + "-rn-11-1", 39900, ownerEmail(), "success");
+        MockHttpServletResponse degraded;
+        exec("ALTER TABLE master.billing_documents RENAME TO billing_documents_bill07c");
+        try {
+            degraded = cPost("/payments/" + p3 + "/refund", "{\"amountPesewas\":3000,\"reason\":\"Customer overcharged during onboarding\"}", idem());
+        } finally {
+            exec("ALTER TABLE master.billing_documents_bill07c RENAME TO billing_documents");
+        }
+        assertThat(body(degraded).at("/data/payment").isNull()).as(degraded.getContentAsString()).isTrue();
+        shape("refund-result-degraded", degraded);
+        long flaggedFailed = insertPayment("sub-t-" + tenantId + "-rn-12-1", "RENEWAL", 39900, "FAILED", 1);
+        exec("UPDATE master.billing_payments SET flagged = TRUE, flag_reason = 'AMOUNT_MISMATCH' WHERE id = ?", flaggedFailed);
+        exact("refund-flagged-cancel-refused", cPost("/payments/" + flaggedFailed + "/refund",
+                "{\"amountPesewas\":5000,\"reason\":\"Goodwill refund and closing the account\",\"cancelSubscription\":true}", idem()));
         // history
         shape("subscription-history", cGet("/subscriptions/" + slug + "/history"));
         // release: a payment younger than 24 hours that is not flagged is the jobs' to resolve

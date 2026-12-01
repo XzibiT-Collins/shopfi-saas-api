@@ -2688,7 +2688,7 @@ See 6.4. **This supersedes PLAN-03 AC6** ("a price change affects only the next 
 ### 7.10 Refunds (FR-22, BR-08, O11)
 
 `POST /api/v1/platform/billing/payments/{id}/refund` `{amountPesewas, reason, cancelSubscription?, confirmAmountPesewas?}` + `Idempotency-Key` (SUPER_ADMIN, throttled). **Second confirmation:** a refund ABOVE `refundConfirmThresholdPesewas` (default GHS 1,000; 0 = every refund) must carry `confirmAmountPesewas` equal to `amountPesewas` (the amount typed again); missing or different is `400` with that field. (One SUPER_ADMIN with a reason, no second approver, O11.) Only a `SUCCESS` payment (or, BILL-06b, a FLAGGED payment that a fresh Paystack verify shows as a GHS success: 11.6.1) of a purpose other than `CARD_VERIFY`, within `refundMaxDays` of `paidAt`, in the same environment (`REFUND_NOT_ALLOWED` reasons `PAYMENT_NOT_SUCCESSFUL`, `CARD_VERIFY`, `WINDOW_EXPIRED`, `WRONG_ENVIRONMENT`, `NOTHING_REFUNDABLE`); `amountPesewas` 1..`refundableRemainingPesewas` (`409 REFUND_EXCEEDS_REMAINING` with `remainingPesewas`). Partial and repeated refunds are allowed up to the remaining amount.
-The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<refundId>` as its `merchant_note`; the refund request row is `PENDING` until Paystack confirms: `200` `COMPLETED` (the adjustment row and the credit note exist) or `202` `PENDING` (finished by the `refund.processed` webhook or reconciliation; `refund.failed` makes it `FAILED` and frees the amount). The original payment, invoice and receipt are never edited (BR-08). The refund changes NO access and NO state, unless the same request carries `cancelSubscription: true`, which schedules non-renewal (E9, the same as `CANCEL_AT_PERIOD_END`; an immediate end is the separate `CANCEL_NOW` action). Refunding an upgrade charge does not revert the plan. A double click is one refund. A refund in TEST never touches a LIVE record.
+The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<refundId>` as its `merchant_note`; the refund request row is `PENDING` until Paystack confirms: `200` `COMPLETED` (the adjustment row and the credit note exist) or `202` `PENDING` (finished by the `refund.processed` webhook or reconciliation; `refund.failed` makes it `FAILED` and frees the amount). The original payment, invoice and receipt are never edited (BR-08). The refund changes NO access and NO state, unless the same request carries `cancelSubscription: true`, which schedules non-renewal (E9, the same as `CANCEL_AT_PERIOD_END`; an immediate end is the separate `CANCEL_NOW` action). **Exception, a FLAGGED payment that is not `SUCCESS` (BILL-07c, PO decision 2026-12-01):** its refund never moves the subscription (11.6.1), so `cancelSubscription: true` is refused as body validation, `400` with the field `cancelSubscription`, before the `Idempotency-Key` is taken and before any Paystack call, row or audit (the same key then works for the request without it; `cancelSubscription: false` or no field is accepted). A cancellation there is the separate `CANCEL_AT_PERIOD_END` action. A refund of any other payment (a flagged `SUCCESS` one included) keeps the rule above. Refunding an upgrade charge does not revert the plan. A double click is one refund. A refund in TEST never touches a LIVE record.
 
 <!-- example: refund-request valid RefundRequest -->
 ```json
@@ -2722,6 +2722,16 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
   "description": "Validation failed",
   "data": {
     "confirmAmountPesewas": "must repeat the amount for refunds above the confirmation threshold"
+  }
+}
+```
+
+<!-- example: refund-flagged-cancel-refused response ValidationErrorEnvelope 400 -->
+```json
+{
+  "description": "Validation failed",
+  "data": {
+    "cancelSubscription": "must not be true for a flagged payment: its refund never moves the subscription (cancel it with its own action)"
   }
 }
 ```
@@ -3348,7 +3358,8 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
       "CANCEL_NOW",
       "CANCEL_AT_PERIOD_END",
       "GRANT_COMPLIMENTARY"
-    ]
+    ],
+    "releasablePaymentId": null
   }
 }
 ```
@@ -3416,7 +3427,8 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
       "CANCEL_NOW",
       "CANCEL_AT_PERIOD_END",
       "GRANT_COMPLIMENTARY"
-    ]
+    ],
+    "releasablePaymentId": null
   }
 }
 ```
@@ -6313,7 +6325,7 @@ Quick filters of the console map onto these: All (none), Trialing (`trialing=tru
 
 ### 11.2 `GET /api/v1/platform/billing/subscriptions/{slug}`
 
-The detail: the three state fields, `manualRestriction`, the schedule (`currentPeriod`, `anchorAt`, `nextBillingAt`, `grace.retrySchedule`), the pending change, the price lock (`lockedPricesPesewas`), the price change notice, the complimentary info, card display data, the `timeline` of transitions (newest first, each with `from` / `to` state, event code, actor type and reference), `payments` (admin view with environment, fees, verification, flags and the refund arithmetic; the newest 50, card verification holds included, a hold's refund is refused with `REFUND_NOT_ALLOWED CARD_VERIFY`), `documents`, `adjustments` and the `recentAudit` rows. `allowedActions` lists the manual actions legal for the CURRENT state (`ACTIVATE`, `RESTRICT`, `RESTORE`, `EXTEND_TRIAL`, `CHANGE_PLAN`, `CANCEL_NOW`, `CANCEL_AT_PERIOD_END`, `REACTIVATE`, `RETRY_PAYMENT_NOW`, `CLEAR_PENDING_CHANGE`, then `GRANT_COMPLIMENTARY` (legal from every state, a re-grant of a complimentary plan included), `END_COMPLIMENTARY` (a complimentary subscription only) and `RELEASE_PAYMENT` (a payment is held in flight that the console may release, 11.10)), always in that order, computed by the state function that validates them, so the console's action menu (BILL-FE-01b) never derives it; an action outside it answers `409 ACTION_NOT_ALLOWED`. A complimentary subscription lists `GRANT_COMPLIMENTARY` and `END_COMPLIMENTARY` only (end the complimentary plan first; `RELEASE_PAYMENT` too while a payment is held). The `timeline` is the insert-only log of accepted transitions (a migration of BILL-06 starts it: transitions before it have no entry); `complimentary.since`, `reason` and `grantedBy` come from the audit row of the grant. `lockedPricesPesewas` holds the price lock for the subscription's interval and the catalog price of its plan for the other. `version` is the lock input of every write below. A tenant without a subscription row (a `MANUAL` tenant never converted) answers with `billingMode MANUAL` and the legacy projection (`lifecycleStatus` from `subscription_status`, `version 0`, empty lists); the first admin action creates its row. The list (11.1) holds the tenants that HAVE a subscription row.
+The detail: the three state fields, `manualRestriction`, the schedule (`currentPeriod`, `anchorAt`, `nextBillingAt`, `grace.retrySchedule`), the pending change, the price lock (`lockedPricesPesewas`), the price change notice, the complimentary info, card display data, the `timeline` of transitions (newest first, each with `from` / `to` state, event code, actor type and reference), `payments` (admin view with environment, fees, verification, flags and the refund arithmetic; the newest 50, card verification holds included, a hold's refund is refused with `REFUND_NOT_ALLOWED CARD_VERIFY`), `documents`, `adjustments` and the `recentAudit` rows. `allowedActions` lists the manual actions legal for the CURRENT state (`ACTIVATE`, `RESTRICT`, `RESTORE`, `EXTEND_TRIAL`, `CHANGE_PLAN`, `CANCEL_NOW`, `CANCEL_AT_PERIOD_END`, `REACTIVATE`, `RETRY_PAYMENT_NOW`, `CLEAR_PENDING_CHANGE`, then `GRANT_COMPLIMENTARY` (legal from every state, a re-grant of a complimentary plan included), `END_COMPLIMENTARY` (a complimentary subscription only) and `RELEASE_PAYMENT` (a payment is held in flight that the console may release, 11.10; its id is `releasablePaymentId`, BILL-07c)), always in that order, computed by the state function that validates them, so the console's action menu (BILL-FE-01b) never derives it; an action outside it answers `409 ACTION_NOT_ALLOWED`. A complimentary subscription lists `GRANT_COMPLIMENTARY` and `END_COMPLIMENTARY` only (end the complimentary plan first; `RELEASE_PAYMENT` too while a payment is held). `releasablePaymentId` (BILL-07c) is the id of the payment `POST /payments/{id}/release` may release, by the same rule as `RELEASE_PAYMENT`: the tenant's in-flight payment (`INITIATED` or `PENDING`, never a `CARD_VERIFY` hold) when it is flagged or at least 24 hours old; `null` otherwise (and exactly when `RELEASE_PAYMENT` is not listed). The `timeline` is the insert-only log of accepted transitions (a migration of BILL-06 starts it: transitions before it have no entry); `complimentary.since`, `reason` and `grantedBy` come from the audit row of the grant. `lockedPricesPesewas` holds the price lock for the subscription's interval and the catalog price of its plan for the other. `version` is the lock input of every write below. A tenant without a subscription row (a `MANUAL` tenant never converted) answers with `billingMode MANUAL` and the legacy projection (`lifecycleStatus` from `subscription_status`, `version 0`, empty lists); the first admin action creates its row. The list (11.1) holds the tenants that HAVE a subscription row.
 
 <!-- example: subscription-detail response SubscriptionDetailEnvelope 200 -->
 ```json
@@ -6655,7 +6667,8 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
       "CANCEL_AT_PERIOD_END",
       "RETRY_PAYMENT_NOW",
       "GRANT_COMPLIMENTARY"
-    ]
+    ],
+    "releasablePaymentId": null
   }
 }
 ```
@@ -7014,7 +7027,8 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
     "allowedActions": [
       "GRANT_COMPLIMENTARY",
       "END_COMPLIMENTARY"
-    ]
+    ],
+    "releasablePaymentId": null
   }
 }
 ```
@@ -7367,7 +7381,8 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
       "CANCEL_AT_PERIOD_END",
       "RETRY_PAYMENT_NOW",
       "GRANT_COMPLIMENTARY"
-    ]
+    ],
+    "releasablePaymentId": null
   }
 }
 ```
@@ -7508,7 +7523,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
 
 ### 11.6 Refunds
 
-`POST /api/v1/platform/billing/payments/{id}/refund`: semantics, bounds and errors in 7.10 and 6.7. `200` (completed) or `202` (pending) `RefundResult` (`refund` + the payment's admin view with the new arithmetic). The request row is inserted before Paystack is called, in one transaction that locks the subscription and the payment and recomputes `refundableRemaining` from the ledger (completed and pending refunds both count; two simultaneous refunds serialize and can never exceed `amount - refunded`); the amount sent to Paystack is always the explicit bounded amount. A request that provably never reached Paystack (circuit open, no connection) is `FAILED` and answers `503 PROVIDER_UNAVAILABLE`; keys that Paystack rejects answer `409 BILLING_NOT_CONFIGURED` (the request is `FAILED`); a `4xx` refusal by Paystack or a `failed` refund answers `200` with `refund.status FAILED` (the amount is free again); an unknown outcome (timeout, `5xx`, rate limit) stays `PENDING` (`202`) and is never sent again by this code (the webhook or reconciliation finishes it). `cancelSubscription: true` schedules the non-renewal with the request (a subscription that cannot take it, ended or complimentary, simply does not: `refund.cancelledSubscription false`). The completed refund writes the adjustment with the SUPER_ADMIN's reason and e-mail, issues the credit note and queues `REFUND_ISSUED`. Refunds only move forward: `PENDING` to `COMPLETED` or `FAILED`.
+`POST /api/v1/platform/billing/payments/{id}/refund`: semantics, bounds and errors in 7.10 and 6.7. `200` (completed) or `202` (pending) `RefundResult` (`refund` + the payment's admin view with the new arithmetic). The request row is inserted before Paystack is called, in one transaction that locks the subscription and the payment and recomputes `refundableRemaining` from the ledger (completed and pending refunds both count; two simultaneous refunds serialize and can never exceed `amount - refunded`); the amount sent to Paystack is always the explicit bounded amount. A request that provably never reached Paystack (circuit open, no connection) is `FAILED` and answers `503 PROVIDER_UNAVAILABLE`; keys that Paystack rejects answer `409 BILLING_NOT_CONFIGURED` (the request is `FAILED`); a `4xx` refusal by Paystack or a `failed` refund answers `200` with `refund.status FAILED` (the amount is free again); an unknown outcome (timeout, `5xx`, rate limit) stays `PENDING` (`202`) and is never sent again by this code (the webhook or reconciliation finishes it). `cancelSubscription: true` schedules the non-renewal with the request (a subscription that cannot take it, ended or complimentary, simply does not: `refund.cancelledSubscription false`); for a FLAGGED payment that is not `SUCCESS` it is a `400` on that field instead (7.10, 11.6.1, BILL-07c). The completed refund writes the adjustment with the SUPER_ADMIN's reason and e-mail, issues the credit note and queues `REFUND_ISSUED`. Refunds only move forward: `PENDING` to `COMPLETED` or `FAILED`.
 
 #### 11.6.1 Flagged payments, results that cannot be applied, refunds Paystack never received (BILL-06b)
 
@@ -7518,12 +7533,35 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
 - The bound is `verifiedRemoteAmount - refunded(COMPLETED) - pending(PENDING)`, recomputed under the row locks (`409 REFUND_EXCEEDS_REMAINING` with `remainingPesewas`).
 - The `REFUND_REQUESTED` audit row carries `after.verifiedAtPaystack`: `amountPesewas` (remote), `localAmountPesewas`, `currency`, `customerCode`, `customerMatches` (the remote customer e-mail equals the payment's), `paidAt` (Paystack's), `verifiedAt` and `paymentStatus`.
 - The refund then follows 11.6 exactly (explicit amount, our key, `RefundApplyService`); a completed one writes the adjustment and a credit note (standalone when the payment has no invoice) and queues `REFUND_ISSUED`.
-- Nothing else changes: the payment keeps its status and its flag, the subscription does not move, and a release (11.10) stays a separate decision. A second charge for the same period never makes the first one non-refundable; both can be refunded.
+- Nothing else changes: the payment keeps its status and its flag, the subscription does not move, and a release (11.10) stays a separate decision. So `cancelSubscription: true` is refused (BILL-07c, PO decision 2026-12-01): `400` with the field `cancelSubscription`, checked right after the payment is found and BEFORE the `Idempotency-Key` is taken, the verify, any row or any audit; nothing is sent and the key stays free. The console's flagged-refund dialog never sends the field. A second charge for the same period never makes the first one non-refundable; both can be refunded.
 - There is still NO automatic refund and NO member-triggered refund or release. `AdminPaymentView.refundableRemainingPesewas` stays `0` for such a payment (the remote amount is only known after the verify); the console offers the refund for `flagged: true` payments and shows the server's answer.
 
 **Paystack accepted, applying failed (L3).** When Paystack answered the refund call but applying its answer fails here (for example a database error while issuing the credit note), the request stays `PENDING` and the answer is `202` with `refund.status PENDING`. That answer is stored with the `Idempotency-Key`, so a retry with the same key replays it and never sends a second refund. The counter `shopfi.billing.refund.unresolved` is incremented (as for an unknown outcome), and the webhook or reconciliation applies the refund later.
 
-**Paystack accepted, reading the answer failed (BILL-07b QA-L1).** When the refund was sent and the reads that build the answer (the refund and the payment's admin view) fail afterwards, the answer is still `202` with `refund.status PENDING`, built from the request itself (id, payment id, amount, reason, requester, `requestedAt`); `payment` is the admin view when it can be read, otherwise `null` (the console reloads the payment). The answer is stored with the `Idempotency-Key` like any other, so a retry never creates a second request.
+**Paystack accepted, reading the answer failed (BILL-07b QA-L1).** When the refund was sent and the reads that build the answer (the refund and the payment's admin view) fail afterwards, the answer is still `202` with `refund.status PENDING`, built from the request itself (id, payment id, amount, reason, requester, `requestedAt`); `payment` is the admin view when it can be read, otherwise `null` (the console reloads the payment). The answer is stored with the `Idempotency-Key` like any other, so a retry never creates a second request. The `PENDING` of this answer can be stale (BILL-07c, PR #87 L6): Paystack may already have answered `processed` and the refund be `COMPLETED` (or `failed` and `FAILED`) in the ledger; the console reloads the payment and its refunds after a `202` and shows the ledger. When Paystack REFUSED the refund (a `4xx`, no refund exists), a failed read is an error answer instead (`500`), not stored, so the key is free; the request row is already `FAILED`.
+
+<!-- example: refund-result-degraded response RefundResultEnvelope 202 -->
+```json
+{
+  "description": null,
+  "data": {
+    "refund": {
+      "id": 3002,
+      "paymentId": 9001,
+      "amountPesewas": 3000,
+      "status": "PENDING",
+      "reason": "Customer overcharged during onboarding",
+      "requestedBy": "admin@shopfi.test",
+      "requestedAt": "2026-12-30T10:00:00Z",
+      "completedAt": null,
+      "adjustmentId": null,
+      "creditNoteId": null,
+      "cancelledSubscription": false
+    },
+    "payment": null
+  }
+}
+```
 
 **A late `refund.processed` for a refund we hold as `FAILED` (BILL-07b QA-L2).** The webhook raises the same `STATUS_MISMATCH` finding as reconciliation (`finding_key refund-processed-after-failed:<refundKey>`, reference = the transaction, local `FAILED`); nothing moves back and the event ends `PROCESSED`.
 
@@ -8083,7 +8121,7 @@ A dedicated scheduler (`SmartLifecycle`, survives a failing round, two-key advis
 
 Refund requests that stay `PENDING` (a refund Paystack never received, one it never settles, one it processed after we released it) are resolved by the rules of 11.6.1 (BILL-06b). A local `SUCCESS` is reported `remote:absent` only when the transaction listing was read to its last page and that page brought the count to `meta.total` (BILL-06b); a listing cut at 50 pages, or an answer without `meta.total` (BILL-07b), reports nothing as absent.
 
-**Refund listings (BILL-07b).** Every reader of `GET /refund` walks the whole listing: page after page (newest first, 100 per page, at most 50 pages) until the refunds read reach `meta.total`, a short page, or the page limit. The listing is PROVEN complete only when the refunds read reach `meta.total`; an answer without `meta.total`, a short page before the total, the page limit, or a page that cannot be read after the first leaves it unproven. The `ORPHAN_REFUND` scan reports what it read on every page (a refund that matches no local request is an orphan whatever the completeness; an unreadable first page fails the run as before). The stuck-refund rules of 11.6.1 and the card verification hold refund of the billing round (5.4, 21 item 32) count an absence only from a PROVEN complete listing.
+**Refund listings (BILL-07b).** Every reader of `GET /refund` walks the whole listing: page after page (newest first, 100 per page, at most 50 pages) until the refunds read reach `meta.total`, a short page, or the page limit. The listing is PROVEN complete only when the refunds read reach `meta.total`; an answer without `meta.total`, a short page before the total, the page limit, or a page that cannot be read after the first leaves it unproven. The `ORPHAN_REFUND` scan reports what it read on every page (a refund that matches no local request is an orphan whatever the completeness; an unreadable first page fails the run as before). The stuck-refund rules of 11.6.1 and the card verification hold refund of the billing round (5.4, 21 item 32) count an absence only from a PROVEN complete listing. **Assumption (BILL-07c, PR #87 L5):** completeness counts the slots read, not unique ids. That proves every refund was seen only while Paystack's refund listing is STABLE and NEWEST FIRST by creation (a refund created during the walk pushes older ones down, so one may be read twice, never skipped) and no refund ever drops out of a `from` listing. If Paystack reordered or removed rows, a complete-looking listing could miss one. For a card verification hold, Paystack's own refusal of an over-refund (the hold is refunded in full) stays the backstop; for console refunds, a release needs 2 such listings and the hour (11.6.1).
 
 A finding is `OPEN` or `RESOLVED`; resolving needs a reason (5..500 characters) and is audited; a resolved finding is not raised again for the same reference and state. Tests on the fake: a dropped webhook is healed by reconciliation; a wrong-amount remote success becomes a finding, never an entitlement.
 
@@ -8502,7 +8540,7 @@ Performance (BILL-07 AC4): indexed queries or a daily rollup refreshed by the bi
 - **CSV.** Rows are ordered by `occurredAt`, then `kind`, then `id`; lines end with CRLF; the file name uses compact UTC instants (`billing-20261130T000000Z-20270104T000000Z.csv`); the body is streamed from a cursor.
 - **Refunds of a payment that is not `SUCCESS` (BILL-07b AC1, owner decision 2026-12-01).** A flagged payment that is not `SUCCESS` (still in flight, or released as `FAILED`, 11.10) can be refunded after a Paystack verify (11.6.1). Its money is never in `gross`, so its refund is in no figure either: not in `refunded`, net revenue, revenue by plan, the `REVENUE` series or the CSV. Only refunds of `SUCCESS` payments other than `CARD_VERIFY` count. Such a refund is still a ledger row (adjustment, credit note, audit) and is visible in the console. If the payment later becomes `SUCCESS` (a late verified success), the payment and its refund both count from then on, each in the range of its own instant.
 - **Valid instants (BILL-07b AC2).** `from` and `to` must lie between `1970-01-01T00:00:00Z` and `9999-12-31T23:59:59Z`; outside (a negative or five-digit year) is `400` with the field (`must be between 1970-01-01T00:00:00Z and 9999-12-31T23:59:59Z`), on the summary, the time series and the CSV alike.
-- **Statement timeout (BILL-07b AC4).** Each report runs in one read-only transaction under `SET LOCAL statement_timeout` (`shopfi.billing.reports.statement-timeout-ms`, env `SHOPFI_BILLING_REPORTS_STATEMENT_TIMEOUT_MS`, default 15000). A report past it is `503 REPORT_TIMEOUT` (a JSON error on every route; the CSV sends no partial file). Later option, not built: a daily rollup refreshed by the billing scheduler once the subscription history passes about 1M rows (`asAt` and the MRR series read every history row before `to`).
+- **Statement timeout (BILL-07b AC4).** Each report runs in one read-only transaction under `SET LOCAL statement_timeout` (`shopfi.billing.reports.statement-timeout-ms`, env `SHOPFI_BILLING_REPORTS_STATEMENT_TIMEOUT_MS`, default 15000). A report past it is `503 REPORT_TIMEOUT` (a JSON error on every route; the CSV sends no partial file as long as nothing of it has been sent). **Precision (BILL-07c, PR #87 L4):** PostgreSQL applies the timeout to each cursor fetch of the CSV. If it fires after the first buffer of rows went out, the response is already committed with status `200`: the download is aborted (an incomplete chunked transfer, not a clean file and not a `503`), and the client must treat a CSV without its complete transfer as failed. This is unlikely, because the `ORDER BY` sort runs before the first row is sent. Later option, not built: a daily rollup refreshed by the billing scheduler once the subscription history passes about 1M rows (`asAt` and the MRR series read every history row before `to`).
 - **Past ranges that can still move (BILL-07b AC3).** The figures of a past range are stable except in three documented cases, each of which settles once processing catches up: (1) failed payments count the CURRENT status of attempts created in the range, and the ledger allows `FAILED -> SUCCESS` (a late verified success), so such an attempt leaves `failed` of its range and its money enters `gross` of the range of its `paidAt`; (2) a trial's exit row, and so its place in `trialsEnded` / `converted`, is written when the subscription leaves `TRIALING`, which can be after `to` (the billing round has not run yet); (3) a history row is dated at its event instant, and some events are applied after that instant (a price change applied at the renewal instant, `renewalAt`), so the row can land in a range that was already reported.
 
 ## 15. Scheduled jobs (S8, M9)
@@ -8791,7 +8829,7 @@ A PDF library is added: **Apache PDFBox 3.0.x** (picked by BILL-05; Apache-2.0, 
 21. **BILL-04 (failure handling).** A failed attempt a member starts AFTER the grace ended leaves the access `READ_ONLY` and the payment `FAILED` (E6 applies to every `PAST_DUE` state; only a `GRACE` subscription gets `RETRYING`); a released charge (21 item 23) enters the failure policy of its kind (a trial conversion or renewal: E5, a retry: E6, an upgrade: the marker only, a new-subscription charge: nothing), see `UnreceivedChargeRelease`.
 22. **BILL-04 (non-retryable declines).** The verified transaction does not carry Paystack's gateway response, so a decline such as an expired or revoked card is not distinguished from any other decline: the remaining retries run (each fails fast) and the dunning mail asks for a new card. Detecting `AUTHORIZATION_REVOKED` / `CARD_EXPIRED` is a follow-up that needs the gateway response summarised by the client.
 23. **BILL-04 (no card at a renewal).** A billed subscription found without a usable authorization at its renewal enters the failure policy with no attempt (E5, no schedule, `PAYMENT_FAILED` mail) instead of being skipped silently; a card added during the grace is charged once (8.6).
-25. **BILL-06 (`PAYMENT_UNDER_REVIEW`).** The 409 for a flagged first charge is the existing code `PAYMENT_PENDING` with the extra key `reason: PAYMENT_UNDER_REVIEW` (an old client that only knows `PAYMENT_PENDING` keeps working; a new one stops polling). OWNER DECISION 2026-11-30 (Option A): there is no automatic refund-then-retry and no member-triggered release; the member side is humane, not actionable: the member gets an immediate in-app banner `PAYMENT_UNDER_REVIEW` and one e-mail (the `PAYMENT_FAILED` variant `underReview`, once per flagged payment) saying the payment is under review, no action is needed, contact support; the console release stays the ops tool and a refund that is slow or unknown stays blocked with that path. 26. **BILL-06 (release).** The audited console `release` of a payment held in flight is `POST /payments/{id}/release` (11.10), with `RELEASE_PAYMENT` in `allowedActions`; it makes no provider call, a flagged payment stays flagged and no longer blocks the member once released. 27. **BILL-06 (REACTIVATE).** E10 names the admin as a raiser, so the admin action `REACTIVATE` (the reverse of `CANCEL_AT_PERIOD_END`) is added to 7.11. 28. **BILL-06 (complimentary).** `allowedActions` of a complimentary subscription is `GRANT_COMPLIMENTARY`, `END_COMPLIMENTARY`; the granted plan and its price lock stay at the end; the end with a card is a renewal due at the end instant, the end without a card makes the end instant the billed point of the `NO_CARD` grace (7.9, 8.7). 29. **BILL-06 (manual term).** A fixed `ACTIVATE` term is stored as `next_billing_at` of a `MANUAL` subscription and ended by the billing round (E12). 30. **BILL-06 (timeline).** The console timeline reads the insert-only table `billing_subscription_transitions` (both full states and the event code, written with every transition). 31. **BILL-06 (refund answers).** A refund Paystack refuses or fails answers `200` with `refund.status FAILED`; `cancelSubscription` is applied with the request (7.10, 11.6). 32. **BILL-06 (idempotency scope).** The replay store of the console is the member store with the scope `(platform admin, endpoint)`; an answer that is an error is not stored (the key is freed).
+25. **BILL-06 (`PAYMENT_UNDER_REVIEW`).** The 409 for a flagged first charge is the existing code `PAYMENT_PENDING` with the extra key `reason: PAYMENT_UNDER_REVIEW` (an old client that only knows `PAYMENT_PENDING` keeps working; a new one stops polling). OWNER DECISION 2026-11-30 (Option A): there is no automatic refund-then-retry and no member-triggered release; the member side is humane, not actionable: the member gets an immediate in-app banner `PAYMENT_UNDER_REVIEW` and one e-mail (the `PAYMENT_FAILED` variant `underReview`, once per flagged payment) saying the payment is under review, no action is needed, contact support; the console release stays the ops tool and a refund that is slow or unknown stays blocked with that path. 26. **BILL-06 (release).** The audited console `release` of a payment held in flight is `POST /payments/{id}/release` (11.10), with `RELEASE_PAYMENT` in `allowedActions`; it makes no provider call, a flagged payment stays flagged and no longer blocks the member once released. 27. **BILL-06 (REACTIVATE).** E10 names the admin as a raiser, so the admin action `REACTIVATE` (the reverse of `CANCEL_AT_PERIOD_END`) is added to 7.11. 28. **BILL-06 (complimentary).** `allowedActions` of a complimentary subscription is `GRANT_COMPLIMENTARY`, `END_COMPLIMENTARY`; the granted plan and its price lock stay at the end; the end with a card is a renewal due at the end instant, the end without a card makes the end instant the billed point of the `NO_CARD` grace (7.9, 8.7). 29. **BILL-06 (manual term).** A fixed `ACTIVATE` term is stored as `next_billing_at` of a `MANUAL` subscription and ended by the billing round (E12). 30. **BILL-06 (timeline).** The console timeline reads the insert-only table `billing_subscription_transitions` (both full states and the event code, written with every transition). 31. **BILL-06 (refund answers).** A refund Paystack refuses or fails answers `200` with `refund.status FAILED`; `cancelSubscription` is applied with the request (7.10, 11.6), except on a FLAGGED payment that is not `SUCCESS`, where it is a `400` on the field (BILL-07c, PO decision 2026-12-01). 32. **BILL-06 (idempotency scope).** The replay store of the console is the member store with the scope `(platform admin, endpoint)`; an answer that is an error is not stored (the key is freed).
 24. **BILL-04 (alerts).** An in-flight payment that blocks a renewal raises a `STATUS_MISMATCH` finding with the key `in-flight-blocks-renewal` (once per blocking payment) and the metric `shopfi.billing.renewal.blocked`.
 
 ### 20.4 O9: tax treatment (STILL PENDING; kept: prices are tax-inclusive with an optional configurable tax line, empty until supplied)

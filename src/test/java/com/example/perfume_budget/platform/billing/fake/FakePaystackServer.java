@@ -138,6 +138,8 @@ public final class FakePaystackServer implements AutoCloseable {
      */
     private volatile Integer refundListMeta;
     private volatile Integer transactionListMeta;
+    /** BILL-07c: {@code {page, httpStatus}} of the one {@code GET /refund} page that fails, or null. */
+    private volatile int[] refundListPageFails;
     private final Map<String, Tx> byAccessCode = new ConcurrentHashMap<>();
     private final Map<String, Auth> auths = new ConcurrentHashMap<>();
     private final Map<String, Map<String, String>> customers = new ConcurrentHashMap<>();
@@ -262,6 +264,7 @@ public final class FakePaystackServer implements AutoCloseable {
         verifyReports.clear();
         refundListMeta = null;
         transactionListMeta = null;
+        refundListPageFails = null;
         byAccessCode.clear();
         auths.clear();
         customers.clear();
@@ -339,6 +342,15 @@ public final class FakePaystackServer implements AutoCloseable {
     /** Test setup (BILL-07b): the {@code meta} of {@code GET /refund} answers: {@code null} honest, {@code -1} omitted, {@code n} total inflated by n. */
     public FakePaystackServer refundListMeta(Integer lie) {
         this.refundListMeta = lie;
+        return this;
+    }
+
+    /**
+     * Test setup (BILL-07c): page {@code page} of {@code GET /refund} answers {@code httpStatus} (a Paystack error), every other page answers
+     * normally; replaces an earlier setting, {@code page 0} ends it (reset too).
+     */
+    public FakePaystackServer refundListPageFails(int page, int httpStatus) {
+        this.refundListPageFails = page <= 0 ? null : new int[]{page, httpStatus};
         return this;
     }
 
@@ -726,6 +738,11 @@ public final class FakePaystackServer implements AutoCloseable {
         Map<String, String> q = parseQuery(query);
         int perPage = Math.max(1, Math.min(100, Integer.parseInt(q.getOrDefault("perPage", "50"))));
         int page = Math.max(1, Integer.parseInt(q.getOrDefault("page", "1")));
+        int[] fails = refundListPageFails;
+        if (fails != null && fails[0] == page) {
+            send(ex, fails[1], error("refund page unavailable"));
+            return;
+        }
         Instant from = q.containsKey("from") ? Instant.parse(q.get("from")) : null;
         Instant to = q.containsKey("to") ? Instant.parse(q.get("to")) : null;
         List<ObjectNode> all = refunds.values().stream()

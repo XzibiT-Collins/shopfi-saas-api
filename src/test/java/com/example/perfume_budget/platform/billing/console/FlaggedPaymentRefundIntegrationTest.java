@@ -112,6 +112,57 @@ class FlaggedPaymentRefundIntegrationTest extends AbstractConsoleIntegrationTest
         assertThat(audit("REFUND_COMPLETED")).isEqualTo(3);
     }
 
+    /**
+     * BILL-07c AC6 (PO decision 2026-12-01, FE-04 Q1): the refund of a flagged payment never moves the subscription (11.6.1), so
+     * {@code cancelSubscription: true} is refused as body validation: 400 on that field, before any verify, any row, any audit, any state
+     * change, and before the Idempotency-Key is taken (the same key then works for the valid request). Before and after the release.
+     */
+    @Test
+    void aFlaggedRefundWithCancelSubscription_is400OnTheField_beforeAnyVerify_writesNothing_andLeavesTheKeyFree() throws Exception {
+        flaggedFirstCharge(FakeCard.WRONG_AMOUNT);
+        fake.refundsAre("processed");
+        int version = subVersion();
+        String cancelAtEnd = string("SELECT cancel_at_period_end::text FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
+        int v0 = verifies();
+        String key = idem();
+        String cancel = "{\"amountPesewas\":100,\"reason\":\"Mismatched charge refunded after Paystack check\",\"cancelSubscription\":true}";
+        MockHttpServletResponse r = cPost("/payments/" + paymentId + "/refund", cancel, key);
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(400);
+        conforms("ValidationErrorEnvelope", r);
+        assertThat(body(r).at("/data/cancelSubscription").asText()).contains("flagged");
+        assertThat(verifies()).as("no verify: refused before any provider call").isEqualTo(v0);
+        assertThat(refundCalls()).isZero();
+        assertThat(scalar("SELECT count(*) FROM master.billing_refunds WHERE payment_id = ?", paymentId)).isZero();
+        assertThat(audit("REFUND_REQUESTED")).isZero();
+        assertThat(audit("CANCELLATION_REQUESTED")).isZero();
+        assertThat(subVersion()).as("the subscription does not move").isEqualTo(version);
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND kind = 'CANCELLATION_SCHEDULED'", tenantId)).isZero();
+        assertThat(scalar("SELECT count(*) FROM master.billing_idempotency_keys WHERE idem_key = ?", key)).as("the key was never taken").isZero();
+        // the same key, now without the cancellation: a fresh request (never IDEMPOTENCY_KEY_REUSED), the refund completes, nothing moves
+        MockHttpServletResponse ok = cPost("/payments/" + paymentId + "/refund",
+                "{\"amountPesewas\":100,\"reason\":\"Mismatched charge refunded after Paystack check\",\"cancelSubscription\":false}", key);
+        assertThat(ok.getStatus()).as(ok.getContentAsString()).isEqualTo(200);
+        assertThat(body(ok).at("/data/refund/status").asText()).isEqualTo("COMPLETED");
+        assertThat(body(ok).at("/data/refund/cancelledSubscription").asBoolean()).isFalse();
+        assertThat(subVersion()).isEqualTo(version);
+        assertThat(string("SELECT cancel_at_period_end::text FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId)).isEqualTo(cancelAtEnd);
+        // released (FAILED, still flagged): still refused, still nothing sent
+        MockHttpServletResponse rel = cPost("/payments/" + paymentId + "/release", "{\"reason\":\"Checked at Paystack: wrong amount\"}", idem());
+        assertThat(rel.getStatus()).as(rel.getContentAsString()).isEqualTo(200);
+        int v1 = verifies();
+        MockHttpServletResponse after = cPost("/payments/" + paymentId + "/refund", cancel, idem());
+        assertThat(after.getStatus()).as(after.getContentAsString()).isEqualTo(400);
+        assertThat(body(after).at("/data/cancelSubscription").isTextual()).isTrue();
+        assertThat(verifies()).isEqualTo(v1);
+        assertThat(refundCalls()).as("only the valid refund was sent").isEqualTo(1);
+        assertThat(audit("CANCELLATION_REQUESTED")).isZero();
+        // an UNFLAGGED failed payment is not a flagged refund: its answer stays the 409 of 7.10, whatever cancelSubscription says
+        long failed = insertPayment("sub-t-" + tenantId + "-rn-7-1", "RENEWAL", 39900, "FAILED", 1);
+        MockHttpServletResponse plain = cPost("/payments/" + failed + "/refund", cancel, idem());
+        assertThat(plain.getStatus()).as(plain.getContentAsString()).isEqualTo(409);
+        assertThat(body(plain).at("/data/reason").asText()).isEqualTo("PAYMENT_NOT_SUCCESSFUL");
+    }
+
     @Test
     void aFlaggedPayment_thatPaystackDoesNotShowAsAGhsSuccess_isRefused_writesNothing_andSendsNoRefund() throws Exception {
         flaggedFirstCharge(FakeCard.WRONG_CURRENCY);

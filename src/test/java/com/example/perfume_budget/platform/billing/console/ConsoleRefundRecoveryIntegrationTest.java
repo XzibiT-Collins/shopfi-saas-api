@@ -229,6 +229,35 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
     }
 
     /**
+     * BILL-07c AC5 (PR #87 L6, kills Q4): Paystack REFUSED the refund (no refund exists), then reading the answer fails. That is an error
+     * answer, never the stored 202 PENDING: the key is freed and the request row is FAILED, so a retry with the same key is a new request.
+     */
+    @Test
+    void whenPaystackRefusedAndReadingTheAnswerFails_theAnswerIsAnError_theKeyIsFree_andTheRequestIsFailed() throws Exception {
+        long p = successPayment(ref(2), 39900, now.minus(Duration.ofDays(5)));
+        new TransactionTemplate(cardTxm).executeWithoutResult(s -> issuer.issueForPayment(p));
+        fake.seedTransaction(ref(2), 100, ownerEmail(), "success"); // Paystack holds only 100: a refund of 3000 is refused (4xx)
+        String key = idem();
+        MockHttpServletResponse r;
+        exec("ALTER TABLE master.billing_documents RENAME TO billing_documents_bill07b");
+        try {
+            r = cPost("/payments/" + p + "/refund", json(3000), key);
+        } finally {
+            exec("ALTER TABLE master.billing_documents_bill07b RENAME TO billing_documents");
+        }
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(500);
+        assertThat(fake.requests("POST", "/refund")).hasSize(1);
+        assertThat(string("SELECT status FROM master.billing_refunds WHERE payment_id = ?", p)).as("Paystack refused it: no refund exists").isEqualTo("FAILED");
+        assertThat(scalar("SELECT count(*) FROM master.billing_idempotency_keys WHERE idem_key = ?", key)).as("an error answer is not stored").isZero();
+        // the same key is a NEW request once the reads work (Paystack refuses it again: 200 FAILED, the amount stays free)
+        MockHttpServletResponse again = cPost("/payments/" + p + "/refund", json(3000), key);
+        assertThat(again.getStatus()).as(again.getContentAsString()).isEqualTo(200);
+        assertThat(body(again).at("/data/refund/status").asText()).isEqualTo("FAILED");
+        assertThat(fake.requests("POST", "/refund")).hasSize(2);
+        assertThat(body(again).at("/data/payment/refundableRemainingPesewas").asLong()).isEqualTo(39900);
+    }
+
+    /**
      * BILL-07b QA-L3: the stale gauge is read from the database when it is scraped, not kept from this instance's last run: another instance
      * (here: plain SQL, no reconciliation run on this one) changes what every instance reports.
      */

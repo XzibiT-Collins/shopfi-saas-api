@@ -167,6 +167,58 @@ class PaystackPlatformClientTest {
         assertThat(fake.requests("GET", "/transaction").stream().filter(r -> "perPage=1&page=1".equals(r.query()))).hasSize(1);
     }
 
+    // ------------------------------------------------------------------------------------------ the shared refund walk (BILL-07c AC2)
+
+    /** {@code n} refunds held by the fake, all inside the window of {@link #walk()}. */
+    void refundsAtPaystack(int n) {
+        fake.seedTransaction("sub-t-12-rn-1-1", 10_000_000, "owner@acme.example", "success");
+        for (int i = 0; i < n; i++) {
+            fake.createRefundAtPaystack("sub-t-12-rn-1-1", 100, "k-" + i, "processed");
+        }
+    }
+
+    PaystackModels.RefundListing walk() {
+        var r = client.listRefundsSince(BillingEnvironment.TEST, java.time.Instant.now().minus(Duration.ofDays(1)), null);
+        assertThat(r).isInstanceOf(PaystackResult.Ok.class);
+        return ((PaystackResult.Ok<PaystackModels.RefundListing>) r).value();
+    }
+
+    /** PR #87 L2 (kills Q1): a page after the first that cannot be read never proves the listing complete; page 1 unreadable is not Ok. */
+    @Test
+    void aLaterRefundPageThatCannotBeRead_leavesTheListingIncomplete_andAnUnreadableFirstPageIsNotOk() {
+        refundsAtPaystack(3);
+        client.refundListPagingForTests(1);
+        PaystackModels.RefundListing control = walk();
+        assertThat(control.complete()).as("control: every page read, total reached").isTrue();
+        assertThat(control.items()).hasSize(3);
+        fake.refundListPageFails(2, 503);
+        PaystackModels.RefundListing partial = walk();
+        assertThat(partial.complete()).as("page 2 unavailable proves nothing").isFalse();
+        assertThat(partial.items()).as("what was read is kept").hasSize(1);
+        fake.refundListPageFails(3, 400);
+        assertThat(walk().complete()).as("a refused page 3 proves nothing either").isFalse();
+        fake.refundListPageFails(1, 503);
+        assertThat(client.listRefundsSince(BillingEnvironment.TEST, java.time.Instant.now().minus(Duration.ofDays(1)), null))
+                .isInstanceOf(PaystackResult.Unavailable.class);
+    }
+
+    /** PR #87 L2 (kills Q2): the walk stops at {@code LIST_MAX_PAGES} (50) full pages and that never proves the listing complete. */
+    @Test
+    void theFiftyPageLimit_leavesTheListingIncomplete_exactlyFiftyPagesAreRead() {
+        assertThat(PaystackPlatformClient.LIST_MAX_PAGES).isEqualTo(50);
+        client.refundListPagingForTests(1);
+        refundsAtPaystack(50);
+        PaystackModels.RefundListing fifty = walk();
+        assertThat(fifty.complete()).as("50 refunds in 50 pages: the total is reached on the last page allowed").isTrue();
+        assertThat(fifty.items()).hasSize(50);
+        fake.createRefundAtPaystack("sub-t-12-rn-1-1", 100, "k-50", "processed");
+        int before = fake.requests("GET", "/refund").size();
+        PaystackModels.RefundListing capped = walk();
+        assertThat(fake.requests("GET", "/refund").size() - before).as("never a 51st page").isEqualTo(50);
+        assertThat(capped.complete()).as("51 refunds, 50 pages read: not a proof").isFalse();
+        assertThat(capped.items()).hasSize(50);
+    }
+
     // ------------------------------------------------------------------------------------------ inputs the caller cannot abuse
 
     @Test
