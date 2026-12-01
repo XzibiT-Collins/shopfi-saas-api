@@ -128,6 +128,10 @@ public final class FakePaystackServer implements AutoCloseable {
     private final Map<Long, ObjectNode> refunds = new java.util.concurrent.ConcurrentSkipListMap<>();
     /** The status the next refunds are CREATED with at Paystack: {@code pending} (default), {@code processed} or {@code failed}. */
     private volatile String refundStatus = "pending";
+    /** BILL-06b: the instant a refund is created at (the harness hands in the billing clock, so {@code GET /refund?from} is meaningful). */
+    private volatile java.util.function.Supplier<Instant> refundClock = Instant::now;
+    /** BILL-06b: what {@code verify} reports for a reference instead of the truth (status, reference, amount; null keeps the truth). */
+    private final Map<String, String[]> verifyReports = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, Tx> byAccessCode = new ConcurrentHashMap<>();
     private final Map<String, Auth> auths = new ConcurrentHashMap<>();
     private final Map<String, Map<String, String>> customers = new ConcurrentHashMap<>();
@@ -248,6 +252,8 @@ public final class FakePaystackServer implements AutoCloseable {
         byReference.clear();
         refunds.clear();
         refundStatus = "pending";
+        refundClock = Instant::now;
+        verifyReports.clear();
         byAccessCode.clear();
         auths.clear();
         customers.clear();
@@ -307,8 +313,28 @@ public final class FakePaystackServer implements AutoCloseable {
         return emit(JSON.valueToTree(envelope).toString(), options);
     }
 
+    /** Test setup (BILL-06b): refunds are created at {@code clock}'s instant from now on (reset: the wall clock). */
+    public FakePaystackServer refundClock(java.util.function.Supplier<Instant> clock) {
+        this.refundClock = clock;
+        return this;
+    }
+
+    /**
+     * Test setup (BILL-06b): {@code verify} of {@code reference} reports this status, this reference and this amount instead of the
+     * truth ({@code null} keeps the true value); the transaction itself (what a refund can take) is unchanged.
+     */
+    public FakePaystackServer verifyReports(String reference, String status, String reportedReference, Long amountPesewas) {
+        verifyReports.put(reference, new String[]{status, reportedReference, amountPesewas == null ? null : String.valueOf(amountPesewas)});
+        return this;
+    }
+
     /** Test setup: a refund that exists at Paystack (for example made from the dashboard). Returns its id. */
     public long createRefundAtPaystack(String transactionReference, long amountPesewas, String merchantNote, String status) {
+        return createRefundAtPaystack(transactionReference, amountPesewas, merchantNote, status, refundClock.get());
+    }
+
+    /** As above, created at {@code createdAt} (BILL-06b: listing windows). */
+    public long createRefundAtPaystack(String transactionReference, long amountPesewas, String merchantNote, String status, Instant createdAt) {
         Tx tx = byReference.get(transactionReference);
         if (tx == null) {
             throw new IllegalArgumentException("unknown reference");
@@ -324,7 +350,7 @@ public final class FakePaystackServer implements AutoCloseable {
         if (merchantNote != null) {
             data.put("merchant_note", merchantNote);
         }
-        data.put("createdAt", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
+        data.put("createdAt", createdAt.truncatedTo(ChronoUnit.SECONDS).toString());
         refunds.put(id, data);
         return id;
     }
@@ -479,13 +505,7 @@ public final class FakePaystackServer implements AutoCloseable {
                 send(ex, 200, ok("Refund retrieved", r.deepCopy()));
             }
         } else if (method.equals("GET") && path.equals("/refund")) {
-            var arr = JSON.createArrayNode();
-            refunds.values().forEach(r -> arr.add(r.deepCopy()));
-            ObjectNode envelope = JSON.createObjectNode();
-            envelope.put("status", true);
-            envelope.put("message", "Refunds retrieved");
-            envelope.set("data", arr);
-            send(ex, 200, envelope);
+            listRefunds(ex, query);
         } else if (method.equals("GET") && path.equals("/transaction")) {
             list(ex, query);
         } else if (method.equals("POST") && path.equals("/customer")) {
@@ -548,7 +568,20 @@ public final class FakePaystackServer implements AutoCloseable {
             send(ex, 404, error("Transaction reference not found"));
             return;
         }
-        send(ex, 200, ok("Verification successful", transactionJson(tx, true)));
+        ObjectNode d = transactionJson(tx, true);
+        String[] o = verifyReports.get(reference);
+        if (o != null) {
+            if (o[0] != null) {
+                d.put("status", o[0]);
+            }
+            if (o[1] != null) {
+                d.put("reference", o[1]);
+            }
+            if (o[2] != null) {
+                d.put("amount", Long.parseLong(o[2]));
+            }
+        }
+        send(ex, 200, ok("Verification successful", d));
     }
 
     private void charge(HttpExchange ex, JsonNode body) throws Exception {
@@ -650,9 +683,35 @@ public final class FakePaystackServer implements AutoCloseable {
         if (body.hasNonNull("merchant_note")) {
             data.put("merchant_note", body.get("merchant_note").asText());
         }
-        data.put("createdAt", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
+        data.put("createdAt", refundClock.get().truncatedTo(ChronoUnit.SECONDS).toString());
         refunds.put(data.get("id").asLong(), data.deepCopy());
         send(ex, 200, ok("Refund has been queued for processing", data));
+    }
+
+    /** {@code GET /refund} (BILL-06b): {@code from} / {@code to} on the refund's createdAt, newest first, {@code perPage} (max 100) / {@code page}, meta. */
+    private void listRefunds(HttpExchange ex, String query) throws IOException {
+        Map<String, String> q = parseQuery(query);
+        int perPage = Math.max(1, Math.min(100, Integer.parseInt(q.getOrDefault("perPage", "50"))));
+        int page = Math.max(1, Integer.parseInt(q.getOrDefault("page", "1")));
+        Instant from = q.containsKey("from") ? Instant.parse(q.get("from")) : null;
+        Instant to = q.containsKey("to") ? Instant.parse(q.get("to")) : null;
+        List<ObjectNode> all = refunds.values().stream()
+                .filter(r -> from == null || !Instant.parse(r.get("createdAt").asText()).isBefore(from))
+                .filter(r -> to == null || !Instant.parse(r.get("createdAt").asText()).isAfter(to))
+                .sorted((a, b) -> Long.compare(b.get("id").asLong(), a.get("id").asLong())).toList();
+        ArrayNode data = JSON.createArrayNode();
+        all.stream().skip((long) (page - 1) * perPage).limit(perPage).forEach(r -> data.add(r.deepCopy()));
+        ObjectNode root = JSON.createObjectNode();
+        root.put("status", true);
+        root.put("message", "Refunds retrieved");
+        root.set("data", data);
+        ObjectNode meta = root.putObject("meta");
+        meta.put("total", all.size());
+        meta.put("skipped", (page - 1) * perPage);
+        meta.put("perPage", perPage);
+        meta.put("page", page);
+        meta.put("pageCount", (all.size() + perPage - 1) / perPage);
+        send(ex, 200, root);
     }
 
     private void list(HttpExchange ex, String query) throws IOException {

@@ -10,6 +10,7 @@ import com.example.perfume_budget.platform.billing.ledger.Payment;
 import com.example.perfume_budget.platform.billing.ledger.PaymentApplyService;
 import com.example.perfume_budget.platform.billing.ledger.BillingPaymentRepository;
 import com.example.perfume_budget.platform.billing.ledger.RefundApplyService;
+import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundPage;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.TransactionPage;
@@ -193,6 +194,8 @@ public class ReconciliationService {
 
     private void compareTransactionList(BillingEnvironment env, Instant from, Instant to, long runId, int[] counts) {
         Set<String> remoteRefs = new HashSet<>();
+        boolean complete = false;
+        long read = 0;
         for (int page = 1; page <= MAX_PAGES; page++) {
             PaystackResult<TransactionPage> r = paystack.listTransactions(env, new TransactionQuery(from, null, null, PER_PAGE, page));
             if (!(r instanceof PaystackResult.Ok<TransactionPage> ok)) {
@@ -206,9 +209,14 @@ public class ReconciliationService {
                 counts[0]++;
                 compareOne(env, t, runId, counts);
             }
+            read += ok.value().items().size();
             if (ok.value().items().size() < PER_PAGE) {
+                complete = read >= ok.value().total(); // the last page; with meta, everything Paystack counts was read
                 break;
             }
+        }
+        if (!complete) {
+            return; // BILL-06b: a listing not proven complete (meta.total) never reports a local SUCCESS as absent
         }
         // local SUCCESS rows (created inside the window) that Paystack does not list: reported only, never moved backwards
         for (Payment p : payments.since(env, from)) {
@@ -328,21 +336,30 @@ public class ReconciliationService {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT status = 'PENDING' FROM master.billing_refunds WHERE id = ?", Boolean.class, refundId));
     }
 
-    /** Every refund Paystack lists from {@code from} on, by our key; null when the listing is unavailable or longer than we read. */
+    /**
+     * Every refund Paystack lists from {@code from} on, by our key, ONLY when the listing is PROVEN complete (BILL-06b M2): every page is
+     * read until the refunds read reach Paystack's {@code meta.total}. Null (an absence proves nothing) when a page is unavailable, the
+     * answer carries no {@code meta.total}, a short page comes before the total, or the total needs more than {@link #MAX_PAGES} pages.
+     */
     private Map<String, RefundResult> listRefundsSince(BillingEnvironment env, Instant from) {
         Map<String, RefundResult> byKey = new java.util.HashMap<>();
+        long read = 0;
         for (int page = 1; page <= MAX_PAGES; page++) {
-            PaystackResult<List<RefundResult>> r = paystack.listRefunds(env, from, null, PER_PAGE, page);
-            if (!(r instanceof PaystackResult.Ok<List<RefundResult>> ok)) {
+            PaystackResult<RefundPage> r = paystack.listRefundPage(env, from, null, PER_PAGE, page);
+            if (!(r instanceof PaystackResult.Ok<RefundPage> ok) || ok.value().total() < 0) {
                 return null;
             }
-            for (RefundResult x : ok.value()) {
+            for (RefundResult x : ok.value().items()) {
                 if (x.merchantNote() != null) {
                     byKey.put(x.merchantNote(), x);
                 }
             }
-            if (ok.value().size() < PER_PAGE) {
+            read += ok.value().items().size();
+            if (read >= ok.value().total()) {
                 return byKey;
+            }
+            if (ok.value().items().size() < PER_PAGE) {
+                return null; // fewer refunds than Paystack says it holds: not a proof
             }
         }
         return null; // more refunds than we read: an absence would prove nothing

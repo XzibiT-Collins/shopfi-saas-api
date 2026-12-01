@@ -127,6 +127,48 @@ class FlaggedPaymentRefundIntegrationTest extends AbstractConsoleIntegrationTest
         assertThat(audit("REFUND_REQUESTED")).isZero();
     }
 
+    /** BILL-06b M1 (kills Q1, Q2, Q3): only a verified {@code success} of the SAME reference with an amount above 0 opens the refund. */
+    @Test
+    void aVerifyThatIsNotASuccessOfThisReferenceWithAnAmount_isRefused_writesNothing_andSendsNoRefund() throws Exception {
+        flaggedFirstCharge(FakeCard.WRONG_AMOUNT);
+        fake.refundsAre("processed"); // the fake WOULD refund the transaction: only our gate stops it
+        String[][] reports = {{"abandoned", null, null}, {"reversed", null, null}, {"pending", null, null}, {"failed", null, null},
+                {"success", tc + "-other", null}, {"success", null, "0"}};
+        for (String[] rep : reports) {
+            fake.verifyReports(tc, rep[0], rep[1], rep[2] == null ? null : Long.parseLong(rep[2]));
+            int v0 = verifies();
+            MockHttpServletResponse r = refund(paymentId, 100, idem());
+            String what = String.join("/", java.util.Arrays.stream(rep).map(String::valueOf).toList());
+            assertThat(r.getStatus()).as(what + " " + r.getContentAsString()).isEqualTo(409);
+            assertThat(body(r).at("/data/code").asText()).as(what).isEqualTo("REFUND_NOT_ALLOWED");
+            assertThat(body(r).at("/data/reason").asText()).as(what).isEqualTo("PAYMENT_NOT_SUCCESSFUL");
+            assertThat(verifies()).as(what + ": verified afresh").isEqualTo(v0 + 1);
+        }
+        assertThat(refundCalls()).as("no POST /refund for any of them").isZero();
+        assertThat(scalar("SELECT count(*) FROM master.billing_refunds WHERE payment_id = ?", paymentId)).isZero();
+        assertThat(audit("REFUND_REQUESTED")).isZero();
+    }
+
+    /** BILL-06b M1 (kills Q8): Paystack took LESS than we expected: the cap is what Paystack took, never the local amount. */
+    @Test
+    void aRemoteAmountBelowTheLocalAmount_capsTheRefundAtTheRemoteAmount() throws Exception {
+        flaggedFirstCharge(FakeCard.WRONG_AMOUNT);
+        fake.refundsAre("processed");
+        fake.verifyReports(tc, "success", null, 10000L); // local 14900
+        MockHttpServletResponse over = refund(paymentId, 10001, idem());
+        assertThat(over.getStatus()).as(over.getContentAsString()).isEqualTo(409);
+        assertThat(body(over).at("/data/code").asText()).isEqualTo("REFUND_EXCEEDS_REMAINING");
+        assertThat(body(over).at("/data/remainingPesewas").asLong()).isEqualTo(10000);
+        assertThat(refundCalls()).isZero();
+        MockHttpServletResponse all = refund(paymentId, 10000, idem());
+        assertThat(all.getStatus()).as(all.getContentAsString()).isEqualTo(200);
+        assertThat(String.valueOf(lastAudit("REFUND_REQUESTED").get("after"))).contains("\"amountPesewas\": 10000").contains("\"localAmountPesewas\": 14900");
+        MockHttpServletResponse more = refund(paymentId, 1, idem());
+        assertThat(body(more).at("/data/code").asText()).as(more.getContentAsString()).isEqualTo("REFUND_NOT_ALLOWED");
+        assertThat(body(more).at("/data/reason").asText()).as("nothing left of what Paystack took").isEqualTo("NOTHING_REFUNDABLE");
+        assertThat(refundCalls()).isEqualTo(1);
+    }
+
     @Test
     void anOutageDuringTheVerify_is503_writesNothing_freesTheKey_andAnUnflaggedFailedPaymentIsNeverVerified() throws Exception {
         flaggedFirstCharge(FakeCard.WRONG_AMOUNT);

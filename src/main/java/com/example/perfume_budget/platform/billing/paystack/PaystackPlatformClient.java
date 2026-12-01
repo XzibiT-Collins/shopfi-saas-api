@@ -8,6 +8,7 @@ import com.example.perfume_budget.platform.billing.paystack.PaystackModels.Initi
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.InitializeResult;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundCommand;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundResult;
+import com.example.perfume_budget.platform.billing.paystack.PaystackModels.RefundPage;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.Transaction;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.TransactionPage;
 import com.example.perfume_budget.platform.billing.paystack.PaystackModels.TransactionQuery;
@@ -216,6 +217,30 @@ public class PaystackPlatformClient {
 
     /** {@code GET /refund}: one page of refunds created in the window (reconciliation, ORPHAN_REFUND). */
     public PaystackResult<List<RefundResult>> listRefunds(BillingEnvironment env, Instant from, Instant to, int perPage, int page) {
+        PaystackResult<RefundPage> r = listRefundPage(env, from, to, perPage, page);
+        if (r instanceof PaystackResult.Ok<RefundPage> ok) {
+            return new PaystackResult.Ok<>(ok.value().items());
+        }
+        if (r instanceof PaystackResult.Rejected<RefundPage> x) {
+            return new PaystackResult.Rejected<>(x.httpStatus());
+        }
+        if (r instanceof PaystackResult.Unavailable<RefundPage> x) {
+            return new PaystackResult.Unavailable<>(x.reason());
+        }
+        if (r instanceof PaystackResult.KeyRejected<RefundPage>) {
+            return new PaystackResult.KeyRejected<>();
+        }
+        if (r instanceof PaystackResult.NotConfigured<RefundPage>) {
+            return new PaystackResult.NotConfigured<>();
+        }
+        return new PaystackResult.UnknownOutcome<>();
+    }
+
+    /**
+     * {@code GET /refund} with Paystack's {@code meta}: the page and {@code meta.total} (-1 when absent), so a caller can PROVE it read
+     * the whole listing before it treats a refund as absent (BILL-06b M2).
+     */
+    public PaystackResult<RefundPage> listRefundPage(BillingEnvironment env, Instant from, Instant to, int perPage, int page) {
         List<String> params = new ArrayList<>();
         params.add("perPage=" + Math.min(Math.max(perPage, 1), 100));
         params.add("page=" + Math.max(page, 1));
@@ -233,7 +258,8 @@ public class PaystackPlatformClient {
                     items.add(r);
                 }
             }
-            return items;
+            JsonNode meta = root.path("meta");
+            return new RefundPage(items, meta.path("page").asInt(Math.max(page, 1)), meta.hasNonNull("total") ? meta.get("total").asLong() : -1);
         }, false);
     }
 

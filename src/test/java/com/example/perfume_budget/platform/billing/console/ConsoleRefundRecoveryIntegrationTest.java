@@ -61,6 +61,10 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         recon.execute(recon.start(BillingEnvironment.TEST, false, "MANUAL"));
     }
 
+    static String query(com.example.perfume_budget.platform.billing.fake.RecordedRequest q) {
+        return q.query() == null ? "" : java.net.URLDecoder.decode(q.query(), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     String refundStatus(long id) {
         return string("SELECT status FROM master.billing_refunds WHERE id = ?", id);
     }
@@ -168,6 +172,52 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(20)));
         assertThat(refundStatus(refundId)).isEqualTo("FAILED");
         assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(2);
+    }
+
+    /**
+     * BILL-06b M2 (kills Q5): the listing must be READ TO THE END before an absence counts. A refund Paystack holds that sits on page 2,
+     * behind 100 newer refunds, is never counted absent and never released.
+     */
+    @Test
+    void aRefundPaystackHoldsOnPageTwo_isNeverCountedAbsent_norReleased() throws Exception {
+        long p = refundable(1, 39900);
+        fake.refundsAre("pending");
+        MockHttpServletResponse r = cPost("/payments/" + p + "/refund", json(3000), idem());
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(202);
+        long refundId = body(r).at("/data/refund/id").asLong();
+        fake.seedTransaction(ref(2), 10_000_000, ownerEmail(), "success");
+        for (int i = 0; i < 100; i++) {
+            fake.createRefundAtPaystack(ref(2), 100, null, "processed", now.plusSeconds(60 + i)); // newer: they fill page 1
+        }
+        reconcileAt(now.plus(Duration.ofHours(2)));
+        reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(20)));
+        assertThat(fake.requests("GET", "/refund").stream().anyMatch(q -> query(q).contains("page=2"))).as("page 2 was read").isTrue();
+        assertThat(refundStatus(refundId)).as("Paystack holds it (page 2): never released").isEqualTo("PENDING");
+        assertThat(audit("REFUND_UNCONFIRMED")).isZero();
+    }
+
+    /**
+     * BILL-06b M2 (kills Q4): the listing starts before the OLDEST stuck request, so a refund Paystack received later than an older stuck
+     * one is still found; the older one, which Paystack never received, is released.
+     */
+    @Test
+    void theListingStartsBeforeTheOldestStuckRequest_aLaterRefundPaystackHoldsIsFound_theOlderUnreceivedOneIsReleased() throws Exception {
+        long p = refundable(1, 39900);
+        fake.outage(503, "down");
+        MockHttpServletResponse lost = cPost("/payments/" + p + "/refund", json(2000), idem());
+        fake.outage(0);
+        long lostId = body(lost).at("/data/refund/id").asLong();
+        billingClock.moveTo(now.plus(Duration.ofMinutes(5)));
+        fake.refundsAre("pending");
+        MockHttpServletResponse held = cPost("/payments/" + p + "/refund", json(3000), idem());
+        assertThat(held.getStatus()).as(held.getContentAsString()).isEqualTo(202);
+        long heldId = body(held).at("/data/refund/id").asLong();
+        reconcileAt(now.plus(Duration.ofHours(2)));
+        reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(20)));
+        assertThat(refundStatus(lostId)).as("never received: released").isEqualTo("FAILED");
+        assertThat(refundStatus(heldId)).as("received 5 minutes later: found, never released").isEqualTo("PENDING");
+        assertThat(fake.requests("GET", "/refund").stream().anyMatch(q -> query(q).contains("from=2027-03-15T09:50:00Z")))
+                .as("the listing starts 10 minutes before the oldest stuck request").isTrue();
     }
 
     @Test
