@@ -270,6 +270,10 @@ public class ReconciliationService {
     // ------------------------------------------------------------------------------------------ refunds
 
     private record StuckRefund(long id, String key, Instant createdAt, long tenantId, String tenantSlug, String reference, long amount) {
+        @Override
+        public String toString() {
+            return "StuckRefund[id=" + id + "]";
+        }
     }
 
     /**
