@@ -133,6 +133,21 @@ class ReportsGoldenIntegrationTest extends AbstractReportsIntegrationTest {
         payment(9401, 106, "quin", "LIVE", "sub-l-106-rn-0-2", "RETRY", 1, "FAILED", 14900, null, "2026-12-21T10:00:00Z", null, "2026-12-20T10:00:00Z");
         payment(9402, 106, "quin", "LIVE", "sub-l-106-rn-1-1", "RENEWAL", 1, "SUCCESS", 14900, "2026-12-22T10:00:00Z", null, null, "2027-01-20T10:00:00Z");
         assertThat(get("/summary?" + Q).at("/trialConversion/converted").asLong()).isEqualTo(3);
+        // a successful RETRY of a LATER period is not the trial's first period: quin stays unconverted
+        payment(9403, 106, "quin", "LIVE", "sub-l-106-rn-1-2", "RETRY", 1, "SUCCESS", 14900, "2027-01-21T10:00:00Z", null, null, "2027-01-20T10:00:00Z");
+        assertThat(get("/summary?" + Q).at("/trialConversion/converted").asLong()).isEqualTo(3);
+    }
+
+    @Test
+    void manualSubscriptions_areNotBillingCancellations() throws Exception {
+        // a subscription an admin moved to MANUAL keeps its LIVE environment: still not a billing cancellation
+        var olu = state(108, 2, M, AC, PaymentStatus.NONE, BillingMode.MANUAL, false, "LIVE", null, null);
+        var oluEnded = state(108, 2, M, LifecycleStatus.CANCELED, PaymentStatus.NONE, BillingMode.MANUAL, false, "LIVE", null, null);
+        hist(olu, olu, BillingEventType.CANCEL_REQUESTED, "2026-12-22T10:00:00Z");
+        hist(olu, oluEnded, BillingEventType.BRIDGE_CANCELED, "2026-12-23T10:00:00Z");
+        JsonNode s = get("/summary?" + Q);
+        assertThat(s.at("/cancellations/scheduled").asLong()).isEqualTo(2);
+        assertThat(s.at("/cancellations/effective").asLong()).isEqualTo(1);
     }
 
     @Test

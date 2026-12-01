@@ -66,8 +66,11 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
         bad("/summary?from=2027-01-01T00:00:00Z&to=2026-12-01T00:00:00Z", "to");
         bad("/summary?from=2026-12-01T00:00:00Z&to=2026-12-01T00:00:00Z", "to");
         bad("/summary?from=2024-12-01T00:00:00Z&to=2026-12-02T00:00:00Z", "to");
-        bad("/summary?" + R + "&environment=PROD", "environment");
-        bad("/summary?" + R + "&environment=live", "environment");
+        String noEnv = "from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z";
+        bad("/summary?" + noEnv + "&environment=PROD", "environment");
+        bad("/summary?" + noEnv + "&environment=live", "environment");
+        bad("/summary?" + noEnv + "&environment=Test", "environment");
+        bad("/summary?" + noEnv + "&interval=monthly", "interval");
         bad("/summary?" + R + "&planId=abc", "planId");
         bad("/summary?" + R + "&planId=0", "planId");
         bad("/summary?" + R + "&interval=WEEKLY", "interval");
