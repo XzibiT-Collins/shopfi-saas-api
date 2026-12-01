@@ -52,7 +52,7 @@ public class PlatformBillingReportsController {
                                                                             @RequestParam(required = false) String environment,
                                                                             @RequestParam(required = false) String planId,
                                                                             @RequestParam(required = false) String interval) {
-        ReportQuery q = query(from, to, environment, planId, interval, Map.of());
+        ReportQuery q = query(from, to, environment, planId, interval, ReportsService.seriesErrors(metric, granularity));
         return noStore(CustomApiResponse.success(reports.timeseries(q, metric, granularity)));
     }
 

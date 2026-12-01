@@ -36,14 +36,17 @@ public class SubscriptionStateService {
     private final SubscriptionHistoryWriter history;
     private final ApplicationEventPublisher events;
     private final com.example.perfume_budget.platform.billing.settings.BillingHealthService health;
+    private final com.example.perfume_budget.platform.billing.BillingClock clock;
     @PersistenceContext
     private EntityManager em;
 
     public SubscriptionStateService(SubscriptionRepository repository, JdbcTemplate jdbc, BillingAuditService audit,
                                     SubscriptionHistoryWriter history,
                                     ApplicationEventPublisher events,
-                                    com.example.perfume_budget.platform.billing.settings.BillingHealthService health) {
+                                    com.example.perfume_budget.platform.billing.settings.BillingHealthService health,
+                                    com.example.perfume_budget.platform.billing.BillingClock clock) {
         this.health = health;
+        this.clock = clock;
         this.repository = repository;
         this.jdbc = jdbc;
         this.audit = audit;
@@ -68,7 +71,7 @@ public class SubscriptionStateService {
         if (!broken.isEmpty()) {
             throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
         }
-        return persist(before, next, event.type(), event.now(), actor, reference, reason, auditAction(event.type()));
+        return persist(before, next, event.type(), actor, reference, reason, auditAction(event.type()), event.now());
     }
 
     /** As {@link #submit} with the audit action of the CALLER's flow (for example {@code PLAN_CHANGE_APPLIED} for a scheduled change). */
@@ -80,7 +83,7 @@ public class SubscriptionStateService {
         if (!broken.isEmpty()) {
             throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
         }
-        return persist(before, next, event.type(), event.now(), actor, reference, reason, auditAction);
+        return persist(before, next, event.type(), actor, reference, reason, auditAction, event.now());
     }
 
     /**
@@ -115,7 +118,7 @@ public class SubscriptionStateService {
         }
         SubState next = SubscriptionTransitions.trialStarted(tenantId, event);
         repository.insert(next);
-        return persist(null, next, BillingEventType.TRIAL_STARTED, event.now(), actor, null, null, "SUBSCRIPTION_CREATED");
+        return persist(null, next, BillingEventType.TRIAL_STARTED, actor, null, null, "SUBSCRIPTION_CREATED", event.now());
     }
 
     /**
@@ -147,7 +150,7 @@ public class SubscriptionStateService {
         if (trialEndsAt != null && type != BillingEventType.BRIDGE_TRIAL_SET && !Objects.equals(trialEndsAt, cur.trialEndsAt())) {
             cur = cur.withDates(cur.periodStart(), cur.periodEnd(), trialEndsAt, cur.graceEndsAt(), cur.nextBillingAt());
         }
-        return persist(before, cur, type == null ? BillingEventType.PLAN_CHANGED : type, now, actor, null, reason, "MANUAL_STATUS_BRIDGE");
+        return persist(before, cur, type == null ? BillingEventType.PLAN_CHANGED : type, actor, null, reason, "MANUAL_STATUS_BRIDGE", now);
     }
 
     /**
@@ -165,7 +168,7 @@ public class SubscriptionStateService {
         }
         SubState next = before.withDates(before.periodStart(), before.periodEnd(), set.get(0).toInstant(), before.graceEndsAt(),
                 before.nextBillingAt());
-        persist(before, next, BillingEventType.TRIAL_EXTENDED, Instant.now(), BillingActor.SYSTEM, null, "trial clock started", "TRIAL_STARTED");
+        persist(before, next, BillingEventType.TRIAL_EXTENDED, BillingActor.SYSTEM, null, "trial clock started", "TRIAL_STARTED", clock.now());
     }
 
     /** The five billing keys of the platform tenant summary for a page of tenants (one query); tenants without a row are absent. */
@@ -220,8 +223,8 @@ public class SubscriptionStateService {
         return s;
     }
 
-    private Applied persist(SubState before, SubState next, BillingEventType type, Instant at, BillingActor actor, String reference,
-                            String reason, String action) {
+    private Applied persist(SubState before, SubState next, BillingEventType type, BillingActor actor, String reference,
+                            String reason, String action, Instant at) {
         boolean changed = before == null || !comparable(before).equals(comparable(next));
         if (!changed) {
             return new Applied(before, before, false);
@@ -234,7 +237,7 @@ public class SubscriptionStateService {
         }
         SubState saved = withVersion(next, version);
         project(saved);
-        history.record(before, saved, type, at);
+        history.record(before, saved, type, at == null ? clock.now() : at);
         Map<String, Object> b = before == null ? null : diff(before, next, true);
         Map<String, Object> a = diff(before, next, false);
         String slug = jdbc.queryForObject("SELECT slug FROM master.tenants WHERE id = ?", String.class, next.tenantId());

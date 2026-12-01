@@ -61,11 +61,17 @@ public class SubscriptionHistoryWriter {
         }
         boolean zeroLengthTrial = type == BillingEventType.TRIAL_STARTED && before == null && after.trialEndsAt() != null
                 && !after.trialEndsAt().isAfter(at);
+        // "as at T" telescopes (each row subtracts the state the previous row of the tenant added), so a tenant's rows must be in
+        // time order: an event dated before the tenant's last row (a renewal applied at its due instant after a later change, a
+        // clock step back) is recorded at that last row's instant. The caller holds the subscription row lock, so this is serial.
+        Timestamp last = jdbc.queryForObject("SELECT max(occurred_at) FROM master.billing_subscription_history WHERE tenant_id = ?",
+                Timestamp.class, after.tenantId());
+        Instant occurredAt = last != null && last.toInstant().isAfter(at) ? last.toInstant() : at;
         jdbc.update("INSERT INTO master.billing_subscription_history (tenant_id, occurred_at, event_type, environment, plan_id, "
                         + "billing_interval, lifecycle_status, billing_mode, complimentary, payment_status, locked_price_pesewas, trial_ends_at, "
                         + "trial_zero_length, mrr_pesewas, risk_pesewas, prev_lifecycle_status, prev_environment, prev_plan_id, prev_interval, "
                         + "prev_trial_ends_at, prev_mrr_pesewas, prev_risk_pesewas) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                after.tenantId(), Timestamp.from(at), type.name(), after.environment(), after.planId(), after.interval().name(),
+                after.tenantId(), Timestamp.from(occurredAt), type.name(), after.environment(), after.planId(), after.interval().name(),
                 after.lifecycle().name(), after.mode().name(), after.complimentary(), after.payment().name(), after.lockedPricePesewas(),
                 ts(after.trialEndsAt()), zeroLengthTrial, mrrOf(after), riskOf(after),
                 before == null ? null : before.lifecycle().name(), before == null ? null : before.environment(),

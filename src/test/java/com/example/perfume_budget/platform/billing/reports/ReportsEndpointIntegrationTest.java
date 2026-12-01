@@ -73,9 +73,12 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
         bad("/timeseries?metric=MRR&granularity=hour&" + R, "granularity");
         bad("/timeseries?metric=BOGUS&granularity=day&" + R, "metric");
         bad("/export.csv?from=x&to=y", "from");
-        // point bounds: 93 days of day buckets, 105 weeks, 25 months
+        // point bounds inside a valid 24-month range: 93 day buckets, 105 week buckets (unaligned ends), 25 month buckets
         bad("/timeseries?metric=MRR&granularity=day&from=2026-01-01T00:00:00Z&to=2026-04-04T00:00:00Z", "granularity");
-        bad("/timeseries?metric=MRR&granularity=week&from=2025-01-06T00:00:00Z&to=2027-01-04T00:00:00Z", "granularity");
+        bad("/timeseries?metric=MRR&granularity=week&from=2025-01-12T00:00:00Z&to=2027-01-11T00:00:00Z", "granularity");
+        bad("/timeseries?metric=MRR&granularity=month&from=2025-01-15T00:00:00Z&to=2027-01-15T00:00:00Z", "granularity");
+        // exactly 104 aligned weeks passes
+        assertThat(asAdmin(get(BASE + "/timeseries?metric=MRR&granularity=week&from=2025-01-06T00:00:00Z&to=2027-01-04T00:00:00Z"), null).getStatus()).isEqualTo(200);
         // exactly at the bounds passes
         assertThat(asAdmin(get(BASE + "/timeseries?metric=MRR&granularity=day&from=2026-01-01T00:00:00Z&to=2026-04-03T00:00:00Z"), null).getStatus()).isEqualTo(200);
         assertThat(asAdmin(get(BASE + "/timeseries?metric=MRR&granularity=month&from=2025-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null).getStatus()).isEqualTo(200);
@@ -86,6 +89,12 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
     void multipleErrorsAreOneFieldMap() throws Exception {
         var r = asAdmin(get(BASE + "/summary?environment=X&interval=Y"), null);
         assertThat(body(r).get("data").size()).isEqualTo(4);
+        // the contract's 400 example: a range error and a granularity error in the same map
+        var t = asAdmin(get(BASE + "/timeseries?metric=MRR&granularity=hour&from=2024-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null);
+        assertThat(t.getStatus()).isEqualTo(400);
+        assertThat(body(t).get("data").get("to").asText()).isEqualTo("range must not exceed 24 months");
+        assertThat(body(t).get("data").get("granularity").asText()).isEqualTo("must be one of day, week, month");
+        assertThat(body(t).get("data").size()).isEqualTo(2);
     }
 
     @Test

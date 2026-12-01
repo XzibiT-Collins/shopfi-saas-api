@@ -7,7 +7,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Instant;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -78,11 +77,8 @@ class ReportsPerformanceIntegrationTest extends AbstractReportsIntegrationTest {
         String firstPlan = String.join("\n", jdbc.queryForList("EXPLAIN SELECT 1 FROM master.billing_payments o WHERE o.tenant_id = 100001 AND o.environment = 'LIVE' "
                 + "AND o.status = 'SUCCESS' AND o.purpose <> 'CARD_VERIFY' AND o.paid_at < '2026-02-01'", String.class));
         assertThat(firstPlan).contains("idx_bpay_rep_first");
-    }
 
-    @Test
-    void exportStreamsALargeRange() {
-        generate();
+        // the export of a month of this ledger streams (generated once: 500k rows are not inserted twice)
         long[] n = {0};
         service.exportCsv(new ReportQuery(Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-02-01T00:00:00Z"), BillingEnvironment.LIVE, null, null),
                 new java.io.OutputStream() {
@@ -95,7 +91,4 @@ class ReportsPerformanceIntegrationTest extends AbstractReportsIntegrationTest {
                 });
         assertThat(n[0]).isGreaterThan(10000);
     }
-
-    @SuppressWarnings("unused")
-    private static final List<String> UNUSED = List.of();
 }

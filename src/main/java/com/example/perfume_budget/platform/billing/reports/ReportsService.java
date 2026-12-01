@@ -77,15 +77,21 @@ public class ReportsService {
 
     public static final List<String> METRICS = List.of("MRR", "REVENUE", "NEW", "CANCELLED", "FAILED", "CONVERSION");
 
-    public ReportViews.Series timeseries(ReportQuery q, String metric, String granularity) {
+    /** The field errors of {@code metric} and {@code granularity}, reported in ONE map with the range errors (billing.md 14.5). */
+    public static Map<String, String> seriesErrors(String metric, String granularity) {
         Map<String, String> errors = new LinkedHashMap<>();
         if (metric == null || !METRICS.contains(metric)) {
             errors.put("metric", "must be one of " + String.join(", ", METRICS));
         }
-        ReportBuckets g = ReportBuckets.parse(granularity);
-        if (g == null) {
+        if (ReportBuckets.parse(granularity) == null) {
             errors.put("granularity", "must be one of day, week, month");
         }
+        return errors;
+    }
+
+    public ReportViews.Series timeseries(ReportQuery q, String metric, String granularity) {
+        Map<String, String> errors = seriesErrors(metric, granularity);
+        ReportBuckets g = ReportBuckets.parse(granularity);
         if (!errors.isEmpty()) {
             throw new PlanValidationException(errors);
         }
