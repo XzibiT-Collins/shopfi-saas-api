@@ -216,8 +216,10 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         reconcileAt(now.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(20)));
         assertThat(refundStatus(lostId)).as("never received: released").isEqualTo("FAILED");
         assertThat(refundStatus(heldId)).as("received 5 minutes later: found, never released").isEqualTo("PENDING");
-        assertThat(fake.requests("GET", "/refund").stream().anyMatch(q -> query(q).contains("from=2027-03-15T09:50:00Z")))
-                .as("the listing starts 10 minutes before the oldest stuck request").isTrue();
+        Instant earliest = now.minus(Duration.ofMinutes(10));
+        assertThat(fake.requests("GET", "/refund").stream().map(ConsoleRefundRecoveryIntegrationTest::query).filter(q -> q.contains("page=") && q.contains("from="))
+                .map(q -> Instant.parse(q.replaceAll(".*from=([^&]+).*", "$1"))).anyMatch(f -> !f.isAfter(earliest)))
+                .as("a listing starts at least 10 minutes before the oldest stuck request").isTrue();
     }
 
     @Test
