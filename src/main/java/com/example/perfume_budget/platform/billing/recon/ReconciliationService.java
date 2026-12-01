@@ -360,7 +360,8 @@ public class ReconciliationService {
         Long late = jdbc.queryForObject("SELECT count(*) FROM master.billing_audit_log WHERE action = 'REFUND_UNCONFIRMED' AND reference = ? "
                 + "AND (after_state->>'refundId')::bigint = ? AND (after_state->>'at')::timestamptz > ?", Long.class, r.reference(), r.id(),
                 java.sql.Timestamp.from(windowEnd));
-        if (!windowEnd.isBefore(now) || answers == null || answers < REFUND_MIN_ABSENT_ANSWERS || late == null || late < 1) {
+        // an answer is stamped with now, so "one answer after the window" also means the window is over
+        if (answers == null || answers < REFUND_MIN_ABSENT_ANSWERS || late == null || late < 1) {
             return false;
         }
         jdbc.update("UPDATE master.billing_refunds SET status = 'FAILED', completed_at = ? WHERE id = ? AND status = 'PENDING'",
