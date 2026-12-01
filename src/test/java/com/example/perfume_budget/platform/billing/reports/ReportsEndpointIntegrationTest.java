@@ -15,17 +15,20 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 /** Authorization of the three report routes, validation and bounds (billing.md 14.1), and the writer of the history. */
 class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
 
     @Autowired SubscriptionStateService stateService;
 
+    private static MockHttpServletRequestBuilder req(String url) {
+        return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url);
+    }
+
     static final String R = "from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z&environment=LIVE";
 
     private List<MockHttpServletRequestBuilder> routes() {
-        return List.of(get(BASE + "/summary?" + R), get(BASE + "/timeseries?metric=MRR&granularity=day&" + R), get(BASE + "/export.csv?" + R));
+        return List.of(req(BASE + "/summary?" + R), req(BASE + "/timeseries?metric=MRR&granularity=day&" + R), req(BASE + "/export.csv?" + R));
     }
 
     @Test
@@ -49,7 +52,7 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
     }
 
     private void bad(String path, String field) throws Exception {
-        var r = asAdmin(get(BASE + path), null);
+        var r = asAdmin(req(BASE + path), null);
         assertThat(r.getStatus()).as(path).isEqualTo(400);
         assertThat(body(r).get("description").asText()).isEqualTo("Validation failed");
         assertThat(body(r).get("data").has(field)).as(path + " " + r.getContentAsString()).isTrue();
@@ -78,19 +81,19 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
         bad("/timeseries?metric=MRR&granularity=week&from=2025-01-12T00:00:00Z&to=2027-01-11T00:00:00Z", "granularity");
         bad("/timeseries?metric=MRR&granularity=month&from=2025-01-15T00:00:00Z&to=2027-01-15T00:00:00Z", "granularity");
         // exactly 104 aligned weeks passes
-        assertThat(asAdmin(get(BASE + "/timeseries?metric=MRR&granularity=week&from=2025-01-06T00:00:00Z&to=2027-01-04T00:00:00Z"), null).getStatus()).isEqualTo(200);
+        assertThat(asAdmin(req(BASE + "/timeseries?metric=MRR&granularity=week&from=2025-01-06T00:00:00Z&to=2027-01-04T00:00:00Z"), null).getStatus()).isEqualTo(200);
         // exactly at the bounds passes
-        assertThat(asAdmin(get(BASE + "/timeseries?metric=MRR&granularity=day&from=2026-01-01T00:00:00Z&to=2026-04-03T00:00:00Z"), null).getStatus()).isEqualTo(200);
-        assertThat(asAdmin(get(BASE + "/timeseries?metric=MRR&granularity=month&from=2025-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null).getStatus()).isEqualTo(200);
-        assertThat(asAdmin(get(BASE + "/summary?from=2025-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null).getStatus()).isEqualTo(200);
+        assertThat(asAdmin(req(BASE + "/timeseries?metric=MRR&granularity=day&from=2026-01-01T00:00:00Z&to=2026-04-03T00:00:00Z"), null).getStatus()).isEqualTo(200);
+        assertThat(asAdmin(req(BASE + "/timeseries?metric=MRR&granularity=month&from=2025-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null).getStatus()).isEqualTo(200);
+        assertThat(asAdmin(req(BASE + "/summary?from=2025-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null).getStatus()).isEqualTo(200);
     }
 
     @Test
     void multipleErrorsAreOneFieldMap() throws Exception {
-        var r = asAdmin(get(BASE + "/summary?environment=X&interval=Y"), null);
+        var r = asAdmin(req(BASE + "/summary?environment=X&interval=Y"), null);
         assertThat(body(r).get("data").size()).isEqualTo(4);
         // the contract's 400 example: a range error and a granularity error in the same map
-        var t = asAdmin(get(BASE + "/timeseries?metric=MRR&granularity=hour&from=2024-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null);
+        var t = asAdmin(req(BASE + "/timeseries?metric=MRR&granularity=hour&from=2024-01-01T00:00:00Z&to=2027-01-01T00:00:00Z"), null);
         assertThat(t.getStatus()).isEqualTo(400);
         assertThat(body(t).get("data").get("to").asText()).isEqualTo("range must not exceed 24 months");
         assertThat(body(t).get("data").get("granularity").asText()).isEqualTo("must be one of day, week, month");
@@ -117,7 +120,7 @@ class ReportsEndpointIntegrationTest extends AbstractReportsIntegrationTest {
         payment(3, 1, "@x,\"y\"", "LIVE", "sub-l-1-c", "RENEWAL", 1, "SUCCESS", 700, "2026-12-07T00:00:00Z", null, null);
         payment(4, 1, "+1", "LIVE", "sub-l-1-d", "RENEWAL", 1, "SUCCESS", 800, "2026-12-07T01:00:00Z", null, null);
         refund(1, 1, 1, "LIVE", 100, "COMPLETED", "2026-12-08T00:00:00Z");
-        String csv = asAdmin(get(BASE + "/export.csv?" + R), null).getContentAsString();
+        String csv = asAdmin(req(BASE + "/export.csv?" + R), null).getContentAsString();
         assertThat(csv).contains("PAYMENT,1,sub-l-1-a,'=cmd|' /C calc'!A0,STARTER,RENEWAL,500,GHS,2026-12-05T00:00:00Z");
         assertThat(csv).contains("PAYMENT,2,sub-l-1-b,'-1+1,STARTER,RENEWAL,600,");
         assertThat(csv).contains("PAYMENT,3,sub-l-1-c,\"'@x,\"\"y\"\"\",STARTER,RENEWAL,700,");
