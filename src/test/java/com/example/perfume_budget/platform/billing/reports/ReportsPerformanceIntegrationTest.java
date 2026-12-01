@@ -73,7 +73,16 @@ class ReportsPerformanceIntegrationTest extends AbstractReportsIntegrationTest {
         long filteredMs = bestOf3(() -> service.summary(quarter));
         long seriesMs = bestOf3(() -> service.timeseries(quarter, "REVENUE", "week"));
         long mrrMs = bestOf3(() -> service.timeseries(quarter, "MRR", "day"));
-        System.out.println("BILL07-PERF summary=" + summaryMs + "ms filtered=" + filteredMs + "ms revenueSeries=" + seriesMs + "ms mrrSeries=" + mrrMs + "ms");
+        // the widest allowed range: 24 months over the whole generated ledger, and its monthly series
+        ReportQuery all = new ReportQuery(Instant.parse("2025-01-01T00:00:00Z"), Instant.parse("2027-01-01T00:00:00Z"), BillingEnvironment.LIVE, null, null);
+        long fullMs = bestOf3(() -> service.summary(all));
+        long fullSeriesMs = bestOf3(() -> service.timeseries(all, "REVENUE", "month"));
+        long fullMrrMs = bestOf3(() -> service.timeseries(all, "MRR", "month"));
+        System.out.println("BILL07-PERF summary=" + summaryMs + "ms filtered=" + filteredMs + "ms revenueSeries=" + seriesMs + "ms mrrSeries=" + mrrMs
+                + "ms summary24m=" + fullMs + "ms revenueSeries24m=" + fullSeriesMs + "ms mrrSeries24m=" + fullMrrMs + "ms");
+        assertThat(fullMs).isLessThanOrEqualTo(300);
+        assertThat(fullSeriesMs).isLessThanOrEqualTo(300);
+        assertThat(fullMrrMs).isLessThanOrEqualTo(300);
         assertThat(summaryMs).isLessThanOrEqualTo(300);
         assertThat(filteredMs).isLessThanOrEqualTo(300);
         assertThat(seriesMs).isLessThanOrEqualTo(300);
