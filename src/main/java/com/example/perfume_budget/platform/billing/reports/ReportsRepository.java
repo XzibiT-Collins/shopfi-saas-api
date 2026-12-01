@@ -126,9 +126,10 @@ public class ReportsRepository {
 
     public List<PlanMoney> grossByPlan(ReportQuery q) {
         Where w = payment(q);
-        return jdbc.query("SELECT coalesce(p.plan_code, 'UNKNOWN'), coalesce(p.plan_name, 'Unknown'), min(pl.sort_order), sum(p.amount_pesewas), sum(p.fees_pesewas)::bigint "
-                + "FROM master.billing_payments p LEFT JOIN master.plans pl ON pl.id = p.plan_id WHERE " + SUCCESS
-                + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql + " GROUP BY 1, 2",
+        return jdbc.query("SELECT g.code, g.name, pl.sort_order, g.amount, g.fees FROM (SELECT coalesce(p.plan_code, 'UNKNOWN') AS code, "
+                + "coalesce(p.plan_name, 'Unknown') AS name, min(p.plan_id) AS plan_id, sum(p.amount_pesewas) AS amount, sum(p.fees_pesewas)::bigint AS fees "
+                + "FROM master.billing_payments p WHERE " + SUCCESS + " AND p.paid_at >= ? AND p.paid_at < ? AND " + w.sql + " GROUP BY 1, 2) g "
+                + "LEFT JOIN master.plans pl ON pl.id = g.plan_id",
                 (rs, i) -> new PlanMoney(rs.getString(1), rs.getString(2), (Integer) rs.getObject(3), rs.getLong(4), rs.getObject(5) == null ? null : rs.getLong(5)),
                 args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
     }
@@ -242,14 +243,16 @@ public class ReportsRepository {
             + "AND z.trial_zero_length AND z.trial_ends_at = h.prev_trial_ends_at)";
     /**
      * Converted: the first billed period of the trial was paid. Every first charge (the trial-end charge, a retry of it after a decline,
-     * the NO_CARD charge) bills the period that starts AT the trial end, so the match is on {@code period_start}, not on the clock.
+     * the NO_CARD charge) bills the period that starts AT the trial end, so the match is on {@code period_start}, not on the clock. A
+     * LEFT JOIN on the distinct paid first periods (a hash join over the conversions) instead of one correlated probe per trial.
      */
-    private static final String CONVERTED = "EXISTS (SELECT 1 FROM master.billing_payments c WHERE c.tenant_id = h.tenant_id AND c.environment = h.prev_environment "
-            + "AND c.status = 'SUCCESS' AND c.purpose IN ('TRIAL_CONVERSION', 'RETRY') AND c.period_start = h.prev_trial_ends_at)";
+    private static final String CONVERSIONS = " LEFT JOIN (SELECT DISTINCT c.tenant_id, c.environment, c.period_start FROM master.billing_payments c "
+            + "WHERE c.status = 'SUCCESS' AND c.purpose IN ('TRIAL_CONVERSION', 'RETRY')) cv "
+            + "ON cv.tenant_id = h.tenant_id AND cv.environment = h.prev_environment AND cv.period_start = h.prev_trial_ends_at ";
 
     public Trials trials(ReportQuery q) {
         Where w = historyPrev(q);
-        return jdbc.query("SELECT count(*), coalesce(sum(CASE WHEN " + CONVERTED + " THEN 1 ELSE 0 END), 0) FROM master.billing_subscription_history h WHERE "
+        return jdbc.query("SELECT count(*), count(cv.tenant_id) FROM master.billing_subscription_history h" + CONVERSIONS + "WHERE "
                 + TRIAL_BASE + " AND " + w.sql, rs -> {
             rs.next();
             return new Trials(rs.getLong(1), rs.getLong(2));
@@ -317,8 +320,8 @@ public class ReportsRepository {
     public Map<LocalDateTime, long[]> trialsByBucket(ReportQuery q, ReportBuckets g) {
         Where w = historyPrev(q);
         Map<LocalDateTime, long[]> out = new LinkedHashMap<>();
-        jdbc.query("SELECT " + bucket(g, "h.prev_trial_ends_at") + ", count(*), coalesce(sum(CASE WHEN " + CONVERTED + " THEN 1 ELSE 0 END), 0) "
-                + "FROM master.billing_subscription_history h WHERE " + TRIAL_BASE + " AND " + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 2),
+        jdbc.query("SELECT " + bucket(g, "h.prev_trial_ends_at") + ", count(*), count(cv.tenant_id) "
+                + "FROM master.billing_subscription_history h" + CONVERSIONS + "WHERE " + TRIAL_BASE + " AND " + w.sql + " GROUP BY 1", (RowCallbackHandler) rs -> fill(out, rs, 2),
                 args(new Object[]{ts(q.from()), ts(q.to())}, w.args.toArray()));
         return out;
     }
