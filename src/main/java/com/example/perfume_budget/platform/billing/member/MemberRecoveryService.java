@@ -247,8 +247,9 @@ public class MemberRecoveryService {
             case SUCCEEDED:
                 return new SubscribeResult("APPLIED", view, summaries.full(tenantId));
             case FAILED:
-            case MISMATCH:
                 throw BillingErrors.firstPaymentFailed(view == null ? Map.of() : view);
+            case MISMATCH: // verified but flagged (11.6.1): under review, released by ops only; the summary shows PAYMENT_UNDER_REVIEW
+                return new SubscribeResult("PAYMENT_PENDING", view, summaries.full(tenantId));
             default:
                 return new SubscribeResult("PAYMENT_PENDING", view, summaries.full(tenantId));
         }

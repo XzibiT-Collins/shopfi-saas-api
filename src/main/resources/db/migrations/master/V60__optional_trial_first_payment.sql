@@ -45,3 +45,8 @@ UPDATE billing_settings
 SET email_enabled = (email_enabled - 'TRIAL_NOT_GRANTED')
         || jsonb_build_object('FIRST_PAYMENT_REQUIRED', COALESCE((email_enabled ->> 'TRIAL_NOT_GRANTED')::boolean, TRUE))
 WHERE id = 1;
+
+-- ------------------------------------------------------------------------------------------------ plans
+-- AC1 (plans.md 7): trialDays 0 is valid on every plan, the default for signup included; the default must still be active.
+ALTER TABLE plans DROP CONSTRAINT ck_plans_default_signup;
+ALTER TABLE plans ADD CONSTRAINT ck_plans_default_signup CHECK (NOT is_default_for_signup OR active);
