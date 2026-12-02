@@ -440,7 +440,8 @@
         "canUpdateCard",
         "canRetryPayment",
         "canSubscribe",
-        "canMakeFirstPayment"
+        "canMakeFirstPayment",
+        "lockReason"
       ],
       "properties": {
         "canChangePlan": {
@@ -463,8 +464,27 @@
         },
         "canMakeFirstPayment": {
           "type": "boolean"
+        },
+        "lockReason": {
+          "description": "PLAN-08c (billing.md 7.13.2): why a store AWAITING_PAYMENT is locked; null for every other store.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LockReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
+    },
+    "LockReason": {
+      "type": "string",
+      "enum": [
+        "PAYMENT_REQUIRED",
+        "ACTIVATION_REQUIRED",
+        "PAYMENTS_UNAVAILABLE"
+      ]
     },
     "NextBilling": {
       "type": "object",

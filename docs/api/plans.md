@@ -109,7 +109,7 @@ meets a `kind` it does not know must drop the row (and log), not render it.
 | `annualMonthlyEquivalentPesewas` | integer | **derived**, read-only (3.2) | yes | ignored |
 | `annualSavingPesewas` | integer | **derived**, read-only (3.2) | yes | ignored |
 | `currency` | `"GHS"` | constant | yes | ignored |
-| `trialDays` | integer | 0..365; 0 = no trial, valid on every plan including the default sign-up plan (PLAN-07a). With billing on, a signup on a plan without a trial is created locked and opens at its first payment ([billing.md](billing.md) section 7.13) | yes | yes |
+| `trialDays` | integer | 0..365; 0 = no trial, valid on every plan including the default sign-up plan (PLAN-07a). A signup on a plan without a trial (and a price above 0) is created locked: with the card step it opens at its first payment; without it (billing off, PLAN-08c) it waits for the platform admin to activate it, never read-only ([billing.md](billing.md) section 7.13) | yes | yes |
 | `transactionFeeBps` | integer | 0..1,000 (at most 10%, Security L6); display-only until PLAN-06 collects it. A change applies from the next billing cycle, like a price change (15) | yes | yes |
 | `isPublic` | boolean | listed on the public pricing page (when also `active`) | yes | yes |
 | `isDefaultForSignup` | boolean | exactly one plan is the default; every new tenant gets it (O1). Rules in section 7 | yes | yes |
@@ -1713,7 +1713,7 @@ never a parameter, so only the caller's own tenant is ever returned. Anonymous, 
 
 The frontend computes "N days left" from `trialEndsAt` (display only) and shows the read-only banner from `readOnly`.
 
-**PLAN-07a:** a store created without a free trial and not paid yet (billing `AWAITING_PAYMENT`, access `LOCKED`, [billing.md](billing.md) section 7.13) reads `status` `PAST_DUE` and `readOnly` `false` here; this route stays callable while the store is locked (every other admin route of its staff answers `402 FIRST_PAYMENT_REQUIRED`). The admin shell takes the lock from the billing summary banner `FIRST_PAYMENT_REQUIRED` (or a `402` with that code), never from `readOnly`.
+**PLAN-07a:** a store created without a free trial and not paid yet (billing `AWAITING_PAYMENT`, access `LOCKED`, [billing.md](billing.md) section 7.13) reads `status` `PAST_DUE` and `readOnly` `false` here; this route stays callable while the store is locked (every other admin route of its staff answers `402 FIRST_PAYMENT_REQUIRED`). The admin shell takes the lock from the billing summary banner `FIRST_PAYMENT_REQUIRED` (or a `402` with that code), never from `readOnly`; the summary's `actions.lockReason` (PLAN-08c) says which lock screen to show. This holds in every billing mode: an unpaid store is never read-only and never fully open.
 
 <!-- example: subscription-trialing response SubscriptionEnvelope 200 -->
 ```json
