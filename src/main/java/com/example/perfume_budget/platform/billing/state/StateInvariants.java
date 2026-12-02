@@ -39,9 +39,9 @@ public final class StateInvariants {
             v.add("7: AWAITING_PAYMENT if and only if LOCKED");
         }
         if (s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT && (s.payment() == PaymentStatus.CURRENT
-                || s.payment() == PaymentStatus.RETRYING || s.complimentary() || s.mode() != BillingMode.PAYSTACK
+                || s.payment() == PaymentStatus.RETRYING || s.complimentary() || (s.mode() != BillingMode.PAYSTACK && s.payment() != PaymentStatus.NONE)
                 || s.nextBillingAt() != null || s.graceEndsAt() != null)) {
-            v.add("7: AWAITING_PAYMENT implies payment NONE, PENDING or FAILED, PAYSTACK, not complimentary, no billing date, no grace");
+            v.add("7: AWAITING_PAYMENT implies payment NONE, PENDING or FAILED (NONE when MANUAL), not complimentary, no billing date, no grace");
         }
         return v;
     }

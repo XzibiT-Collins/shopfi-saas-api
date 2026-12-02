@@ -163,7 +163,8 @@ public class SubscriptionStateService {
     public Applied applyBridge(long tenantId, long planId, SubscriptionStatus targetStatus, Instant trialEndsAt, Instant now,
                                BillingActor actor, String reason) {
         SubState before = lockOrCreateManual(tenantId);
-        if (before.mode() == BillingMode.PAYSTACK && (before.lifecycle().live() || before.lifecycle() == LifecycleStatus.AWAITING_PAYMENT)) {
+        // a store awaiting its first payment is opened by the billing console only (ACTIVATE / GRANT_COMPLIMENTARY), whatever its mode
+        if ((before.mode() == BillingMode.PAYSTACK && before.lifecycle().live()) || before.lifecycle() == LifecycleStatus.AWAITING_PAYMENT) {
             throw com.example.perfume_budget.platform.billing.BillingErrors.billingManaged();
         }
         SubState cur = before;
@@ -193,7 +194,13 @@ public class SubscriptionStateService {
      */
     @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
     public void startTrialIfUnset(long tenantId) {
+        if (repository.lock(tenantId).isEmpty() && startAwaitingActivationIfNoTrial(tenantId)) {
+            return;
+        }
         SubState before = lockOrCreateManual(tenantId);
+        if (before.lifecycle() == LifecycleStatus.AWAITING_PAYMENT) {
+            return; // reprovisioned while awaiting: the store stays locked, no trial clock (PLAN-08c)
+        }
         List<java.sql.Timestamp> set = jdbc.query("UPDATE master.tenants t SET trial_ends_at = now() + make_interval(days => p.trial_days) "
                 + "FROM master.plans p WHERE t.id = ? AND p.id = t.plan_id AND t.trial_ends_at IS NULL RETURNING t.trial_ends_at",
                 (rs, i) -> rs.getTimestamp(1), tenantId);
@@ -203,6 +210,28 @@ public class SubscriptionStateService {
         SubState next = before.withDates(before.periodStart(), before.periodEnd(), set.get(0).toInstant(), before.graceEndsAt(),
                 before.nextBillingAt());
         persist(before, next, BillingEventType.TRIAL_EXTENDED, BillingActor.SYSTEM, null, "trial clock started", "TRIAL_STARTED", clock.now());
+    }
+
+    /**
+     * PLAN-08c (owner decision 2026-12-02, billing.md 7.13.1): a store provisioned WITHOUT the card step (billing off, or the step
+     * does not apply) whose plan has no free trial and is not free is an unpaid store: never read-only, never full access, it is
+     * created AWAITING_PAYMENT / LOCKED as a MANUAL row (E21 without an environment, lockReason ACTIVATION_REQUIRED) and only the
+     * platform admin opens it (ACTIVATE or GRANT_COMPLIMENTARY). Only for the first provisioning (no subscription row and no trial
+     * clock yet). A plan with a trial, or a free plan, keeps the pre-billing trial rule.
+     *
+     * @return true when the store was created locked
+     */
+    private boolean startAwaitingActivationIfNoTrial(long tenantId) {
+        List<Object[]> rows = jdbc.query("SELECT t.plan_id, p.trial_days, p.monthly_price_pesewas FROM master.tenants t "
+                + "JOIN master.plans p ON p.id = t.plan_id WHERE t.id = ? AND t.trial_ends_at IS NULL",
+                (rs, i) -> new Object[] {rs.getLong(1), rs.getInt(2), rs.getLong(3)}, tenantId);
+        if (rows.isEmpty() || (int) rows.get(0)[1] > 0 || (long) rows.get(0)[2] <= 0) {
+            return false;
+        }
+        BillingEvent e = BillingEvent.of(BillingEventType.AWAITING_PAYMENT_STARTED, clock.now())
+                .withPlan((long) rows.get(0)[0], BillingInterval.MONTHLY).withLockedPrice((long) rows.get(0)[2]);
+        startAwaitingPayment(tenantId, e, BillingActor.SYSTEM);
+        return true;
     }
 
     /** The five billing keys of the platform tenant summary for a page of tenants (one query); tenants without a row are absent. */

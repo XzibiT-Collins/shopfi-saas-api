@@ -1,5 +1,6 @@
 package com.example.perfume_budget.platform.billing.lock;
 
+import com.example.perfume_budget.security.cors.RequestPaths;
 import com.example.perfume_budget.tenancy.TenantContext;
 import com.example.perfume_budget.tenancy.TenantIdentity;
 import com.example.perfume_budget.tenancy.TenantScope;
@@ -18,7 +19,8 @@ import org.springframework.web.servlet.HandlerInterceptor;
  * PLAN-07a (billing.md 7.13.2): the server-side "awaiting first payment" lock. Runs for every handler AFTER the security filter
  * chain (tenant resolution 400/404/423, authentication 401 and the URL role rules 403 come first) and BEFORE the controller, so no
  * service of a locked store runs for its staff: a request of an ADMIN or FRONT_DESK of a store whose access is LOCKED is answered
- * {@code 402 FIRST_PAYMENT_REQUIRED} unless {@link StoreLockPaths} exempts it. Customers and anonymous callers (the storefront) are
+ * {@code 402 FIRST_PAYMENT_REQUIRED} unless {@link StoreLockPaths} exempts it (whatever the billing mode or the health of our
+ * Paystack keys: an unpaid store is always locked, PLAN-08c). Customers and anonymous callers (the storefront) are
  * never affected; platform-scope requests never carry a tenant. The tenant is TenantContext's only.
  */
 @Component
@@ -42,12 +44,9 @@ public class StoreLockInterceptor implements HandlerInterceptor {
         if (!staff(SecurityContextHolder.getContext().getAuthentication())) {
             return true;
         }
-        String path = request.getRequestURI();
-        String ctx = request.getContextPath();
-        if (path != null && ctx != null && !ctx.isEmpty() && path.startsWith(ctx)) {
-            path = path.substring(ctx.length());
-        }
-        if (StoreLockPaths.exempt(request.getMethod(), path)) {
+        // the decoded path within the application (percent-decoded, ';' content, duplicate slashes and dot segments removed): the
+        // path the router resolves, never the raw URI (RequestPaths; PLAN-07a review L1)
+        if (StoreLockPaths.exempt(request.getMethod(), RequestPaths.decoded(request))) {
             return true;
         }
         if (lock.enforcedForCurrentTenant()) {

@@ -211,6 +211,9 @@ public class MemberRecoveryService {
             if (sub == null || sub.lifecycle() != LifecycleStatus.AWAITING_PAYMENT) {
                 throw BillingErrors.changeNotAllowed("NOTHING_DUE");
             }
+            if (sub.mode() != BillingMode.PAYSTACK) { // PLAN-08c: created without the card step: only the platform admin opens it
+                throw BillingErrors.changeNotAllowed("NOTHING_DUE");
+            }
             BillingEnvironment env = sub.environment() != null ? BillingEnvironment.valueOf(sub.environment()) : cfg.activeEnvironment();
             Optional<Long> inFlight = payments.inFlightId(tenantId);
             if (inFlight.isPresent()) {
@@ -224,6 +227,9 @@ public class MemberRecoveryService {
                 throw BillingErrors.changeNotAllowed("NOTHING_DUE");
             }
             long amount = TrialEndService.withTax(price, cfg);
+            if (amount > ChangeMath.MAX_CHARGE_PESEWAS) { // the same cap as subscribe (PLAN-07a review L2)
+                throw BillingErrors.changeNotAllowed("PLAN_NOT_PURCHASABLE");
+            }
             int[] ref = payments.nextSubscribeReference(tenantId, env);
             String reference = BillingReferences.charge(env, tenantId, "sb", ref[0], ref[1]);
             Instant now = clock.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);

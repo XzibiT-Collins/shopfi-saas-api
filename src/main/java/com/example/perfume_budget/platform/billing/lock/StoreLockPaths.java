@@ -14,8 +14,9 @@ import java.util.Set;
  *   <li>the anonymous storefront reads (exactly the {@code permitAll} tenant routes of {@code SecurityConfig}): a staff cookie sent
  *       while browsing the shop never turns a public read into a 402. The storefront behaves like a read-only store (no new work).</li>
  * </ul>
- * Paths are compared without the context path and without a query string, exactly (no normalisation beyond what
- * {@code CanonicalPathGuardFilter} already enforces: a non-canonical path never reaches a handler).
+ * The caller passes the DECODED path within the application ({@code RequestPaths.decoded}: percent-decoded, without the context
+ * path, the query string, {@code ;} content, duplicate slashes and dot segments), the same path the router resolves, so an encoded
+ * path can never be exempt as one route and routed to another. Comparison here is exact.
  */
 public final class StoreLockPaths {
 

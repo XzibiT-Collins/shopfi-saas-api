@@ -224,7 +224,7 @@ public final class SubscriptionTransitions {
             case AWAITING_PAYMENT_STARTED: // E21: only as the first state of a new row (awaitingPaymentStarted)
                 throw illegal(t, from);
             case FIRST_PAYMENT_STARTED: // E22: the member's first-payment charge is about to be sent (never by a job)
-                require(l == LifecycleStatus.AWAITING_PAYMENT && from.payment() != PaymentStatus.PENDING, t, from);
+                require(l == LifecycleStatus.AWAITING_PAYMENT && from.payment() != PaymentStatus.PENDING && from.mode() == BillingMode.PAYSTACK, t, from);
                 return from.with(l, PaymentStatus.PENDING, AccessState.LOCKED);
             case FIRST_PAYMENT_FAILED: // E23: declined (or released by ops): still LOCKED, no grace, no retry schedule
                 require(l == LifecycleStatus.AWAITING_PAYMENT && from.payment() == PaymentStatus.PENDING, t, from);
@@ -273,15 +273,17 @@ public final class SubscriptionTransitions {
 
     /**
      * E21 (PLAN-07a, billing.md 7.13): the first state of a store created WITHOUT a free trial (the plan has 0 trial days, or
-     * oneTrialPerCard withheld it): AWAITING_PAYMENT, payment NONE, access LOCKED, PAYSTACK, no trial end, no billing date (no job
-     * ever charges it; only the member's first payment does), the plan's price locked at this moment.
+     * oneTrialPerCard withheld it): AWAITING_PAYMENT, payment NONE, access LOCKED, no trial end, no billing date (no job ever charges
+     * it; only the member's first payment does), the plan's price locked at this moment. With an environment (the card step ran) the
+     * row is PAYSTACK; without one (PLAN-08c: billing off or no card step) it is MANUAL and only the platform admin opens it.
      */
     public static SubState awaitingPaymentStarted(long tenantId, BillingEvent e) {
         if (e.type() != BillingEventType.AWAITING_PAYMENT_STARTED || e.planId() == null || e.lockedPricePesewas() == null) {
             throw new IllegalBillingTransitionException(e.type(), null);
         }
         return new SubState(tenantId, e.planId(), e.interval() == null ? BillingInterval.MONTHLY : e.interval(), LifecycleStatus.AWAITING_PAYMENT,
-                false, false, null, PaymentStatus.NONE, AccessState.LOCKED, BillingMode.PAYSTACK, false, null, e.environment(),
+                false, false, null, PaymentStatus.NONE, AccessState.LOCKED, e.environment() == null ? BillingMode.MANUAL : BillingMode.PAYSTACK, false,
+                null, e.environment(),
                 null, null, null, e.lockedPricePesewas(), null, null, null, 0, null, null, null, null, null, List.of(), 0);
     }
 
