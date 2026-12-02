@@ -108,6 +108,32 @@ class AwaitingPaymentConsoleIntegrationTest extends AbstractConsoleIntegrationTe
         assertThat(subscriptionField("access_state")).isEqualTo("LOCKED");
     }
 
+    /** PLAN-08c AC1: a MANUAL store awaiting activation (billing off at signup) is opened by ACTIVATE or by GRANT_COMPLIMENTARY. */
+    @Test
+    void aManualStoreAwaitingActivation_isOpenedByActivate_orByComplimentary() throws Exception {
+        for (String action : List.of("ACTIVATE", "GRANT_COMPLIMENTARY")) {
+            exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
+            exec("INSERT INTO master.tenant_subscriptions (tenant_id, plan_id, billing_interval, lifecycle_status, payment_status, access_state, "
+                    + "billing_mode, locked_price_pesewas) VALUES (?, ?, 'MONTHLY', 'AWAITING_PAYMENT', 'NONE', 'LOCKED', 'MANUAL', 39900)", tenantId, GROWTH);
+            exec("UPDATE master.tenants SET plan_id = ?, subscription_status = 'PAST_DUE', access_state = 'LOCKED', billing_managed = FALSE WHERE id = ?",
+                    GROWTH, tenantId);
+            assertThat(slugs(list("search=billawaitc&size=100&status=AWAITING_PAYMENT"))).containsExactly(slug);
+            assertThat(allowed()).containsExactly("ACTIVATE", "CANCEL_NOW", "GRANT_COMPLIMENTARY");
+            MockHttpServletResponse r = action.equals("ACTIVATE") ? act(action, null)
+                    : cPost("/subscriptions/" + slug + "/complimentary", "{\"planId\":" + GROWTH + ",\"until\":null,\"reason\":\"Opened by ops\","
+                            + "\"expectedVersion\":" + subVersion() + "}", idem());
+            assertThat(r.getStatus()).as(action + " " + r.getContentAsString()).isEqualTo(200);
+            assertThat(subscriptionField("access_state")).as(action).isEqualTo("FULL");
+            assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("FULL");
+            assertThat(subscriptionField("lifecycle_status")).isNotEqualTo("AWAITING_PAYMENT");
+        }
+        // the DB: a MANUAL row awaiting activation has payment NONE (no charge can ever have run, V61)
+        exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> exec("INSERT INTO master.tenant_subscriptions (tenant_id, plan_id, lifecycle_status, "
+                + "payment_status, access_state, billing_mode) VALUES (?, ?, 'AWAITING_PAYMENT', 'FAILED', 'LOCKED', 'MANUAL')", tenantId, GROWTH))
+                .hasMessageContaining("ck_tsub_inv7_awaiting");
+    }
+
     @Test
     void activate_opensALockedStoreWithoutPayment() throws Exception {
         putAwaiting("NONE");

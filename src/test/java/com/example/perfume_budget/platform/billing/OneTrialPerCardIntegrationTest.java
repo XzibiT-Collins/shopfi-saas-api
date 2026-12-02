@@ -115,6 +115,68 @@ class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'FIRST_PAYMENT_REQUIRED' AND tenant_id = ?", t)).isZero();
     }
 
+    /**
+     * PLAN-08c AC1 (owner decision 2026-12-02): billing OFF, or the card step not applying (keys not verified), and a default plan
+     * without a trial: the unpaid store is created LOCKED (E21 without an environment: a MANUAL row awaiting activation), never the
+     * read-only manual store of the pre-billing rule; nothing is ever charged; no e-mail (billing is not running).
+     */
+    @Test
+    void withoutTheCardStep_aDefaultPlanWithoutATrial_createsALockedStoreAwaitingActivation_neverReadOnly() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0 WHERE is_default_for_signup");
+        publicPlanCache.evict();
+        setting("billingEnabled", false);
+        Signup off = newSignup();
+        assertThat(signupAndVerify(off).has("cardSetupToken")).as("billing off: no card step").isFalse();
+        awaitActive(off.slug());
+        setting("billingEnabled", true);
+        assertThat(putCredentials("test", TEST_PK, TEST_SK).getStatus()).isEqualTo(200); // UNVERIFIED: the step does not apply
+        Signup unverified = newSignup();
+        assertThat(signupAndVerify(unverified).has("cardSetupToken")).isFalse();
+        awaitActive(unverified.slug());
+        for (Signup s : java.util.List.of(off, unverified)) {
+            long t = tenantIdOf(s.slug());
+            assertThat(sub(t, "lifecycle_status")).as(s.slug()).isEqualTo("AWAITING_PAYMENT");
+            assertThat(sub(t, "access_state")).isEqualTo("LOCKED");
+            assertThat(sub(t, "billing_mode")).isEqualTo("MANUAL");
+            assertThat(sub(t, "payment_status")).isEqualTo("NONE");
+            assertThat(sub(t, "environment")).isNull();
+            assertThat(sub(t, "trial_ends_at")).isNull();
+            assertThat(sub(t, "next_billing_at")).isNull();
+            assertThat(sub(t, "locked_price_pesewas")).isEqualTo(String.valueOf(scalar("SELECT monthly_price_pesewas FROM master.plans WHERE is_default_for_signup")));
+            assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", t)).isEqualTo("LOCKED");
+            assertThat(string("SELECT subscription_status FROM master.tenants WHERE id = ?", t)).as("the projection of E21 (R10)").isEqualTo("PAST_DUE");
+            assertThat(string("SELECT trial_ends_at::text FROM master.tenants WHERE id = ?", t)).as("no trial clock: never read-only").isNull();
+            assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ? AND event = 'AWAITING_PAYMENT_STARTED'", t)).isEqualTo(1);
+            assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ?", t)).isZero();
+        }
+        assertThat(verifyCredentials("test").getStatus()).isEqualTo(200);
+        round.runOnce(billingClock.now().plus(java.time.Duration.ofDays(40)));
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE purpose <> 'CARD_VERIFY'")).isZero();
+        assertThat(sub(tenantIdOf(off.slug()), "lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
+    }
+
+    /** PLAN-08c: a plan WITH a trial, or a free plan, keeps the pre-billing trial rule without the card step (nothing is unpaid). */
+    @Test
+    void withoutTheCardStep_aPlanWithATrial_keepsThePreBillingTrialRule() throws Exception {
+        setting("billingEnabled", false);
+        Signup s = newSignup();
+        signupAndVerify(s);
+        awaitActive(s.slug());
+        long t = tenantIdOf(s.slug());
+        assertThat(sub(t, "lifecycle_status")).isEqualTo("TRIALING");
+        assertThat(sub(t, "billing_mode")).isEqualTo("MANUAL");
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", t)).isEqualTo("FULL");
+        // a free plan without a trial has nothing to pay: never an unpaid (locked) store
+        exec("UPDATE master.plans SET trial_days = 0, monthly_price_pesewas = 0 WHERE is_default_for_signup");
+        publicPlanCache.evict();
+        Signup free = newSignup();
+        signupAndVerify(free);
+        awaitActive(free.slug());
+        long f = tenantIdOf(free.slug());
+        assertThat(sub(f, "lifecycle_status")).isNotEqualTo("AWAITING_PAYMENT");
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", f)).isNotEqualTo("LOCKED");
+    }
+
     @Test
     void theSameCardOnAnotherTenant_getsNoTrial_butTheCardIsAccepted() throws Exception {
         Signup a = newSignup();

@@ -69,6 +69,62 @@ class StoreLockPathsTest {
         assertThat(StoreLockInterceptor.staff(null)).isFalse();
     }
 
+    /**
+     * PLAN-07a review L1: the interceptor matches the DECODED path the router resolves (RequestPaths.decoded), never the raw URI: an
+     * encoded slash can never make the admin catalog look like a storefront product page, and an encoded exempt route stays exempt.
+     */
+    @Test
+    void theInterceptor_matchesTheDecodedPath_notTheRawUri() throws Exception {
+        StoreLockInterceptor interceptor = new StoreLockInterceptor(new StoreLock(() -> com.example.perfume_budget.entitlement.AccessState.LOCKED, null));
+        Object handler = new org.springframework.web.method.HandlerMethod(new Object(), Object.class.getMethod("toString"));
+        com.example.perfume_budget.tenancy.TenantContext.set(com.example.perfume_budget.tenancy.TenantIdentity.tenant(7L, "acme", "tenant_acme"));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("a", "x", AuthorityUtils.createAuthorityList("ROLE_ADMIN")));
+        try {
+            for (String raw : List.of("/api/v1/product/admin%2Flisting", "/api/v1/product/admin%2flisting", "/api/v1/product/x/../admin/listing")) {
+                var req = new org.springframework.mock.web.MockHttpServletRequest("GET", raw);
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> interceptor.preHandle(req, new org.springframework.mock.web.MockHttpServletResponse(), handler))
+                        .as(raw).isInstanceOf(com.example.perfume_budget.exception.ApiCodeException.class);
+            }
+            var encodedExempt = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/v1/admin/%62illing/summary");
+            assertThat(interceptor.preHandle(encodedExempt, new org.springframework.mock.web.MockHttpServletResponse(), handler)).isTrue();
+            var withContext = new org.springframework.mock.web.MockHttpServletRequest("GET", "/shop/api/v1/admin/billing/summary");
+            withContext.setContextPath("/shop");
+            assertThat(interceptor.preHandle(withContext, new org.springframework.mock.web.MockHttpServletResponse(), handler)).isTrue();
+            var storefront = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/v1/product/some-slug");
+            assertThat(interceptor.preHandle(storefront, new org.springframework.mock.web.MockHttpServletResponse(), handler)).isTrue();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            com.example.perfume_budget.tenancy.TenantContext.clear();
+        }
+    }
+
+    /** PLAN-08c: the reason of an unpaid store under every billing mode; null for every other state. */
+    @Test
+    void theLockReason_perBillingModeAndMode() {
+        var awaiting = com.example.perfume_budget.platform.billing.state.SubState.of(
+                com.example.perfume_budget.platform.billing.state.LifecycleStatus.AWAITING_PAYMENT,
+                com.example.perfume_budget.platform.billing.state.PaymentStatus.NONE, com.example.perfume_budget.entitlement.AccessState.LOCKED,
+                com.example.perfume_budget.platform.billing.state.BillingMode.PAYSTACK, false, false, false);
+        var manual = com.example.perfume_budget.platform.billing.state.SubState.of(
+                com.example.perfume_budget.platform.billing.state.LifecycleStatus.AWAITING_PAYMENT,
+                com.example.perfume_budget.platform.billing.state.PaymentStatus.NONE, com.example.perfume_budget.entitlement.AccessState.LOCKED,
+                com.example.perfume_budget.platform.billing.state.BillingMode.MANUAL, false, false, false);
+        var active = com.example.perfume_budget.platform.billing.state.SubState.of(
+                com.example.perfume_budget.platform.billing.state.LifecycleStatus.ACTIVE,
+                com.example.perfume_budget.platform.billing.state.PaymentStatus.CURRENT, com.example.perfume_budget.entitlement.AccessState.FULL,
+                com.example.perfume_budget.platform.billing.state.BillingMode.PAYSTACK, false, false, false);
+        assertThat(StoreLock.reason(awaiting, true, true)).isEqualTo(LockReason.PAYMENT_REQUIRED);
+        assertThat(StoreLock.reason(awaiting, true, false)).isEqualTo(LockReason.PAYMENTS_UNAVAILABLE);
+        assertThat(StoreLock.reason(awaiting, false, false)).isEqualTo(LockReason.ACTIVATION_REQUIRED);
+        assertThat(StoreLock.reason(manual, true, true)).isEqualTo(LockReason.ACTIVATION_REQUIRED);
+        assertThat(StoreLock.reason(manual, true, false)).isEqualTo(LockReason.ACTIVATION_REQUIRED);
+        assertThat(StoreLock.reason(active, true, false)).isNull();
+        assertThat(StoreLock.reason(null, true, true)).isNull();
+        assertThat(Arrays.stream(LockReason.values()).map(Enum::name).toList())
+                .containsExactly("PAYMENT_REQUIRED", "ACTIVATION_REQUIRED", "PAYMENTS_UNAVAILABLE");
+    }
+
     @Test
     void theRefusal_isThe402WithTheOneCode_andTheNotificationKindIsRenamed() {
         var e = StoreLock.refusal();

@@ -23,7 +23,8 @@ import org.springframework.mock.web.MockHttpServletResponse;
 /**
  * PLAN-07a (billing.md 7.13): a store created without a free trial is AWAITING_PAYMENT / LOCKED. Its staff get ONE error,
  * {@code 402 FIRST_PAYMENT_REQUIRED}, everywhere except billing, the plan panel, sign-in/out and own profile, and the public storefront
- * reads; customers and anonymous callers are never affected; billing off or our keys not verified lift the lock without a write. The
+ * reads; customers and anonymous callers are never affected; billing off or our keys not verified keep the lock (PLAN-08c), only the
+ * summary's lockReason changes. The
  * member pays with {@code POST /first-payment}: idempotent, never two charges, verify-only outcome, the period starts at the payment,
  * a decline keeps the lock, a flagged charge waits for ops. The billing round never charges it.
  */
@@ -35,6 +36,7 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
     static final String STAFF_ROUTE = "/api/v1/admin/notifications/unread-count";
 
     @Autowired EntitlementCache entitlementCache;
+    @Autowired com.example.perfume_budget.platform.billing.state.SubscriptionStateService stateService;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -56,6 +58,17 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
                 + "billing_mode, environment, locked_price_pesewas) VALUES (?, ?, 'MONTHLY', 'AWAITING_PAYMENT', 'NONE', 'LOCKED', 'PAYSTACK', 'TEST', ?)",
                 tenantId, GROWTH, LOCK);
         exec("UPDATE master.tenants SET plan_id = ?, subscription_status = 'PAST_DUE', access_state = 'LOCKED', billing_managed = TRUE, "
+                + "trial_ends_at = NULL WHERE id = ?", GROWTH, tenantId);
+        entitlementCache.evictTenant(tenantId);
+    }
+
+    /** PLAN-08c: the state E21 writes without the card step (billing off at signup): a MANUAL row, no environment, awaiting activation. */
+    void putAwaitingManual() {
+        exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
+        exec("INSERT INTO master.tenant_subscriptions (tenant_id, plan_id, billing_interval, lifecycle_status, payment_status, access_state, "
+                + "billing_mode, locked_price_pesewas) VALUES (?, ?, 'MONTHLY', 'AWAITING_PAYMENT', 'NONE', 'LOCKED', 'MANUAL', ?)",
+                tenantId, GROWTH, LOCK);
+        exec("UPDATE master.tenants SET plan_id = ?, subscription_status = 'PAST_DUE', access_state = 'LOCKED', billing_managed = FALSE, "
                 + "trial_ends_at = NULL WHERE id = ?", GROWTH, tenantId);
         entitlementCache.evictTenant(tenantId);
     }
@@ -131,26 +144,126 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
         assertThat(at(null, ADMIN_ROUTE).getStatus()).as("anonymous: 401 as ever").isEqualTo(401);
     }
 
+    /**
+     * PLAN-08c AC2 / AC3 (owner decision 2026-12-02): an UNPAID store is always LOCKED. A platform fault (our keys not VERIFIED) keeps
+     * the lock with lockReason PAYMENTS_UNAVAILABLE and nothing to pay; billing off keeps it with ACTIVATION_REQUIRED; it is payable
+     * (PAYMENT_REQUIRED) again as soon as billing works. Same 402 and exemptions in every case; nothing is written.
+     */
     @Test
-    void billingOff_orOurKeysNotVerified_liftTheLockWithoutAWrite_andItAppliesAgainWhenBillingWorks() throws Exception {
+    void anUnpaidStore_staysLocked_duringAPlatformFault_andWithBillingOff_onlyTheLockReasonChanges() throws Exception {
         putAwaiting();
         assertLocked(at(adminCookie2, ADMIN_ROUTE));
+        assertThat(lockReason(summary())).isEqualTo("PAYMENT_REQUIRED");
         exec("UPDATE master.billing_paystack_credentials SET status = 'FAILED', failure_code = 'KEY_REJECTED' WHERE environment = 'TEST'");
-        assertThat(at(adminCookie2, ADMIN_ROUTE).getStatus()).as("platform fault: no lock (20.6)").isEqualTo(200);
-        JsonNode sum = summary();
-        assertThat(sum.get("banners").toString()).doesNotContain("FIRST_PAYMENT_REQUIRED");
-        assertThat(pay(idem()).getStatus()).as("the member cannot pay now").isEqualTo(409);
+        assertLocked(at(adminCookie2, ADMIN_ROUTE));
+        assertLocked(at(adminCookie2, STAFF_ROUTE));
+        assertThat(adminGet("/summary").getStatus()).as("the exemptions are unchanged").isEqualTo(200);
+        JsonNode fault = summary();
+        assertThat(lockReason(fault)).isEqualTo("PAYMENTS_UNAVAILABLE");
+        assertThat(fault.at("/actions/canMakeFirstPayment").asBoolean()).isFalse();
+        assertThat(fault.at("/banners/0/kind").asText()).isEqualTo("FIRST_PAYMENT_REQUIRED");
+        MockHttpServletResponse refused = pay(idem());
+        assertThat(refused.getStatus()).as("the member cannot pay now").isEqualTo(409);
+        assertThat(body(refused).at("/data/code").asText()).isEqualTo("BILLING_NOT_CONFIGURED");
         exec("UPDATE master.billing_paystack_credentials SET status = 'VERIFIED', failure_code = NULL WHERE environment = 'TEST'");
         assertLocked(at(adminCookie2, ADMIN_ROUTE));
+        JsonNode back = summary();
+        assertThat(lockReason(back)).as("payable again as soon as billing works").isEqualTo("PAYMENT_REQUIRED");
+        assertThat(back.at("/actions/canMakeFirstPayment").asBoolean()).isTrue();
         setting("billingEnabled", false);
-        assertThat(at(adminCookie2, ADMIN_ROUTE).getStatus()).as("billing off: today's rule, no lock").isEqualTo(200);
-        MockHttpServletResponse refused = pay(idem());
-        assertThat(refused.getStatus()).isEqualTo(409);
-        assertThat(body(refused).at("/data/code").asText()).isEqualTo("BILLING_NOT_CONFIGURED");
+        assertLocked(at(adminCookie2, ADMIN_ROUTE));
+        JsonNode off = summary();
+        assertThat(lockReason(off)).isEqualTo("ACTIVATION_REQUIRED");
+        assertThat(off.at("/actions/canMakeFirstPayment").asBoolean()).isFalse();
+        assertThat(off.at("/state/accessState").asText()).isEqualTo("LOCKED");
+        MockHttpServletResponse offPay = pay(idem());
+        assertThat(offPay.getStatus()).isEqualTo(409);
+        assertThat(body(offPay).at("/data/code").asText()).isEqualTo("BILLING_NOT_CONFIGURED");
         assertThat(subscriptionField("lifecycle_status")).as("nothing was written").isEqualTo("AWAITING_PAYMENT");
         assertThat(subscriptionField("access_state")).isEqualTo("LOCKED");
+        assertThat(fake.requests("POST", "/transaction/charge_authorization")).isEmpty();
         setting("billingEnabled", true);
         assertLocked(at(adminCookie2, ADMIN_ROUTE));
+        assertThat(lockReason(summary())).isEqualTo("PAYMENT_REQUIRED");
+    }
+
+    /** PLAN-08c AC2: a store that has ALREADY paid keeps the 2026-11-28 rule: full access during our outage (and with billing off). */
+    @Test
+    void aPaidStore_keepsFullAccess_duringAPlatformFault_andWithBillingOff() throws Exception {
+        putAwaiting();
+        assertThat(pay(idem()).getStatus()).isEqualTo(200);
+        assertThat(at(adminCookie2, ADMIN_ROUTE).getStatus()).isEqualTo(200);
+        exec("UPDATE master.billing_paystack_credentials SET status = 'FAILED', failure_code = 'KEY_REJECTED' WHERE environment = 'TEST'");
+        entitlementCache.evictTenant(tenantId);
+        MockHttpServletResponse r = at(adminCookie2, ADMIN_ROUTE);
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
+        assertThat(lockReason(summary())).as("not awaiting: no lock reason").isNull();
+        setting("billingEnabled", false);
+        assertThat(at(adminCookie2, ADMIN_ROUTE).getStatus()).isEqualTo(200);
+        assertThat(subscriptionField("access_state")).isEqualTo("FULL");
+    }
+
+    /**
+     * PLAN-08c AC1: a store created without the card step (MANUAL) and no trial is LOCKED, never read-only or open, even while billing
+     * works: lockReason ACTIVATION_REQUIRED, nothing to pay (only the platform admin opens it), the same 402 and exemptions.
+     */
+    @Test
+    void aManualStoreAwaitingActivation_isLocked_withBillingOn_nothingToPay_neverCharged() throws Exception {
+        putAwaitingManual();
+        assertLocked(at(adminCookie2, ADMIN_ROUTE));
+        assertLocked(as(adminCookie2, post("/api/v1/category/add-category"), "{\"name\":\"X\"}", null));
+        assertThat(adminGet("/summary").getStatus()).isEqualTo(200);
+        assertThat(at(adminCookie2, "/api/v1/auth/me").getStatus()).isEqualTo(200);
+        MockHttpServletResponse panel = at(adminCookie2, "/api/v1/admin/subscription");
+        assertThat(panel.getStatus()).isEqualTo(200);
+        assertThat(body(panel).at("/data/readOnly").asBoolean()).as("locked, never read-only").isFalse();
+        JsonNode s = summary();
+        assertThat(s.get("billingMode").asText()).isEqualTo("MANUAL");
+        assertThat(s.at("/state/accessState").asText()).isEqualTo("LOCKED");
+        assertThat(lockReason(s)).isEqualTo("ACTIVATION_REQUIRED");
+        assertThat(s.at("/actions/canMakeFirstPayment").asBoolean()).as("a card is on file, still nothing to pay").isFalse();
+        assertThat(s.at("/actions/canSubscribe").asBoolean()).isFalse();
+        assertThat(s.at("/banners/0/kind").asText()).isEqualTo("FIRST_PAYMENT_REQUIRED");
+        MockHttpServletResponse refused = pay(idem());
+        assertThat(refused.getStatus()).isEqualTo(409);
+        assertThat(body(refused).at("/data/reason").asText()).isEqualTo("NOTHING_DUE");
+        assertThat(fake.requests("POST", "/transaction/charge_authorization")).isEmpty();
+        round.runOnce(billingClock.now().plus(Duration.ofDays(40)));
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
+        assertThat(subscriptionField("access_state")).isEqualTo("LOCKED");
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND purpose <> 'CARD_VERIFY'", tenantId)).isZero();
+        setting("billingEnabled", false);
+        assertLocked(at(adminCookie2, ADMIN_ROUTE));
+        assertThat(lockReason(summary())).isEqualTo("ACTIVATION_REQUIRED");
+    }
+
+    /** PLAN-07a review L3 (R04): the PLAN-01 bridge never rewrites a store awaiting its first payment, PAYSTACK or MANUAL. */
+    @Test
+    void thePlan01Bridge_refusesAStoreAwaitingItsFirstPayment_inBothModes() throws Exception {
+        for (boolean manual : new boolean[]{false, true}) {
+            if (manual) {
+                putAwaitingManual();
+            } else {
+                putAwaiting();
+            }
+            for (var target : com.example.perfume_budget.platform.enums.SubscriptionStatus.values()) {
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> stateService.applyBridge(tenantId, GROWTH, target, null,
+                                billingClock.now(), com.example.perfume_budget.platform.billing.audit.BillingActor.SYSTEM, "bridge"))
+                        .as(target + (manual ? " MANUAL" : " PAYSTACK"))
+                        .isInstanceOfSatisfying(com.example.perfume_budget.exception.ApiCodeException.class,
+                                e -> assertThat(e.getCode()).isEqualTo("BILLING_MANAGED"));
+            }
+            assertThat(subscriptionField("lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
+            assertThat(subscriptionField("access_state")).isEqualTo("LOCKED");
+            assertLocked(at(adminCookie2, ADMIN_ROUTE));
+        }
+    }
+
+    /** PLAN-08c: lockReason is null for every store that is not awaiting its first payment, in every billing mode. */
+    static String lockReason(JsonNode summary) {
+        JsonNode r = summary.at("/actions/lockReason");
+        assertThat(r.isMissingNode()).as("lockReason is always present (null when not locked)").isFalse();
+        return r.isNull() ? null : r.asText();
     }
 
     /** Only LOCKED is the lock: a store in grace or read-only (an unpaid renewal, billing.md 3.4) keeps its own rules, never the 402. */
@@ -204,6 +317,7 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
         assertThat(s.at("/nextBilling/reason").asText()).isEqualTo("FIRST_PAYMENT");
         assertThat(s.at("/nextBilling/amountPesewas").asLong()).isEqualTo(LOCK);
         assertThat(s.at("/actions/canMakeFirstPayment").asBoolean()).isTrue();
+        assertThat(lockReason(s)).isEqualTo("PAYMENT_REQUIRED");
         for (String flag : List.of("canChangePlan", "canCancel", "canReactivate", "canRetryPayment", "canSubscribe")) {
             assertThat(s.at("/actions/" + flag).asBoolean()).as(flag).isFalse();
         }
@@ -246,6 +360,34 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
         conforms("ChangeNotAllowedEnvelope", again);
         assertThat(fake.requests("POST", "/transaction/charge_authorization")).hasSize(1);
         assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND status = 'SUCCESS' AND purpose <> 'CARD_VERIFY'", tenantId)).isEqualTo(1);
+    }
+
+    /** PLAN-07a review L3 (R11): the first payment charges the price LOCKED at signup, never the live catalog price. */
+    @Test
+    void firstPayment_chargesThePriceLockedAtSignup_notTheCatalogPriceChangedSince() throws Exception {
+        putAwaiting();
+        exec("UPDATE master.plans SET monthly_price_pesewas = 59900 WHERE id = ?", GROWTH);
+        publicPlanCache.evict();
+        assertThat(summary().at("/nextBilling/amountPesewas").asLong()).isEqualTo(LOCK);
+        MockHttpServletResponse r = pay(idem());
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
+        assertThat(body(r).at("/data/payment/amountPesewas").asLong()).isEqualTo(LOCK);
+        assertThat(scalar("SELECT amount_pesewas FROM master.billing_payments WHERE reference = ?", sb(1, 1))).isEqualTo(LOCK);
+        assertThat(subscriptionField("locked_price_pesewas")).isEqualTo(String.valueOf(LOCK));
+    }
+
+    /** PLAN-07a review L2: the first payment has the same MAX_CHARGE_PESEWAS cap as subscribe: nothing is charged above it. */
+    @Test
+    void firstPayment_aboveTheChargeCap_isRefused_nothingCharged() throws Exception {
+        putAwaiting();
+        exec("UPDATE master.tenant_subscriptions SET locked_price_pesewas = ? WHERE tenant_id = ?", ChangeMath.MAX_CHARGE_PESEWAS + 1, tenantId);
+        MockHttpServletResponse r = pay(idem());
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(409);
+        assertThat(body(r).at("/data/reason").asText()).isEqualTo("PLAN_NOT_PURCHASABLE");
+        assertThat(fake.requests("POST", "/transaction/charge_authorization")).isEmpty();
+        assertThat(subscriptionField("payment_status")).isEqualTo("NONE");
+        exec("UPDATE master.tenant_subscriptions SET locked_price_pesewas = ? WHERE tenant_id = ?", ChangeMath.MAX_CHARGE_PESEWAS, tenantId);
+        assertThat(pay(idem()).getStatus()).as("exactly the cap is allowed").isEqualTo(200);
     }
 
     @Test
