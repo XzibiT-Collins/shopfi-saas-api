@@ -22,7 +22,13 @@ public enum BillingEventType {
     UPGRADE_CHARGE_STARTED("BILL03"), CHARGE_RELEASED("BILL03"), UPGRADE_APPLIED("BILL03"), PENDING_CHANGE_SET("BILL03"),
     PENDING_CHANGE_CLEARED("BILL03"),
     /** BILL-06 (billing.md 7.11): the admin {@code ACTIVATE} action (not a row of the E1..E20 table): MANUAL, open-ended or a fixed term. */
-    ADMIN_ACTIVATED("BILL06");
+    ADMIN_ACTIVATED("BILL06"),
+    /**
+     * PLAN-07a (billing.md 3.2 E21..E24, 7.13): the store is created without a trial (E21 AWAITING_PAYMENT / LOCKED), the member's
+     * first payment is sent (E22, payment PENDING), declined (E23, payment FAILED, still LOCKED: no grace) or verified (E24: ACTIVE,
+     * FULL, the paid period starts at the payment attempt).
+     */
+    AWAITING_PAYMENT_STARTED("E21"), FIRST_PAYMENT_STARTED("E22"), FIRST_PAYMENT_FAILED("E23"), FIRST_PAYMENT_SUCCEEDED("E24");
 
     private final String tableId;
 

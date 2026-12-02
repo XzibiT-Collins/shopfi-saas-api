@@ -139,8 +139,9 @@ public final class MemberViews {
     public record Banner(String kind, String severity, boolean dismissible, BannerParams params) {
     }
 
+    /** PLAN-07a: {@code canMakeFirstPayment} = {@code POST /first-payment} would start a charge now (7.13). */
     public record Actions(boolean canChangePlan, boolean canCancel, boolean canReactivate, boolean canUpdateCard,
-                          boolean canRetryPayment, boolean canSubscribe) {
+                          boolean canRetryPayment, boolean canSubscribe, boolean canMakeFirstPayment) {
     }
 
     /** {@code BillingSummary} (view FULL, ADMIN). */

@@ -165,6 +165,13 @@ public final class BillingErrors {
                 java.util.Map.of("payment", paymentView));
     }
 
+    /** PLAN-07a (billing.md 7.13.3): a declined first payment; the store stays locked and the member may pay again. */
+    public static final String FIRST_PAYMENT_DECLINED = "The payment was declined. Your store stays locked until a payment succeeds. Update your card and try again.";
+
+    public static ApiCodeException firstPaymentFailed(Object paymentView) {
+        return new ApiCodeException(HttpStatus.CONFLICT, "PAYMENT_FAILED", FIRST_PAYMENT_DECLINED, java.util.Map.of("payment", paymentView));
+    }
+
     public static ApiCodeException idempotencyKeyRequired() {
         return new ApiCodeException(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key header is required.");
     }

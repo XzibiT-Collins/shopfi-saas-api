@@ -140,6 +140,21 @@ public class SubscriptionStateService {
         return persist(null, next, BillingEventType.TRIAL_STARTED, actor, null, null, "SUBSCRIPTION_CREATED", event.now());
     }
 
+    /** E21 (PLAN-07a): creates the AWAITING_PAYMENT / LOCKED subscription of a store provisioned without a free trial. */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public Applied startAwaitingPayment(long tenantId, BillingEvent event, BillingActor actor) {
+        if (repository.lock(tenantId).isPresent()) {
+            throw new IllegalBillingTransitionException(BillingEventType.AWAITING_PAYMENT_STARTED, repository.find(tenantId).orElse(null));
+        }
+        SubState next = SubscriptionTransitions.awaitingPaymentStarted(tenantId, event);
+        List<String> broken = StateInvariants.violations(next);
+        if (!broken.isEmpty()) {
+            throw new IllegalStateException("AWAITING_PAYMENT_STARTED would break invariant " + broken);
+        }
+        repository.insert(next);
+        return persist(null, next, BillingEventType.AWAITING_PAYMENT_STARTED, actor, null, null, "SUBSCRIPTION_CREATED", event.now());
+    }
+
     /**
      * The PLAN-01 bridge: plan, status and trial end of a MANUAL (or ended) subscription, ONE audited change. Refused with
      * an ApiCodeException BILLING_MANAGED for a PAYSTACK subscription that is still live (409 BILLING_MANAGED).
@@ -148,7 +163,7 @@ public class SubscriptionStateService {
     public Applied applyBridge(long tenantId, long planId, SubscriptionStatus targetStatus, Instant trialEndsAt, Instant now,
                                BillingActor actor, String reason) {
         SubState before = lockOrCreateManual(tenantId);
-        if (before.mode() == BillingMode.PAYSTACK && before.lifecycle().live()) {
+        if (before.mode() == BillingMode.PAYSTACK && (before.lifecycle().live() || before.lifecycle() == LifecycleStatus.AWAITING_PAYMENT)) {
             throw com.example.perfume_budget.platform.billing.BillingErrors.billingManaged();
         }
         SubState cur = before;
@@ -377,6 +392,10 @@ public class SubscriptionStateService {
             case PENDING_CHANGE_SET -> "DOWNGRADE_SCHEDULED";
             case PENDING_CHANGE_CLEARED -> "PENDING_CHANGE_CLEARED";
             case ADMIN_ACTIVATED -> "ADMIN_ACTIVATED";
+            case AWAITING_PAYMENT_STARTED -> "SUBSCRIPTION_CREATED";
+            case FIRST_PAYMENT_STARTED -> "PAYMENT_ATTEMPTED";
+            case FIRST_PAYMENT_FAILED -> "PAYMENT_FAILED";
+            case FIRST_PAYMENT_SUCCEEDED -> "FIRST_PAYMENT_SUCCEEDED";
         };
     }
 }

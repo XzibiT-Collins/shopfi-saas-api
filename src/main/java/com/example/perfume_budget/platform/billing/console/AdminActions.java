@@ -59,7 +59,7 @@ public final class AdminActions {
             case RESTORE -> live && s.manualRestriction();
             case EXTEND_TRIAL -> s.lifecycle() == LifecycleStatus.TRIALING;
             case CHANGE_PLAN -> live;
-            case CANCEL_NOW -> live;
+            case CANCEL_NOW -> live || s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT; // PLAN-07a: end a store that never paid
             case CANCEL_AT_PERIOD_END -> live && !s.cancelAtPeriodEnd();
             case REACTIVATE -> live && s.cancelAtPeriodEnd();
             case RETRY_PAYMENT_NOW -> s.lifecycle() == LifecycleStatus.PAST_DUE

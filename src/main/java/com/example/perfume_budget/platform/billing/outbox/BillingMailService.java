@@ -67,7 +67,8 @@ public class BillingMailService {
             case "TRIAL_REMINDER" -> "Your free trial ends soon";
             case "TRIAL_ENDS_TODAY" -> "Your free trial ends today";
             case "TRIAL_ENDED" -> "Your free trial has ended";
-            case "TRIAL_NOT_GRANTED" -> "Your subscription has started";
+            case "FIRST_PAYMENT_REQUIRED" -> "Complete your payment to open your store";
+            case "TRIAL_NOT_GRANTED" -> "Your subscription has started"; // rows queued before PLAN-07a still drain with their subject
             case "GRACE_STARTED" -> "Action needed: add a payment card";
             case "UPGRADE_APPLIED" -> "Your plan was upgraded";
             case "DOWNGRADE_SCHEDULED" -> "Your plan change is scheduled";

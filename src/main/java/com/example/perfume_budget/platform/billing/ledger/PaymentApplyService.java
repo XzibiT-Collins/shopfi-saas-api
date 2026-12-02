@@ -193,7 +193,8 @@ public class PaymentApplyService {
             return;
         }
         BillingEvent e = BillingEvent.of(d.event(), now).withPeriod(p.periodStart(), p.periodEnd()).withNextBillingAt(p.periodEnd());
-        if (d.event() == BillingEventType.RESUBSCRIBED) { // a new subscription: the plan, interval and price the charge was made for
+        if (d.event() == BillingEventType.RESUBSCRIBED || d.event() == BillingEventType.FIRST_PAYMENT_SUCCEEDED) {
+            // a new subscription or a store's first payment (7.13): the plan, interval and price the charge was made for
             PlanSnapshot snap = payments.snapshot(p.id()).orElse(null);
             if (snap != null) {
                 e = e.withPlan(snap.planId(), snap.interval()).withLockedPrice(snap.pricePesewas());

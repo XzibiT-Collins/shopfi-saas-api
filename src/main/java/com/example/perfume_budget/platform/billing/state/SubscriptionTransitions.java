@@ -30,7 +30,7 @@ public final class SubscriptionTransitions {
         SubState r = applyRaw(from, e);
         Instant anchor = r.anchorAt();
         BillingEventType t = e.type();
-        if (t == BillingEventType.TRIAL_CHARGE_SUCCEEDED || t == BillingEventType.RESUBSCRIBED
+        if (t == BillingEventType.TRIAL_CHARGE_SUCCEEDED || t == BillingEventType.RESUBSCRIBED || t == BillingEventType.FIRST_PAYMENT_SUCCEEDED
                 || (t == BillingEventType.COMPLIMENTARY_ENDED && e.hasCard())) {
             anchor = e.anchorAt() != null ? e.anchorAt() : (e.periodStart() != null ? e.periodStart() : anchor);
         } else if (e.anchorAt() != null) {
@@ -56,10 +56,10 @@ public final class SubscriptionTransitions {
     private static SubState applyRaw(SubState from, BillingEvent e) {
         BillingEventType t = e.type();
         if (from == null) {
-            if (t != BillingEventType.TRIAL_STARTED) {
+            if (t != BillingEventType.TRIAL_STARTED && t != BillingEventType.AWAITING_PAYMENT_STARTED) {
                 throw new IllegalBillingTransitionException(t, null);
             }
-            throw new IllegalStateException("TRIAL_STARTED needs the new row: use trialStarted(...)");
+            throw new IllegalStateException(t + " needs the new row: use trialStarted(...) / awaitingPaymentStarted(...)");
         }
         if (from.complimentary() && t != BillingEventType.COMPLIMENTARY_GRANTED && t != BillingEventType.COMPLIMENTARY_ENDED
                 && t != BillingEventType.CARD_ATTACHED) {
@@ -117,8 +117,8 @@ public final class SubscriptionTransitions {
             case CANCEL_REVERSED: // E10
                 require(LIVE.contains(l) && from.cancelAtPeriodEnd(), t, from);
                 return from.withFlags(false, from.complimentary(), from.manualRestriction(), from.mode());
-            case CANCEL_EFFECTIVE: // E11
-                require(LIVE.contains(l), t, from);
+            case CANCEL_EFFECTIVE: // E11 (PLAN-07a: also the admin CANCEL_NOW of a store that never paid; no job selects AWAITING_PAYMENT)
+                require(LIVE.contains(l) || l == LifecycleStatus.AWAITING_PAYMENT, t, from);
                 return ended(from, LifecycleStatus.CANCELED);
             case TERM_ENDED: // E12
                 require(l == LifecycleStatus.ACTIVE && from.mode() == BillingMode.MANUAL, t, from);
@@ -221,6 +221,26 @@ public final class SubscriptionTransitions {
                         .withFlags(false, false, false, BillingMode.MANUAL).withoutPendingChange().withReason(null)
                         .withComplimentaryUntil(null)
                         .withDates(from.periodStart(), null, from.trialEndsAt(), null, e.nextBillingAt());
+            case AWAITING_PAYMENT_STARTED: // E21: only as the first state of a new row (awaitingPaymentStarted)
+                throw illegal(t, from);
+            case FIRST_PAYMENT_STARTED: // E22: the member's first-payment charge is about to be sent (never by a job)
+                require(l == LifecycleStatus.AWAITING_PAYMENT && from.payment() != PaymentStatus.PENDING, t, from);
+                return from.with(l, PaymentStatus.PENDING, AccessState.LOCKED);
+            case FIRST_PAYMENT_FAILED: // E23: declined (or released by ops): still LOCKED, no grace, no retry schedule
+                require(l == LifecycleStatus.AWAITING_PAYMENT && from.payment() == PaymentStatus.PENDING, t, from);
+                return from.with(l, PaymentStatus.FAILED, AccessState.LOCKED);
+            case FIRST_PAYMENT_SUCCEEDED: { // E24: a VERIFIED first payment (also a late success after E23): the store opens
+                require(l == LifecycleStatus.AWAITING_PAYMENT, t, from);
+                SubState r = from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL)
+                        .withFlags(false, false, false, BillingMode.PAYSTACK).withoutPendingChange().withReason(null)
+                        .withComplimentaryUntil(null)
+                        .withDates(e.periodStart(), e.periodEnd(), from.trialEndsAt(), null, e.nextBillingAt());
+                if (e.planId() != null) { // the plan, interval and price the charge snapshotted (never the live catalog)
+                    r = r.withPlan(e.planId(), e.interval() != null ? e.interval() : from.interval(),
+                            e.lockedPricePesewas() != null ? e.lockedPricePesewas() : from.lockedPricePesewas());
+                }
+                return e.environment() != null ? r.withEnvironment(e.environment()) : r;
+            }
             case BRIDGE_ACTIVATED:
                 requireBridge(from, t);
                 return from.with(LifecycleStatus.ACTIVE, PaymentStatus.NONE, AccessState.FULL)
@@ -249,6 +269,20 @@ public final class SubscriptionTransitions {
                 false, false, null, PaymentStatus.CURRENT, AccessState.FULL, BillingMode.PAYSTACK, false, null, e.environment(),
                 e.periodStart(), e.periodEnd(), e.trialEndsAt(), e.lockedPricePesewas(), null, null, null, 0, null,
                 e.nextBillingAt(), null, null, null, List.of(), 0);
+    }
+
+    /**
+     * E21 (PLAN-07a, billing.md 7.13): the first state of a store created WITHOUT a free trial (the plan has 0 trial days, or
+     * oneTrialPerCard withheld it): AWAITING_PAYMENT, payment NONE, access LOCKED, PAYSTACK, no trial end, no billing date (no job
+     * ever charges it; only the member's first payment does), the plan's price locked at this moment.
+     */
+    public static SubState awaitingPaymentStarted(long tenantId, BillingEvent e) {
+        if (e.type() != BillingEventType.AWAITING_PAYMENT_STARTED || e.planId() == null || e.lockedPricePesewas() == null) {
+            throw new IllegalBillingTransitionException(e.type(), null);
+        }
+        return new SubState(tenantId, e.planId(), e.interval() == null ? BillingInterval.MONTHLY : e.interval(), LifecycleStatus.AWAITING_PAYMENT,
+                false, false, null, PaymentStatus.NONE, AccessState.LOCKED, BillingMode.PAYSTACK, false, null, e.environment(),
+                null, null, null, e.lockedPricePesewas(), null, null, null, 0, null, null, null, null, null, List.of(), 0);
     }
 
     /** Access after E15 RESTORE: the lifecycle and grace rules decide (a billing restriction after grace stays). */

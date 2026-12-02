@@ -38,9 +38,12 @@ public class SubscriptionHistoryWriter {
         return interval == BillingInterval.ANNUAL ? (locked + 6) / 12 : locked;
     }
 
-    /** Amount of the open charge of a subscription whose payment status is RETRYING or FAILED, else {@code null} (14.2 "outstanding"). */
+    /**
+     * Amount of the open charge of a subscription whose payment status is RETRYING or FAILED, else {@code null} (14.2 "outstanding").
+     * A store AWAITING_PAYMENT owes nothing yet (it never had a paid period; PLAN-07a, 14.5): a declined first payment is not at risk.
+     */
     public static Long riskOf(SubState s) {
-        if (s == null || s.mode() != BillingMode.PAYSTACK || s.complimentary()
+        if (s == null || s.mode() != BillingMode.PAYSTACK || s.complimentary() || s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT
                 || !(s.payment() == PaymentStatus.RETRYING || s.payment() == PaymentStatus.FAILED)) {
             return null;
         }

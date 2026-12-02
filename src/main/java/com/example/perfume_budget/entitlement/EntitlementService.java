@@ -131,6 +131,16 @@ public class EntitlementService {
         return new Snapshot(state, byKey, state.readOnlyAt(clock.instant()));
     }
 
+    /**
+     * PLAN-07a: the billing access state of the request's tenant (TenantContext only) through the generation-guarded cache, the same
+     * entry the plan gate reads, so a committed change is seen by the very next request (the state service evicts after commit). Not
+     * a plan check: allowed inside a never-gated request, never answers 402 by itself.
+     */
+    public AccessState currentAccessState() {
+        long tenantId = currentTenantId();
+        return cache.tenant(tenantId, () -> loadState(tenantId)).map(TenantPlanState::accessState).orElse(AccessState.FULL);
+    }
+
     /** Codes of public active plans that would allow {@code feature} (plans.md 14.3), display order. */
     public List<String> requiredPlans(PlanFeature feature, long used) {
         return publicPlans.get().plans().stream()
