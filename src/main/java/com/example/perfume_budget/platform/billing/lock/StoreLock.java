@@ -1,7 +1,7 @@
 package com.example.perfume_budget.platform.billing.lock;
 
 import com.example.perfume_budget.entitlement.AccessState;
-import com.example.perfume_budget.entitlement.EntitlementService;
+import com.example.perfume_budget.entitlement.TenantAccessStateReader;
 import com.example.perfume_budget.exception.ApiCodeException;
 import com.example.perfume_budget.platform.billing.member.MemberBillingGate;
 import com.example.perfume_budget.platform.billing.settings.BillingSettingsService;
@@ -20,11 +20,11 @@ public class StoreLock {
     public static final String CODE = "FIRST_PAYMENT_REQUIRED";
     public static final String MESSAGE = "Complete your first payment to open your store.";
 
-    private final EntitlementService entitlements;
+    private final TenantAccessStateReader entitlements;
     private final MemberBillingGate gate;
     private final BillingSettingsService settings;
 
-    public StoreLock(EntitlementService entitlements, MemberBillingGate gate, BillingSettingsService settings) {
+    public StoreLock(TenantAccessStateReader entitlements, MemberBillingGate gate, BillingSettingsService settings) {
         this.entitlements = entitlements;
         this.gate = gate;
         this.settings = settings;

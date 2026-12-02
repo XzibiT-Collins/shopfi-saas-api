@@ -45,7 +45,7 @@ import java.util.Optional;
  * cached. A missing entitlement row reads as off / 0 (never a grant).
  */
 @Service
-public class EntitlementService {
+public class EntitlementService implements TenantAccessStateReader {
 
     private final EntitlementCache cache;
     private final TenantRepository tenants;
@@ -136,6 +136,7 @@ public class EntitlementService {
      * entry the plan gate reads, so a committed change is seen by the very next request (the state service evicts after commit). Not
      * a plan check: allowed inside a never-gated request, never answers 402 by itself.
      */
+    @Override
     public AccessState currentAccessState() {
         long tenantId = currentTenantId();
         return cache.tenant(tenantId, () -> loadState(tenantId)).map(TenantPlanState::accessState).orElse(AccessState.FULL);
