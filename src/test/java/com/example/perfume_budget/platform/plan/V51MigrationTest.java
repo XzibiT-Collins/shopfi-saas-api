@@ -151,10 +151,11 @@ class V51MigrationTest {
         sql(s, "INSERT INTO plans (code, name, monthly_price_pesewas, annual_discount_percent, trial_days, transaction_fee_bps, "
                 + "is_public, sort_order, active) VALUES ('NEXT', 'Next', 0, 0, 0, 0, FALSE, 1, TRUE)");
         assertThat(rows(s, "SELECT id FROM plans WHERE code = 'NEXT'")).containsExactly("4");
-        // at most one default; the default is active with a trial; bounds are CHECKs
+        // at most one default; the default is active (since PLAN-07a / V60 it may have no trial); bounds are CHECKs
         assertThatThrownBy(() -> sql(s, "UPDATE plans SET is_default_for_signup = TRUE WHERE id = 2")).hasMessageContaining("uq_plans_default_for_signup");
         assertThatThrownBy(() -> sql(s, "UPDATE plans SET active = FALSE WHERE id = 1")).hasMessageContaining("ck_plans_default_signup");
-        assertThatThrownBy(() -> sql(s, "UPDATE plans SET trial_days = 0 WHERE id = 1")).hasMessageContaining("ck_plans_default_signup");
+        sql(s, "UPDATE plans SET trial_days = 0 WHERE id = 1");
+        assertThat(rows(s, "SELECT trial_days FROM plans WHERE id = 1")).containsExactly("0");
         for (String bad : List.of("annual_discount_percent = 101", "monthly_price_pesewas = 100000001", "transaction_fee_bps = 1001",
                 "trial_days = 366", "sort_order = 1001", "code = 'lower'", "currency = 'USD'",
                 "marketing_bullets = '[1,2,3,4,5,6,7,8,9,10,11,12,13]'")) {

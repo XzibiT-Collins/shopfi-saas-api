@@ -97,7 +97,8 @@ class AuthorizationMatrixStructureTest {
                 "getAuditEvents");
         expect(ADMIN, "PaymentSettingsController", "get", "update", "rotateWebhookToken");
         // BILL-03: the member billing money routes are the tenant OWNER's only (billing.md 9, authorization-matrix 3c)
-        expect(ADMIN, "MemberBillingController", "card", "cardInitialize", "cardVerify", "preview", "change", "cancel", "reactivate", "retryPayment", "subscribe");
+        expect(ADMIN, "MemberBillingController", "card", "cardInitialize", "cardVerify", "preview", "change", "cancel", "reactivate", "retryPayment", "subscribe",
+                "firstPayment"); // PLAN-07a: the first payment of a locked store (billing.md 7.13), ADMIN only
         expect(ADMIN, "TenantCustomDomainController", "getCustomDomain", "requestCustomDomain", "verifyCustomDomain",
                 "removeCustomDomain"); // DOMAIN-02
         expect(ADMIN, "ProductController", "createProduct", "updateProduct",
