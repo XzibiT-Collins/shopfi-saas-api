@@ -153,6 +153,18 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
         assertLocked(at(adminCookie2, ADMIN_ROUTE));
     }
 
+    /** Only LOCKED is the lock: a store in grace or read-only (an unpaid renewal, billing.md 3.4) keeps its own rules, never the 402. */
+    @Test
+    void graceAndReadOnlyStores_areNeverAnsweredWithTheFirstPaymentLock() throws Exception {
+        for (String access : List.of("GRACE", "READ_ONLY")) {
+            exec("UPDATE master.tenants SET access_state = ?, billing_managed = TRUE WHERE id = ?", access, tenantId);
+            entitlementCache.evictTenant(tenantId);
+            MockHttpServletResponse r = at(adminCookie2, ADMIN_ROUTE);
+            assertThat(r.getStatus()).as(access + " -> " + r.getContentAsString()).isEqualTo(200);
+            assertThat(r.getContentAsString()).doesNotContain("FIRST_PAYMENT_REQUIRED");
+        }
+    }
+
     @Test
     void oneTenantsLock_neverLocksOrUnlocksAnother() throws Exception {
         TestTenant mine = tenant;
