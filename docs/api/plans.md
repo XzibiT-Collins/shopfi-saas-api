@@ -109,7 +109,7 @@ meets a `kind` it does not know must drop the row (and log), not render it.
 | `annualMonthlyEquivalentPesewas` | integer | **derived**, read-only (3.2) | yes | ignored |
 | `annualSavingPesewas` | integer | **derived**, read-only (3.2) | yes | ignored |
 | `currency` | `"GHS"` | constant | yes | ignored |
-| `trialDays` | integer | 0..365; 0 = no trial. The default sign-up plan needs `trialDays >= 1` (section 7), so a new tenant is never read-only on arrival | yes | yes |
+| `trialDays` | integer | 0..365; 0 = no trial, valid on every plan including the default sign-up plan (PLAN-07a). With billing on, a signup on a plan without a trial is created locked and opens at its first payment ([billing.md](billing.md) section 7.13) | yes | yes |
 | `transactionFeeBps` | integer | 0..1,000 (at most 10%, Security L6); display-only until PLAN-06 collects it. A change applies from the next billing cycle, like a price change (15) | yes | yes |
 | `isPublic` | boolean | listed on the public pricing page (when also `active`) | yes | yes |
 | `isDefaultForSignup` | boolean | exactly one plan is the default; every new tenant gets it (O1). Rules in section 7 | yes | yes |
@@ -633,11 +633,6 @@ Errors of both (and of the matrix):
 { "description": "Validation failed", "data": { "active": "the default sign-up plan cannot be deactivated" } }
 ```
 
-<!-- example: plan-default-trial-error response ValidationErrorEnvelope 400 -->
-```json
-{ "description": "Validation failed", "data": { "trialDays": "the default sign-up plan needs a trial of at least 1 day" } }
-```
-
 <!-- example: plan-code-taken response CodedErrorEnvelope 409 -->
 ```json
 { "description": "A plan with this code already exists", "data": { "code": "PLAN_CODE_TAKEN" } }
@@ -700,7 +695,6 @@ Violations are `400 Validation failed` with the field named; nothing is written.
 | The default sign-up plan must be `active` | `active`: `the default sign-up plan cannot be deactivated` (or, when setting the flag on an inactive plan, `isDefaultForSignup`: `an inactive plan cannot be the default`) |
 | At least one plan must stay both `isPublic` and `active` | `isPublic` or `active`: `at least one public active plan must remain` |
 | In one matrix request, at most one item may set `isDefaultForSignup: true` | `plans[i].plan.isDefaultForSignup`: `only one plan can be the default` |
-| The default sign-up plan has `trialDays >= 1` (setting 0 on it, or making a 0-day plan the default, is refused) | `trialDays`: `the default sign-up plan needs a trial of at least 1 day` |
 
 The default plan does not have to be public (an unlisted "launch" plan is allowed). Deactivating a plan or making it
 non-public removes it from the public list at once; tenants on it keep working with its entitlements, and the platform
@@ -1718,6 +1712,8 @@ never a parameter, so only the caller's own tenant is ever returned. Anonymous, 
 | `publicPlans` | the plans that are `isPublic` and `active`, public shape, `sortOrder` then `id`: exactly `data.plans` of `GET /platform/onboarding/plans` (12). The admin shell maps `requiredPlans` codes of a 402 to names with it and links to the pricing page; it never calls the public endpoint from the browser (that endpoint does not allow tenant origins) |
 
 The frontend computes "N days left" from `trialEndsAt` (display only) and shows the read-only banner from `readOnly`.
+
+**PLAN-07a:** a store created without a free trial and not paid yet (billing `AWAITING_PAYMENT`, access `LOCKED`, [billing.md](billing.md) section 7.13) reads `status` `PAST_DUE` and `readOnly` `false` here; this route stays callable while the store is locked (every other admin route of its staff answers `402 FIRST_PAYMENT_REQUIRED`). The admin shell takes the lock from the billing summary banner `FIRST_PAYMENT_REQUIRED` (or a `402` with that code), never from `readOnly`.
 
 <!-- example: subscription-trialing response SubscriptionEnvelope 200 -->
 ```json

@@ -75,6 +75,7 @@ Roles: "ADMIN" = tenant `hasRole('ADMIN')`; "FRONT_DESK" = `hasAnyRole('ADMIN','
 | `POST /api/v1/admin/billing/card/initialize` | ADMIN | 200 | start a hosted card authorization (add or replace the card) |
 | `POST /api/v1/admin/billing/card/verify` | ADMIN | 200 | verify it, replace the default card, retry a due payment once |
 | `POST /api/v1/admin/billing/retry-payment` | ADMIN | 202 | one charge attempt now with the card on file |
+| `POST /api/v1/admin/billing/first-payment` | ADMIN, `Idempotency-Key` | 200 / 202 | PLAN-07a: pay the first period of a store `AWAITING_PAYMENT` (locked) with the card on file; opens the store (7.13) |
 | `POST /api/v1/admin/billing/subscribe` | ADMIN, `Idempotency-Key` | 200 / 202 | start a new subscription after the previous one ended (charged now, no trial) |
 | `POST /api/v1/admin/billing/changes/preview` | ADMIN | 200 | classify a plan or interval change and show the exact charge (no state change) |
 | `POST /api/v1/admin/billing/changes` | ADMIN, `Idempotency-Key` | 200 / 202 | apply a previewed change |
@@ -127,11 +128,11 @@ service (`SubscriptionStateService`) and never derived from each other in a clie
 
 | Field | Values | Meaning |
 |---|---|---|
-| `lifecycleStatus` | `TRIALING`, `ACTIVE`, `PAST_DUE`, `CANCELED`, `EXPIRED` | where the subscription is in its life. `TRIALING`: inside the trial (card on file, nothing charged yet). `ACTIVE`: paid (or complimentary / manually activated) and running. `PAST_DUE`: a charge failed and is not settled. `CANCELED`: ended because a cancellation reached its end (period or trial end, grace end, or an immediate admin cancel). `EXPIRED`: ended because a fixed term ran out with nothing renewing it (today only an admin `ACTIVATE` with `until`, section 11.3). Both ended states are terminal until a new subscription is started (section 7.5) |
+| `lifecycleStatus` | `TRIALING`, `ACTIVE`, `PAST_DUE`, `CANCELED`, `EXPIRED`, `AWAITING_PAYMENT` | where the subscription is in its life. `AWAITING_PAYMENT` (PLAN-07a, 7.13): the store was created without a trial (the plan has 0 trial days, or the trial was withheld by `oneTrialPerCard`, 5.7) and its first period is not paid yet; nothing is ever charged automatically, the member pays. `TRIALING`: inside the trial (card on file, nothing charged yet). `ACTIVE`: paid (or complimentary / manually activated) and running. `PAST_DUE`: a charge failed and is not settled. `CANCELED`: ended because a cancellation reached its end (period or trial end, grace end, or an immediate admin cancel). `EXPIRED`: ended because a fixed term ran out with nothing renewing it (today only an admin `ACTIVATE` with `until`, section 11.3). Both ended states are terminal until a new subscription is started (section 7.5) |
 | `cancelAtPeriodEnd` | boolean | non-renewal is scheduled (BR-05). It changes nothing about access or payment now |
 | `complimentary` | boolean | the plan is granted free (section 7.9). Billing is paused |
 | `paymentStatus` | `NONE`, `CURRENT`, `PENDING`, `RETRYING`, `FAILED` | the money side. `NONE`: nothing is owed or expected (complimentary, ended, manual). `CURRENT`: nothing overdue. `PENDING`: a charge is in flight and its outcome is not known yet (resolved by `verify`, never by charging again). `RETRYING`: the last charge failed and further attempts are scheduled. `FAILED`: it failed and no attempt is scheduled (retries used up, no card, or grace over) |
-| `accessState` | `FULL`, `GRACE`, `READ_ONLY` | what the tenant may do. `FULL`: everything the plan allows. `GRACE`: still everything (reminders are shown). `READ_ONLY`: paid features are read-only exactly as [plans.md](plans.md) section 13 / 14 (`readOnly` is true, gated writes answer `402 SUBSCRIPTION_INACTIVE`); the storefront, checkout, orders and payments of the shop keep working |
+| `accessState` | `FULL`, `GRACE`, `READ_ONLY`, `LOCKED` | what the tenant may do. `LOCKED` (PLAN-07a, only with `AWAITING_PAYMENT`): the staff may only pay, read the billing summary, sign in and out and read their own account; every other tenant admin API answers `402 FIRST_PAYMENT_REQUIRED` (7.13.2); the storefront behaves like a read-only store. `FULL`: everything the plan allows. `GRACE`: still everything (reminders are shown). `READ_ONLY`: paid features are read-only exactly as [plans.md](plans.md) section 13 / 14 (`readOnly` is true, gated writes answer `402 SUBSCRIPTION_INACTIVE`); the storefront, checkout, orders and payments of the shop keep working |
 | `billingMode` | `PAYSTACK`, `MANUAL` | `PAYSTACK`: charged by the billing engine. `MANUAL`: not charged (existing tenants before they add a card, admin-activated tenants); the PLAN-01 `PUT /platform/tenants/{slug}/plan` bridge applies (O4, O22) |
 
 ### 3.1 Invariants (a pure function enforces them; a unit test per line)
@@ -142,6 +143,7 @@ service (`SubscriptionStateService`) and never derived from each other in a clie
 4. `cancelAtPeriodEnd = true` implies the lifecycle is `TRIALING`, `ACTIVE` or `PAST_DUE`.
 5. At most ONE payment of a subscription is in flight (`INITIATED` or `PENDING`) at any time (S4); `paymentStatus = PENDING` is exactly that.
 6. A subscription row exists for a tenant only while it is billing-managed or was converted; `MANUAL` tenants without a subscription row read as `lifecycleStatus` from the legacy projection (section 3.4).
+7. (PLAN-07a) `lifecycleStatus = AWAITING_PAYMENT` if and only if `accessState = LOCKED`. `AWAITING_PAYMENT` implies `paymentStatus` is `NONE` (nothing tried yet), `PENDING` (the member's first charge is in flight) or `FAILED` (the last one was declined), `complimentary = false`, `cancelAtPeriodEnd = false`, `billingMode = PAYSTACK`, no `nextBillingAt` (no job ever selects it) and no grace.
 
 ### 3.2 Events and the legal transition table
 
@@ -160,16 +162,20 @@ An event whose source state is not listed is an `IllegalBillingTransitionExcepti
 | E8 | `PAYMENT_SETTLED` | any verified success while `PAST_DUE`: scheduled retry, member retry, webhook, reconciliation, admin | `PAST_DUE` | `ACTIVE` | `CURRENT` | `FULL` (unless E15 applies) |
 | E9 | `CANCEL_REQUESTED` | member `cancel`, admin `CANCEL_AT_PERIOD_END` | `TRIALING`, `ACTIVE`, `PAST_DUE`, never `complimentary` | unchanged, `cancelAtPeriodEnd = true` | unchanged | unchanged |
 | E10 | `CANCEL_REVERSED` | member `reactivate`, admin | as E9 with the flag set | unchanged, flag `false` | unchanged | unchanged |
-| E11 | `CANCEL_EFFECTIVE` | job at period end / trial end (flag set), E7 with the flag, admin `CANCEL_NOW` | `TRIALING`, `ACTIVE`, `PAST_DUE` (flag set or not), never `complimentary` (end it first) | `CANCELED`, `cancelAtPeriodEnd = false`, `complimentary = false`, any pending change and grace cleared | `NONE` | `READ_ONLY` |
+| E11 | `CANCEL_EFFECTIVE` | job at period end / trial end (flag set), E7 with the flag, admin `CANCEL_NOW` | `TRIALING`, `ACTIVE`, `PAST_DUE` (flag set or not), `AWAITING_PAYMENT` (admin `CANCEL_NOW` only, PLAN-07a), never `complimentary` (end it first) | `CANCELED`, `cancelAtPeriodEnd = false`, `complimentary = false`, any pending change and grace cleared | `NONE` | `READ_ONLY` |
 | E12 | `TERM_ENDED` | job, admin `ACTIVATE` with `until` elapsed | `ACTIVE` (manual term, flag set or not) | `EXPIRED`, `cancelAtPeriodEnd = false` | `NONE` | `READ_ONLY` |
 | E13 | `RESUBSCRIBED` | verified success of an `sb` charge | `CANCELED`, `EXPIRED`, or `ACTIVE` in `MANUAL` mode | `ACTIVE`; starts clean: `cancelAtPeriodEnd = false`, `complimentary = false`, no pending change, no grace, `manualRestriction = false`, `billingMode = PAYSTACK` (also when it comes from `MANUAL`), new anchor and period | `CURRENT` | `FULL` |
 | E14 | `PLAN_CHANGED` | verified upgrade, scheduled change applied at renewal, admin `CHANGE_PLAN` | `TRIALING`, `ACTIVE` (admin: also `PAST_DUE`) | unchanged | unchanged | unchanged |
 | E15 | `ACCESS_RESTRICTED_MANUAL` / `ACCESS_RESTORED_MANUAL` | admin `RESTRICT` / `RESTORE` | `TRIALING`, `ACTIVE`, `PAST_DUE`, never `complimentary` (a complimentary plan is always `FULL`, invariant 2) | unchanged | unchanged | `RESTRICT`: `READ_ONLY` and `manualRestriction = true`; `RESTORE`: clears the flag and recomputes the access from the lifecycle and grace rules (a billing restriction after grace stays) |
-| E16 | `COMPLIMENTARY_GRANTED` | admin | any live or ended state (flag set or not) | `ACTIVE`, `complimentary = true`, `cancelAtPeriodEnd = false`, pending change, grace and `manualRestriction` cleared | `NONE` | `FULL` |
+| E16 | `COMPLIMENTARY_GRANTED` | admin | any live or ended state (flag set or not), and `AWAITING_PAYMENT` (PLAN-07a) | `ACTIVE`, `complimentary = true`, `cancelAtPeriodEnd = false`, pending change, grace and `manualRestriction` cleared | `NONE` | `FULL` |
 | E17 | `COMPLIMENTARY_ENDED` | admin or job at `until` | `ACTIVE` with `complimentary` | with a card: `ACTIVE`, due at once (a renewal charge at the end instant, anchor = end instant); without a card: `PAST_DUE` with reason `NO_CARD` | `CURRENT` then per the charge; `FAILED` for `NO_CARD` | `FULL`; `GRACE` for `NO_CARD` |
 | E18 | `TRIAL_EXTENDED` | admin `EXTEND_TRIAL` | `TRIALING` | `TRIALING` | unchanged | unchanged |
 | E19 | `CARD_ATTACHED` | member card verify while `billingMode = MANUAL` | `TRIALING`, `ACTIVE` | unchanged, `billingMode = PAYSTACK` | `NONE` -> `CURRENT` | unchanged |
 | E20 | `TRIAL_NO_CARD_REACHED` | job at `trialEndsAt` for a `MANUAL` tenant without a card (O4) | `TRIALING` (`MANUAL`) | `PAST_DUE`, reason `NO_CARD` | `FAILED` | `GRACE` |
+| E21 | `AWAITING_PAYMENT_STARTED` | PLAN-07a: provisioning complete with a card, no trial (plan `trialDays` 0 or trial withheld, 5.7) | none | `AWAITING_PAYMENT` (plan, interval `MONTHLY`, locked price, `billingMode = PAYSTACK`, no period, no `nextBillingAt`) | `NONE` | `LOCKED` |
+| E22 | `FIRST_PAYMENT_STARTED` | PLAN-07a: member `first-payment` about to send the charge | `AWAITING_PAYMENT` (`paymentStatus` not `PENDING`) | `AWAITING_PAYMENT` | `PENDING` | `LOCKED` |
+| E23 | `FIRST_PAYMENT_FAILED` | verified decline of the first charge (member call, webhook, reconciliation) | `AWAITING_PAYMENT` (`PENDING`) | `AWAITING_PAYMENT` (no grace, no retry schedule) | `FAILED` | `LOCKED` |
+| E24 | `FIRST_PAYMENT_SUCCEEDED` | verified success of the first (`sb`) charge; also at once at provisioning for a plan priced 0 | `AWAITING_PAYMENT` | `ACTIVE`; period `[paidAt, paidAt + interval)`, new anchor, `nextBillingAt` = period end | `CURRENT` | `FULL` |
 
 Diagram (lifecycle only; the other two fields move as in the table):
 
@@ -203,10 +209,11 @@ Examples of combined states (every example in this document that carries a `stat
 |---|---|
 | `SubscriptionStateService` | the ONLY writer of `tenant_subscriptions` and of the `tenants` projection columns `subscription_status`, `trial_ends_at`, `access_state`, `billing_managed` (an architecture test enforces it). Callers (jobs, webhook worker, member API, admin API, the PLAN-01 bridge) submit events; the service validates the transition, writes, audits and publishes |
 | billing job (trial conversion, renewals, retries, grace expiry, reminders) | E2-E8, E11, E12, E17, E20 |
-| webhook worker and reconciliation | E2, E4, E5, E6, E8 and payment row transitions, always after `verify` (section 12) |
-| member API | E3, E9, E10, E13, E14, E19 |
+| webhook worker and reconciliation | E2, E4, E5, E6, E8, E23, E24 and payment row transitions, always after `verify` (section 12) |
+| member API | E3, E9, E10, E13, E14, E19, E22 (PLAN-07a) |
+| provisioning (card step) | E1, or E21 when no trial applies (then E24 at once for a plan priced 0) |
 | platform admin API | E9-E19 via `actions`, `complimentary`, refunds (the refund itself changes no state, section 7.10) |
-| the PLAN-01 bridge `PUT /platform/tenants/{slug}/plan` | only for `MANUAL` tenants, routed through the service and audited as MANUAL; `409 BILLING_MANAGED` for a tenant with `billingMode = PAYSTACK` and a live subscription (O22) |
+| the PLAN-01 bridge `PUT /platform/tenants/{slug}/plan` | only for `MANUAL` tenants, routed through the service and audited as MANUAL; `409 BILLING_MANAGED` for a tenant with `billingMode = PAYSTACK` and a live subscription (O22), also while `AWAITING_PAYMENT` (PLAN-07a) |
 
 ### 3.4 Mapping to the existing projection and to `readOnly` ([plans.md](plans.md) section 13)
 
@@ -214,7 +221,7 @@ Examples of combined states (every example in this document that carries a `stat
 |---|---|
 | `TRIALING` | `TRIALING` |
 | `ACTIVE` | `ACTIVE` |
-| `PAST_DUE` | `PAST_DUE` |
+| `PAST_DUE`, `AWAITING_PAYMENT` (PLAN-07a: the enum is unchanged; "owes money, not running") | `PAST_DUE` |
 | `CANCELED`, `EXPIRED` | `CANCELED` |
 
 `tenants.access_state` and `tenants.billing_managed` (`billingMode = PAYSTACK`) are new projection columns. `readOnly` of `GET /api/v1/admin/subscription` stays computed per request, never cached, and becomes:
@@ -224,7 +231,7 @@ readOnly = (accessState == READ_ONLY)
         OR (NOT billingManaged AND ( status == CANCELED OR (status == TRIALING AND trialEndsAt != null AND now >= trialEndsAt) ))
 ```
 
-so a billing-managed tenant whose trial just ended is NOT read-only (the instant a trial ends the system charges, it does not restrict: M1); a `GRACE` tenant is not read-only; `MANUAL` tenants and tenants without a subscription row keep the pre-billing rule unchanged. (Monitoring: the trial-conversion lag metric alerts when a billing-managed trial is overdue for more than a few rounds.)
+so a billing-managed tenant whose trial just ended is NOT read-only (the instant a trial ends the system charges, it does not restrict: M1); a `GRACE` tenant is not read-only; `MANUAL` tenants and tenants without a subscription row keep the pre-billing rule unchanged. (Monitoring: the trial-conversion lag metric alerts when a billing-managed trial is overdue for more than a few rounds.) A store `AWAITING_PAYMENT` (access `LOCKED`, billing-managed) is not `readOnly` either: the lock is a separate, stronger rule enforced before any controller (7.13.2) and lifted, without any write, while billing is off or our own Paystack keys are not verified.
 Every plans.md section 13 example still holds. Platform tenant summaries gain the keys of [platform-tenants.md](platform-tenants.md#billing-fields-bill-00).
 
 The keys added to every platform tenant summary object (list rows, detail, the `tenant` of an action response, the answer of `PUT .../plan`; [platform-tenants.md](platform-tenants.md#billing-fields-bill-00)), shown as a fragment of the object (a tenant with a running subscription, and one in grace):
@@ -379,7 +386,7 @@ The seed (migration) is the **Default** column; identity fields are `null` until
         "COMPLIMENTARY_ENDED": true,
         "CARD_EXPIRING": true,
         "CARD_UPDATED": true,
-        "TRIAL_NOT_GRANTED": true
+        "FIRST_PAYMENT_REQUIRED": true
       },
       "invoiceNumberFormat": "SUB-{YYYY}-{NNNNNN}",
       "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -525,7 +532,7 @@ The seed (migration) is the **Default** column; identity fields are `null` until
         "COMPLIMENTARY_ENDED": true,
         "CARD_EXPIRING": true,
         "CARD_UPDATED": true,
-        "TRIAL_NOT_GRANTED": true
+        "FIRST_PAYMENT_REQUIRED": true
       },
       "invoiceNumberFormat": "SUB-{YYYY}-{NNNNNN}",
       "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -673,7 +680,7 @@ While billing is paused by a platform fault the settings view carries the loud i
         "COMPLIMENTARY_ENDED": true,
         "CARD_EXPIRING": true,
         "CARD_UPDATED": true,
-        "TRIAL_NOT_GRANTED": true
+        "FIRST_PAYMENT_REQUIRED": true
       },
       "invoiceNumberFormat": "SUB-{YYYY}-{NNNNNN}",
       "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -817,7 +824,7 @@ While billing is paused by a platform fault the settings view carries the loud i
     "COMPLIMENTARY_ENDED": true,
     "CARD_EXPIRING": true,
     "CARD_UPDATED": true,
-    "TRIAL_NOT_GRANTED": true
+    "FIRST_PAYMENT_REQUIRED": true
   },
   "invoiceNumberFormat": "SUB-{YYYY}-{NNNNNN}",
   "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -915,7 +922,7 @@ While billing is paused by a platform fault the settings view carries the loud i
         "COMPLIMENTARY_ENDED": true,
         "CARD_EXPIRING": true,
         "CARD_UPDATED": true,
-        "TRIAL_NOT_GRANTED": true
+        "FIRST_PAYMENT_REQUIRED": true
       },
       "invoiceNumberFormat": "SUB-{YYYY}-{NNNNNN}",
       "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -1059,7 +1066,7 @@ Invalid requests (each is rejected by the schema and by the server with `400`, n
     "COMPLIMENTARY_ENDED": true,
     "CARD_EXPIRING": true,
     "CARD_UPDATED": true,
-    "TRIAL_NOT_GRANTED": true
+    "FIRST_PAYMENT_REQUIRED": true
   },
   "invoiceNumberFormat": "SUB-{YYYY}-{NNNNNN}",
   "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -1154,7 +1161,7 @@ Invalid requests (each is rejected by the schema and by the server with `400`, n
     "COMPLIMENTARY_ENDED": true,
     "CARD_EXPIRING": true,
     "CARD_UPDATED": true,
-    "TRIAL_NOT_GRANTED": true
+    "FIRST_PAYMENT_REQUIRED": true
   },
   "invoiceNumberFormat": "SUB-{YYYY}-{NNNNNN}",
   "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -1249,7 +1256,7 @@ Invalid requests (each is rejected by the schema and by the server with `400`, n
     "COMPLIMENTARY_ENDED": true,
     "CARD_EXPIRING": true,
     "CARD_UPDATED": true,
-    "TRIAL_NOT_GRANTED": true
+    "FIRST_PAYMENT_REQUIRED": true
   },
   "invoiceNumberFormat": "INV-{YYYY}",
   "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -1354,7 +1361,7 @@ Invalid requests (each is rejected by the schema and by the server with `400`, n
     "COMPLIMENTARY_ENDED": true,
     "CARD_EXPIRING": true,
     "CARD_UPDATED": true,
-    "TRIAL_NOT_GRANTED": true
+    "FIRST_PAYMENT_REQUIRED": true
   },
   "invoiceNumberFormat": "SUB-{YYYY}-{NNNNNN}",
   "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -1449,7 +1456,7 @@ Invalid requests (each is rejected by the schema and by the server with `400`, n
     "COMPLIMENTARY_ENDED": true,
     "CARD_EXPIRING": true,
     "CARD_UPDATED": true,
-    "TRIAL_NOT_GRANTED": true
+    "FIRST_PAYMENT_REQUIRED": true
   },
   "invoiceNumberFormat": "SUB-{YYYY}-{NNNNNN}",
   "receiptNumberFormat": "REC-{YYYY}-{NNNNNN}",
@@ -1842,7 +1849,7 @@ The decision is taken at `POST /verify` (the moment the OTP is accepted) and sto
 | `cardRequired` | boolean | same | `true` only in `AWAITING_CARD` (a card still has to be added); `false` afterwards |
 | `cardSetupToken` | string | **verify response only**, only while `phase = AWAITING_CARD` | random (>= 32 characters of `A-Za-z0-9_-`), shown once, stored hashed, single use for a successful authorization, expires in <= 30 minutes, bound to the signup's tenant id. **Never returned by `/status`** (that endpoint is unauthenticated and polled by slug; returning the token there would hand it to anyone who knows a slug) |
 | `cardSetupExpiresAt` | timestamp | with the token | expiry of the token |
-| `cardSetup` | object | with the token | everything the card step displays, from the server only: `plan {code,name}` (the default sign-up plan), `trialEligible` (false when the owner e-mail already had a trial in this environment, 5.7), `trialDays` (0 when not eligible), `trialEndsAtEstimate` (now + `trialDays`; the real value is set when provisioning completes, a few seconds later, so the UI says "on or about"), `firstChargePesewas` (the plan's monthly price: the first charge, automatic at trial end), `verificationAmountPesewas` (the hold, refunded at once, O1), `currency` |
+| `cardSetup` | object | with the token | everything the card step displays, from the server only: `plan {code,name}` (the default sign-up plan), `trialEligible` (false when the owner e-mail already had a trial in this environment, 5.7), `trialDays` (0 when not eligible), `trialEndsAtEstimate` (now + `trialDays`; the real value is set when provisioning completes, a few seconds later, so the UI says "on or about"), `firstChargePesewas` (the plan's monthly price: the first charge, automatic at trial end; with no trial it is the amount the member pays to open the store, 7.13), `verificationAmountPesewas` (the hold, refunded at once, O1), `currency`, `firstPaymentRequired` (PLAN-07a: `true` when `trialDays` is 0 and the plan is not free (price 0 opens at once, 5.5 item 3), because the plan has no trial or the trial is withheld: the store is created locked and opens once the member pays, 7.13; the card step copy says so) |
 
 <!-- example: verify-accepted-card-required response OnboardingCardEnvelope 202 -->
 ```json
@@ -1865,13 +1872,14 @@ The decision is taken at `POST /verify` (the moment the OTP is accepted) and sto
       "trialEndsAtEstimate": "2026-12-11T09:30:00Z",
       "firstChargePesewas": 14900,
       "verificationAmountPesewas": 100,
-      "currency": "GHS"
+      "currency": "GHS",
+      "firstPaymentRequired": false
     }
   }
 }
 ```
 
-A repeat owner (`oneTrialPerCard`, 5.7): no free trial, the first charge happens at provisioning, the card step says so:
+A repeat owner (`oneTrialPerCard`, 5.7), or a default plan with `trialDays` 0 (then `trialEligible` stays `true` and `trialDays` is 0): no free trial, so `firstPaymentRequired` is `true`; the store is created locked (`AWAITING_PAYMENT`) and opens once the member pays the first period from the "Complete your payment" screen (7.13). Nothing is charged automatically. The card step says so:
 
 <!-- example: verify-accepted-card-required-no-trial response OnboardingCardEnvelope 202 -->
 ```json
@@ -1894,7 +1902,8 @@ A repeat owner (`oneTrialPerCard`, 5.7): no free trial, the first charge happens
       "trialEndsAtEstimate": "2026-11-27T09:26:00Z",
       "firstChargePesewas": 14900,
       "verificationAmountPesewas": 100,
-      "currency": "GHS"
+      "currency": "GHS",
+      "firstPaymentRequired": true
     }
   }
 }
@@ -1982,7 +1991,7 @@ it records the setup (reference, amount, environment, token) and returns ONLY th
 Header `X-Card-Setup-Token` required. The server calls Paystack `verify` for the reference (never trusts the redirect or any client value, S3) and accepts ONLY when all hold:
 the reference is the one initialized for this token's signup, the transaction is `success`, amount equals `cardVerificationAmountPesewas`, currency `GHS`, `authorization.reusable == true`, `authorization.channel` is in `recurringChannels`, and the customer e-mail equals the signup owner e-mail (case-insensitive).
 Then, in one unit of work: the one-trial-per-card check runs (5.7), the authorization is stored (`authorization_code` encrypted, S1; display data brand, last4, expiry, bank), the verification payment is recorded `SUCCESS` with purpose `CARD_VERIFY` and **refunded immediately** (an adjustment row of type `REFUND`, reason `CARD_VERIFY`; **no invoice, no receipt, no credit note**: a verification hold is not a sale, BR-04), and provisioning is queued. A refund call that fails does not block the signup: it is retried by the billing job and shows as an open item in the console until done.
-`200` returns the new phase, the card display data and `trialGranted` (false when 5.7 withheld the trial). The call is **idempotent**: repeating it with the same reference and token within 15 minutes of success returns the same `200` without side effects (a browser refresh on the callback page).
+`200` returns the new phase, the card display data, `trialGranted` (true only when a trial will start: false when 5.7 withheld it or the plan has 0 trial days) and `firstPaymentRequired` (PLAN-07a: its negation, except `false` for a free plan, which opens at once; the store will be created locked and the member pays to open it, 7.13). The call is **idempotent**: repeating it with the same reference and token within 15 minutes of success returns the same `200` without side effects (a browser refresh on the callback page).
 (`GET` with a server-side effect is the board's contract; the custom header makes it non-forgeable cross-site and the result is idempotent.)
 
 <!-- example: card-callback-verified response CardSetupVerifyEnvelope 200 -->
@@ -2002,7 +2011,8 @@ Then, in one unit of work: the one-trial-per-card check runs (5.7), the authoriz
       "bank": "Test Bank",
       "expiringSoon": false
     },
-    "trialGranted": true
+    "trialGranted": true,
+    "firstPaymentRequired": false
   }
 }
 ```
@@ -2024,7 +2034,8 @@ Then, in one unit of work: the one-trial-per-card check runs (5.7), the authoriz
       "bank": "Test Bank",
       "expiringSoon": false
     },
-    "trialGranted": false
+    "trialGranted": false,
+    "firstPaymentRequired": true
   }
 }
 ```
@@ -2095,9 +2106,9 @@ Failures (the token survives failed attempts, not a success; at most 5 failed at
 ### 5.5 After the card is on file
 
 1. Provisioning runs as today (PENDING -> PROVISIONING -> ACTIVE). Provisioning failure leaves no subscription row and keeps the card (BILL-02 AC4).
-2. In the SAME transaction as the tenant becoming `ACTIVE`, the subscription row is created: event E1 (`TRIALING`, payment `CURRENT`, access `FULL`, `billingMode PAYSTACK`, `environment` = the active one, `next_billing_at = trial_ends_at`, locked price = the default plan's monthly price at that moment, interval `MONTHLY`, anchor = `trial_ends_at`).
-3. `trialDays` of the default plan (>= 1, [plans.md](plans.md) section 7) sets `trial_ends_at` once. A plan with `trialDays = 0` is impossible as the default sign-up plan. **Exception (5.7):** when the trial is withheld (`trialGranted: false`), `trial_ends_at` is the provisioning-complete instant itself (a zero-length trial); the subscription is `TRIALING` for at most one billing round and the first charge is taken by the normal trial-end job (7.2). A billing-managed tenant in that moment is not read-only (3.4).
-4. The first charge happens automatically at `trial_ends_at` (section 7.2).
+2. In the SAME transaction as the tenant becoming `ACTIVE`, the subscription row is created: with a trial, event E1 (`TRIALING`, payment `CURRENT`, access `FULL`, `billingMode PAYSTACK`, `environment` = the active one, `next_billing_at = trial_ends_at`, locked price = the default plan's monthly price at that moment, interval `MONTHLY`, anchor = `trial_ends_at`).
+3. `trialDays` of the default plan (>= 0, [plans.md](plans.md) section 7) sets `trial_ends_at` once. **No trial (PLAN-07a):** when the plan has `trialDays = 0` or the trial is withheld (5.7), no trial starts and no trial mark is written: the row is created by E21 in `AWAITING_PAYMENT` / payment `NONE` / access `LOCKED` (plan, interval `MONTHLY`, locked price = the plan's monthly price, `billingMode PAYSTACK`, `environment` = the active one, no `trial_ends_at`, no period, no `next_billing_at`), and the `FIRST_PAYMENT_REQUIRED` e-mail is queued (16.2). Nothing is charged automatically; the member pays from the locked admin (7.13). A plan priced 0 has nothing to pay: E21 is followed at once by E24 (`ACTIVE`, period `[now, now + 1 month)`), no e-mail. There is no zero-length `TRIALING` any more (rows created before PLAN-07a: 7.13.6).
+4. With a trial, the first charge happens automatically at `trial_ends_at` (section 7.2).
 5. A signup abandoned at the card step is a PENDING tenant that follows the existing stale-signup purge ([onboarding.md](onboarding.md) section 6); the stored token and card setup rows die with it. No money was moved except a possible verification hold that was refunded or is listed for refund.
 6. `POST /resend` and `POST /verify` on a signup that is `AWAITING_CARD`: allowed (a fresh OTP gives a fresh token and invalidates the old one; this is how a user who lost the token or whose token expired restarts). The OTP rules, lockouts and resend limits of onboarding.md are unchanged.
 
@@ -2111,9 +2122,9 @@ Validate `reference` (charset `A-Za-z0-9-`, length 8..64) on the callback route,
 Without a rule a member could cancel during the trial (no charge, 7.3) and sign up again with a new e-mail and the same card, for ever. With `oneTrialPerCard`:
 
 - The billing service keeps, per ENVIRONMENT, a keyed hash (HMAC-SHA-256 with a server secret, never a plain hash) of the owner e-mail (lower-cased) and a keyed hash of Paystack's card fingerprint (`authorization.signature`). Neither value is ever returned by an API (S1), logged or put in an audit row; only the hashes are stored, in `billing_trial_marks` (insert-only; a row is written when a trial STARTS).
-- **At `verify` (OTP accepted):** if the owner e-mail hash is already marked in this environment, `cardSetup.trialEligible` is `false` and `trialDays` is `0` (the card step says "no free trial, the first charge is taken when your store is created", copy from the frontend, driven by `trialEligible`).
-- **At `callback-verify`:** if the card fingerprint hash is already marked in this environment (any other tenant), the trial is withheld too (`trialGranted: false`). The card is still accepted; the member is told on the callback result and by the `TRIAL_NOT_GRANTED` e-mail.
-- **Provisioning with no trial:** `trial_ends_at` = the provisioning-complete instant, `TRIALING` for one round, then the normal trial-end charge (7.2): purpose `TRIAL_CONVERSION`, reference `sub-<env>-<tenantId>-tc-0-1`, failure policy of section 8 (grace and retries as for any first charge). No new state, event or access value exists for it.
+- **At `verify` (OTP accepted):** if the owner e-mail hash is already marked in this environment, `cardSetup.trialEligible` is `false` and `trialDays` is `0` and `firstPaymentRequired` is `true` (the card step says "no free trial, pay to open your store", copy from the frontend, driven by `firstPaymentRequired`).
+- **At `callback-verify`:** if the card fingerprint hash is already marked in this environment (any other tenant), the trial is withheld too (`trialGranted: false`). The card is still accepted; the member is told on the callback result (`firstPaymentRequired: true`) and by the `FIRST_PAYMENT_REQUIRED` e-mail.
+- **Provisioning with no trial (PLAN-07a, owner decision 2026-12-02; replaces the zero-length `TRIALING` trial, the `TRIAL_NOT_GRANTED` e-mail and the automatic charge):** exactly the pay-first flow of a plan with 0 trial days (5.5 item 3, 7.13): `AWAITING_PAYMENT` / `LOCKED`, the `FIRST_PAYMENT_REQUIRED` e-mail with `reason` `TRIAL_ALREADY_USED`, the member pays to open the store.
 - When a trial is granted both hashes are marked. A TEST-environment mark never affects LIVE. Turning the setting off stops the checks and keeps the marks.
 - A platform admin can still grant a trial deliberately (`EXTEND_TRIAL`, 7.11); the rule limits only the automatic signup trial.
 
@@ -2341,7 +2352,8 @@ A trial is never charged without a card on file: a `PAYSTACK` subscription alway
         "canReactivate": true,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [
         {
@@ -2435,7 +2447,8 @@ A trial is never charged without a card on file: a `PAYSTACK` subscription alway
         "canReactivate": true,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [
         {
@@ -2509,7 +2522,8 @@ A trial is never charged without a card on file: a `PAYSTACK` subscription alway
       "canReactivate": false,
       "canUpdateCard": true,
       "canRetryPayment": false,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [],
     "version": 7
@@ -2624,7 +2638,8 @@ A trial is never charged without a card on file: a `PAYSTACK` subscription alway
         "canReactivate": false,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [],
       "version": 13
@@ -2908,12 +2923,12 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
 
 | `action` | Extra fields | Legal from | Effect |
 |---|---|---|---|
-| `ACTIVATE` | `until?` (future, <= 5 years) | any live or ended state | `ACTIVE`, access `FULL`, payment `NONE`, `MANUAL` mode (the paid period of the old life is gone, a pending change and a cancellation flag are cleared); without `until` open-ended; with `until` a fixed term whose end is `nextBillingAt`: the billing round ends it (E12, `EXPIRED`, `READ_ONLY`, `SUBSCRIPTION_ENDED` mail). Not for a `complimentary` subscription (use the complimentary endpoints); `409 PAYMENT_PENDING` while a charge is in flight (it would settle into a manual subscription: resolve or release it first) |
+| `ACTIVATE` | `until?` (future, <= 5 years) | any live or ended state, and `AWAITING_PAYMENT` (PLAN-07a: opens a locked store without payment) | `ACTIVE`, access `FULL`, payment `NONE`, `MANUAL` mode (the paid period of the old life is gone, a pending change and a cancellation flag are cleared); without `until` open-ended; with `until` a fixed term whose end is `nextBillingAt`: the billing round ends it (E12, `EXPIRED`, `READ_ONLY`, `SUBSCRIPTION_ENDED` mail). Not for a `complimentary` subscription (use the complimentary endpoints); `409 PAYMENT_PENDING` while a charge is in flight (it would settle into a manual subscription: resolve or release it first) |
 | `RESTRICT` | | `TRIALING`, `ACTIVE`, `PAST_DUE`, not complimentary, not already restricted | access `READ_ONLY` now, `manualRestriction = true` (survives payments until `RESTORE`) |
 | `RESTORE` | | with `manualRestriction` | clears it and recomputes the access from the lifecycle and grace rules |
 | `EXTEND_TRIAL` | `trialEndsAt` (later than the current, in the future, <= now + 365 days) | `TRIALING` | E18: moves the first charge and the reminders (unsent trial reminders are rescheduled) |
 | `CHANGE_PLAN` | `planId`, `interval?`, `charge?`, `allowInactive?` | `TRIALING`, `ACTIVE`, `PAST_DUE`, not complimentary | immediate, no charge, the price lock becomes the catalog price of the new plan and interval (a pending change is cleared; an inactive or private target needs `allowInactive: true`, else `409 CHANGE_NOT_ALLOWED PLAN_NOT_PURCHASABLE`); with `charge: true` through the normal prorated path of the member API with the console as caller (classification and amount from server state, the stored card is charged, a downgrade or interval change is scheduled for the period end as for a member; the member rules `CHANGE_NOT_ALLOWED` apply, `409 PAYMENT_FAILED` on a decline, `202` when the outcome is not known yet; **`Idempotency-Key` required**); the SUPER_ADMIN's reason is audited as `ADMIN_PLAN_CHANGED` (`ADMIN_PLAN_CHANGE_PENDING` for a `202`) |
-| `CANCEL_NOW` | | `TRIALING`, `ACTIVE`, `PAST_DUE`, not complimentary | E11 now: `CANCELED`, `READ_ONLY` (no refund) |
+| `CANCEL_NOW` | | `TRIALING`, `ACTIVE`, `PAST_DUE`, `AWAITING_PAYMENT` (PLAN-07a), not complimentary | E11 now: `CANCELED`, `READ_ONLY` (no refund) |
 | `CANCEL_AT_PERIOD_END` | | same, flag not set | E9 |
 | `REACTIVATE` | | same, flag set | E10: the admin's reversal of a scheduled cancellation on the tenant's behalf (an ended subscription is not offered it) |
 | `RETRY_PAYMENT_NOW` | | `PAST_DUE` in `PAYSTACK` mode, or in a `NO_CARD` grace | ONE attempt through the section 8 path with the card on file (`409 CARD_REQUIRED` without one, `409 BILLING_NOT_CONFIGURED` with billing off; `409 PAYMENT_PENDING` while one is in flight, with `reason PAYMENT_UNDER_REVIEW` when it is flagged: a flagged payment is never retried, re-sent or re-verified, release it first, 11.10; **`Idempotency-Key` required**). `200` with the detail, `202` when the attempt's outcome is not known yet (it stays `PENDING`) |
@@ -3461,6 +3476,205 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
 Tenants that exist before billing (backfilled `TRIALING` with `trial_ends_at = now + 14 days`, or set `ACTIVE` / `CANCELED` by hand) get `billingMode = MANUAL`, `billingManaged = false`: they keep working under the pre-billing rule, have no card, are never charged and never enter the retry machinery. Their summary shows `billingMode MANUAL`, `card null` and (while trialing) the `TRIAL_NO_CARD` banner asking for a card (example `summary-manual-trial`, 9.1).
 When a `MANUAL` member verifies a card (9.5) the tenant converts to `PAYSTACK` (E19) with its current `trialEndsAt` kept (a `TRIALING` one will be charged at that date); a `MANUAL` `ACTIVE` tenant subscribes with `POST /subscribe` (7.5, charged now). A `MANUAL` trial that reaches its end WITHOUT a card enters the failure policy with reason `NO_CARD` (E20: grace and reminders, zero charge attempts; a card added during grace triggers one immediate charge, 8.7). The PLAN-01 bridge keeps working for `MANUAL` tenants and is refused with `409 BILLING_MANAGED` for `PAYSTACK` ones (O22).
 
+### 7.13 No free trial: the store is created locked until its first payment (PLAN-07a, owner decision 2026-12-02)
+
+A plan is not forced to include a free trial: `trialDays` 0 is valid on every plan, including the default sign-up plan ([plans.md](plans.md) section 7). The base plan is not free, so a member who gets no trial pays before using the admin.
+
+#### 7.13.1 When and what
+
+- **Causes** (both follow the same flow, owner choice 2): the default plan has `trialDays` 0 (`reason` `NO_TRIAL_ON_PLAN`), or `oneTrialPerCard` withheld the trial (5.7, `reason` `TRIAL_ALREADY_USED`).
+- **Signup is unchanged up to provisioning** (owner choice 1, "store created, locked"): the card step still runs (the card is verified and the hold refunded, 5.4), the store is provisioned, and in the same transaction as the tenant becoming `ACTIVE` the subscription is created by E21: `AWAITING_PAYMENT`, payment `NONE`, access `LOCKED`, the plan, interval `MONTHLY`, the locked price (the plan's monthly price), `billingMode PAYSTACK`, the active environment, no trial, no period, no `nextBillingAt`. No trial mark is written (no trial started). The `FIRST_PAYMENT_REQUIRED` e-mail is queued (16.2).
+- **Nothing is ever charged automatically.** No job selects the row (the trial-end, renewal, retry, grace, reminder and term jobs select other lifecycles and a billing date it does not have). The member clicks Pay (7.13.3).
+- **A plan priced 0** has nothing to pay: E21 is followed at once by E24 (`ACTIVE`, period `[now, now + 1 month)`), no payment row, no e-mail; the store is never locked.
+- **An unpaid store is never deleted automatically**, and nothing expires it. The platform admin may end it with `CANCEL_NOW` (E11, 7.13.5).
+
+#### 7.13.2 The lock (`402 FIRST_PAYMENT_REQUIRED`)
+
+While the store's `accessState` is `LOCKED` **and** billing is usable (billing enabled AND the active environment's credentials `VERIFIED`), every request of a member of staff (`ADMIN` or `FRONT_DESK`) on the store's host is answered:
+
+<!-- example: first-payment-required-error response CodeErrorEnvelope 402 -->
+```json
+{
+  "description": "Complete your first payment to open your store.",
+  "data": {
+    "code": "FIRST_PAYMENT_REQUIRED"
+  }
+}
+```
+
+except these routes (exactly; compared without the query string):
+
+| Route | Why |
+|---|---|
+| `/api/v1/admin/billing/**` (any method) | pay (`POST /first-payment`), the summary, replace the card (`card/initialize`, `card/verify`), billing history and documents; the usual role rules of section 9 still apply (FRONT_DESK: `GET /summary` only) |
+| `GET /api/v1/admin/subscription` | the plan panel (`readOnly` is `false`: the lock is not read-only mode, 3.4) |
+| `/api/v1/auth/**` (any method) | sign in and out, OTP, refresh, `GET /auth/me` (own profile), password reset and change |
+| the anonymous storefront reads: `GET /api/v1/theme`, `GET /api/v1/category/all`, `GET /api/v1/product/{featured,listing,search,by-ids}`, `GET /api/v1/product/{slug}`, `POST /api/v1/product/{slug}/view` | a staff cookie sent while browsing the shop never turns a public read into a `402` |
+
+- **Order of checks:** tenant resolution (`400`/`404`/`423`), authentication (`401`) and the URL role rules of `SecurityConfig` (`403`) come first; the lock is checked next, BEFORE the controller and its method-level `@PreAuthorize`, the plan gate and validation. So a locked FRONT_DESK calling an ADMIN-only admin route gets `402`, not `403` (nothing is learned: both say "not now"). The lock is ONE error code for every refused route.
+- **Who is never locked:** customers (`CUSTOMER` role) and anonymous callers. The storefront of a locked store behaves like a read-only / expired store (no new storefront behaviour in PLAN-07a); the platform host and the platform console are unaffected.
+- **Source of truth:** the access state is read through the generation-guarded entitlement cache (tenant from `TenantContext` only), evicted after the commit of every state change (17.4), so the lock is applied and lifted at once and one tenant's state never locks or unlocks another.
+- **Billing off or a platform fault keeps today's rule (no lock).** With billing switched off, or the active environment's credentials not `VERIFIED` (our own keys rejected, 20.6 Option A), the member could not pay, so the lock is not enforced: the staff get the admin back, nothing is written, the state stays `AWAITING_PAYMENT` / `LOCKED` and the lock applies again as soon as billing works. The `FIRST_PAYMENT_REQUIRED` banner is shown only while the lock is enforced.
+- The lock is not plan-gating and not read-only mode: `402 SUBSCRIPTION_INACTIVE` and `readOnly` are unchanged.
+
+#### 7.13.3 `POST /api/v1/admin/billing/first-payment`
+
+ADMIN, header `Idempotency-Key` (8..64 characters of `A-Za-z0-9_-`, 9.6 rules), no body. ONE charge of the subscription's locked price (plus tax in exclusive mode, 6.6) for its interval, with the default card on file (Paystack `charge_authorization`). The payment row is inserted (purpose `RENEWAL`, reference `sub-<env>-<tenantId>-sb-<generation>-<attempt>`, the new-subscription kind of 7.5) and E22 recorded (payment `PENDING`) BEFORE Paystack is called; the outcome comes from `verify` only (BR-03).
+
+| Outcome | Answer | State |
+|---|---|---|
+| success (verified) | `200` `SubscribeResult` with `outcome` `APPLIED`, the payment, and the new summary | E24: `ACTIVE` / `CURRENT` / `FULL`; the paid period starts at the payment (`[payment instant, + 1 interval)`, anchor = that instant, `nextBillingAt` = period end); full access at once (the cache is evicted on commit). Invoice and receipt by the existing path (10.1), the `PAYMENT_SUCCEEDED` e-mail (16.2). In reports it is a new subscription, never a trial conversion (14.2) |
+| unknown (timeout, `pending`) | `202` `SubscribeResult` with `outcome` `PAYMENT_PENDING` | still `AWAITING_PAYMENT` / `PENDING` / `LOCKED`; resolved by `verify`, the webhook or reconciliation (12, 13), never by charging again; poll `GET /payments/{id}` or the summary |
+| declined (or a verified status mismatch) | `409 PAYMENT_FAILED` with the payment | E23: `AWAITING_PAYMENT` / `FAILED` / `LOCKED`, no grace, no retry schedule, no e-mail; the member may replace the card and pay again |
+| verified but flagged (amount, currency, customer mismatch: 11.6.1) | `202` `PAYMENT_PENDING` | the payment stays in flight; the summary shows `PAYMENT_UNDER_REVIEW`; further calls answer `409 PAYMENT_PENDING` reason `PAYMENT_UNDER_REVIEW`; only ops release it (11.10: released = `FAILED`, then E23; the member may pay again) |
+
+Retry safety: the same `Idempotency-Key` replays the stored answer (including the `409 PAYMENT_FAILED`) and never charges again; a different key while a charge is in flight is `409 PAYMENT_PENDING` (S4: at most one payment in flight, so never two `SUCCESS` payments for one period); after success every call is `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE`. A success that arrives late (webhook or reconciliation of a pending charge) applies E24 exactly once (the ledger rules of 12.6).
+
+Refusals: not awaiting (already open, never locked, ended, `MANUAL`, plan priced 0): `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE`; no card on file in the subscription's environment: `409 CARD_REQUIRED`; a charge in flight: `409 PAYMENT_PENDING` (or reason `PAYMENT_UNDER_REVIEW`); billing off or credentials not verified: `409 BILLING_NOT_CONFIGURED`; no key: `400 IDEMPOTENCY_KEY_REQUIRED`; rate limit: `429` (the plan-change bucket, 18).
+
+**Replace the card first:** `POST /card/initialize` then `POST /card/verify` (9.5) work while locked; while `AWAITING_PAYMENT` the verify only replaces the default card (nothing is charged automatically, unlike the `PAST_DUE` retry of 8.6); the frontend then calls `POST /first-payment`.
+
+<!-- example: first-payment-result response SubscribeResultEnvelope 200 -->
+```json
+{
+  "description": null,
+  "data": {
+    "outcome": "APPLIED",
+    "payment": {
+      "id": 9031,
+      "reference": "sub-l-31-sb-1-1",
+      "purpose": "RENEWAL",
+      "status": "SUCCESS",
+      "amountPesewas": 14900,
+      "currency": "GHS",
+      "attemptNo": 1,
+      "planCode": "STARTER",
+      "planName": "Starter",
+      "interval": "MONTHLY",
+      "periodStart": "2026-12-02T10:00:00Z",
+      "periodEnd": "2027-01-02T10:00:00Z",
+      "createdAt": "2026-12-02T10:00:00Z",
+      "paidAt": "2026-12-02T10:00:05Z",
+      "failureCode": null,
+      "refundedPesewas": 0,
+      "documents": []
+    },
+    "summary": {
+      "view": "FULL",
+      "serverTime": "2026-12-02T10:00:06Z",
+      "billingEnabled": true,
+      "billingMode": "PAYSTACK",
+      "plan": {
+        "id": 1,
+        "code": "STARTER",
+        "name": "Starter",
+        "monthlyPricePesewas": 14900,
+        "annualPricePesewas": 143040
+      },
+      "interval": "MONTHLY",
+      "state": {
+        "lifecycleStatus": "ACTIVE",
+        "cancelAtPeriodEnd": false,
+        "complimentary": false,
+        "paymentStatus": "CURRENT",
+        "accessState": "FULL"
+      },
+      "trialEndsAt": null,
+      "currentPeriod": {
+        "start": "2026-12-02T10:00:00Z",
+        "end": "2027-01-02T10:00:00Z"
+      },
+      "cancelEffectiveAt": null,
+      "complimentaryUntil": null,
+      "nextBilling": {
+        "at": "2027-01-02T10:00:00Z",
+        "amountPesewas": 14900,
+        "planCode": "STARTER",
+        "interval": "MONTHLY",
+        "reason": "RENEWAL"
+      },
+      "lockedPricePesewas": 14900,
+      "grace": null,
+      "pendingChange": null,
+      "priceChange": null,
+      "card": {
+        "brand": "visa",
+        "last4": "4081",
+        "expMonth": 12,
+        "expYear": 2029,
+        "bank": "Test Bank",
+        "expiringSoon": false
+      },
+      "actions": {
+        "canChangePlan": true,
+        "canCancel": true,
+        "canReactivate": false,
+        "canUpdateCard": true,
+        "canRetryPayment": false,
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
+      },
+      "banners": [],
+      "version": 3
+    }
+  }
+}
+```
+
+<!-- example: first-payment-declined response PaymentFailedEnvelope 409 -->
+```json
+{
+  "description": "The payment was declined. Your store stays locked until a payment succeeds. Update your card and try again.",
+  "data": {
+    "code": "PAYMENT_FAILED",
+    "payment": {
+      "id": 9030,
+      "reference": "sub-l-31-sb-1-1",
+      "purpose": "RENEWAL",
+      "status": "FAILED",
+      "amountPesewas": 14900,
+      "currency": "GHS",
+      "attemptNo": 1,
+      "planCode": "STARTER",
+      "planName": "Starter",
+      "interval": "MONTHLY",
+      "periodStart": "2026-12-02T09:40:00Z",
+      "periodEnd": "2027-01-02T09:40:00Z",
+      "createdAt": "2026-12-02T09:40:00Z",
+      "paidAt": null,
+      "failureCode": "DECLINED",
+      "refundedPesewas": 0,
+      "documents": []
+    }
+  }
+}
+```
+
+<!-- example: first-payment-nothing-due response ChangeNotAllowedEnvelope 409 -->
+```json
+{
+  "description": "There is nothing to pay right now.",
+  "data": {
+    "code": "CHANGE_NOT_ALLOWED",
+    "reason": "NOTHING_DUE"
+  }
+}
+```
+
+(The pending answer is a `SubscribeResult` with `outcome` `PAYMENT_PENDING` and `status` `PENDING`, as for `subscribe`; a call while a charge is in flight answers like `payment-pending-error` / `payment-under-review-error`.) The summary of a locked store is example `summary-awaiting-payment` (9.1).
+
+#### 7.13.4 Member actions while awaiting
+
+`cancel` and `reactivate`: `409 CHANGE_NOT_ALLOWED` reason `NOT_ACTIVE` (nothing runs, nothing to cancel). Plan or interval change (`changes/preview`, `changes`): `NOT_ACTIVE`. `retry-payment`: `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE` (use `first-payment`). `subscribe`: `409 ALREADY_SUBSCRIBED`. `actions` of the summary: only `canUpdateCard` and `canMakeFirstPayment` (`AWAITING_PAYMENT`, card on file, nothing in flight) can be `true`.
+
+#### 7.13.5 Platform admin
+
+The console lists the state with its own filter value and facet (11.1). Legal actions (`allowedActions`, 11.2): `CANCEL_NOW` (E11: `CANCELED` / `READ_ONLY`; the member can later `subscribe`, 7.5), `ACTIVATE` (open the store without payment, `MANUAL`), `GRANT_COMPLIMENTARY` (E16). `RETRY_PAYMENT_NOW`, `EXTEND_TRIAL`, `CHANGE_PLAN`, `RESTRICT` / `RESTORE` and `CANCEL_AT_PERIOD_END` are `409 ACTION_NOT_ALLOWED`. The PLAN-01 bridge answers `409 BILLING_MANAGED`. A flagged first charge is released by ops only (11.10, path unchanged).
+
+#### 7.13.6 Rows from before PLAN-07a
+
+A withheld trial used to start a zero-length `TRIALING` trial (`trial_ends_at` = provisioning instant) that the trial-end job charged in the next round. Such rows are NOT migrated: they are ordinary `TRIALING` rows with `trialEndsAt <= now`, the trial-end job (7.2) charges them exactly as before (first charge, grace and retries of section 8 on a decline), and the reports keep excluding them from trial conversion (`trialGranted` no, 14.2). Only new signups get the pay-first flow. Old `TRIAL_NOT_GRANTED` e-mails still queued are sent with their original subject; the settings flag is renamed `FIRST_PAYMENT_REQUIRED` (value kept) by the migration.
+
 ## 8. Failed payments: retries, grace, restriction, restore (D2, FR-13, FR-14)
 
 ### 8.1 One policy
@@ -3505,7 +3719,7 @@ A subscription without a usable card at the moment a charge is due (a `MANUAL` t
 
 ### 8.8 A plan-change charge that fails never starts grace
 
-A failed or unknown upgrade or new-subscription charge (7.5, 7.6) never starts grace and never changes the plan or the state (BR-07, BR-04, O24); only a failed renewal or trial conversion does.
+A failed or unknown upgrade or new-subscription charge (7.5, 7.6) never starts grace and never changes the plan or the state (BR-07, BR-04, O24); only a failed renewal or trial conversion does. A declined first payment of a locked store (7.13) starts no grace either: it only records `paymentStatus FAILED` (E23) and the store stays locked.
 
 ## 9. Member billing API (`/api/v1/admin/billing/**`, FR-04, FR-07, FR-10..13, FR-17..21)
 
@@ -3532,13 +3746,13 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
 | `billingMode`, `state` | `PAYSTACK` / `MANUAL`; the three independent fields of section 3 (`lifecycleStatus`, `cancelAtPeriodEnd`, `complimentary`, `paymentStatus`, `accessState`) |
 | `plan`, `interval` | the current plan (`id`, `code`, `name`, both prices; catalog values) and billing interval |
 | `trialEndsAt`, `currentPeriod`, `cancelEffectiveAt`, `complimentaryUntil` | the dates; `currentPeriod` is `null` while trialing and when ended |
-| `nextBilling` | what will be charged next: `{at, amountPesewas, planCode, interval, reason}` (`TRIAL_CONVERSION`, `RENEWAL`, `RETRY`); `null` when nothing will be charged (cancellation scheduled, complimentary, ended, `MANUAL`) |
+| `nextBilling` | what will be charged next: `{at, amountPesewas, planCode, interval, reason}` (`TRIAL_CONVERSION`, `RENEWAL`, `RETRY`, `FIRST_PAYMENT`: PLAN-07a, the amount that opens a locked store, `at` = now, charged only when the member pays, 7.13); `null` when nothing will be charged (cancellation scheduled, complimentary, ended, `MANUAL`) |
 | `lockedPricePesewas` | the price lock of the current interval (6.1) |
 | `grace` | `{startedAt, endsAt, nextRetryAt, retriesRemaining, reason}` while `PAST_DUE`; `nextRetryAt` `null` when no attempt is scheduled |
 | `pendingChange` | `{kind, planId, planCode, planName, interval, effectiveAt, pricePesewas}` or `null` |
 | `priceChange` | the price change notice (6.4) or `null` |
 | `card` | display data only (`brand`, `last4`, `expMonth`, `expYear`, `bank`, `expiringSoon`) or `null`; never the authorization code (S1) |
-| `actions` | capability flags: `canChangePlan` (PAYSTACK, `TRIALING` or `ACTIVE`, not complimentary, nothing in flight, not `PAST_DUE`), `canCancel` (live, not already scheduled, not complimentary), `canReactivate` (scheduled and live), `canUpdateCard` (billing enabled), `canRetryPayment` (`PAST_DUE`, card on file, nothing in flight), `canSubscribe` (ended, or `MANUAL` with a card). The endpoint stays the authority |
+| `actions` | capability flags: `canChangePlan` (PAYSTACK, `TRIALING` or `ACTIVE`, not complimentary, nothing in flight, not `PAST_DUE`), `canCancel` (live, not already scheduled, not complimentary), `canReactivate` (scheduled and live), `canUpdateCard` (billing enabled), `canRetryPayment` (`PAST_DUE`, card on file, nothing in flight), `canSubscribe` (ended, or `MANUAL` with a card), `canMakeFirstPayment` (PLAN-07a: `AWAITING_PAYMENT`, card on file, nothing in flight; `POST /first-payment`, 7.13). The endpoint stays the authority |
 | `banners` | prioritized banner codes (9.3) |
 | `version` | the subscription version (informational for members) |
 
@@ -3595,7 +3809,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": false,
       "canUpdateCard": true,
       "canRetryPayment": false,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [],
     "version": 3
@@ -3656,7 +3871,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": false,
       "canUpdateCard": true,
       "canRetryPayment": false,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [
       {
@@ -3740,7 +3956,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": false,
       "canUpdateCard": true,
       "canRetryPayment": false,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [
       {
@@ -3808,7 +4025,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": true,
       "canUpdateCard": true,
       "canRetryPayment": false,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [
       {
@@ -3887,7 +4105,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": false,
       "canUpdateCard": true,
       "canRetryPayment": true,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [
       {
@@ -3962,7 +4181,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": false,
       "canUpdateCard": true,
       "canRetryPayment": true,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [
       {
@@ -4020,7 +4240,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": false,
       "canUpdateCard": true,
       "canRetryPayment": false,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [
       {
@@ -4089,7 +4310,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": false,
       "canUpdateCard": true,
       "canRetryPayment": false,
-      "canSubscribe": true
+      "canSubscribe": true,
+      "canMakeFirstPayment": false
     },
     "banners": [
       {
@@ -4144,7 +4366,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": false,
       "canUpdateCard": true,
       "canRetryPayment": false,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [],
     "version": 5
@@ -4192,7 +4415,8 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
       "canReactivate": false,
       "canUpdateCard": false,
       "canRetryPayment": false,
-      "canSubscribe": false
+      "canSubscribe": false,
+      "canMakeFirstPayment": false
     },
     "banners": [],
     "version": 0
@@ -4201,6 +4425,102 @@ One call for the Billing area and the admin-shell banners. `data` is `BillingSum
 ```
 
 The FRONT_DESK view (same endpoint; only non-financial banner kinds, params limited to dates and `daysLeft`; no plan, price, card or payment data):
+
+A store created without a free trial and not paid yet (7.13; `AWAITING_PAYMENT` / `NONE` / `LOCKED`): the frontend shows only the "Complete your payment" screen while the `FIRST_PAYMENT_REQUIRED` banner is present:
+
+<!-- example: summary-awaiting-payment response BillingSummaryEnvelope 200 -->
+```json
+{
+  "description": null,
+  "data": {
+    "view": "FULL",
+    "serverTime": "2026-12-02T09:35:00Z",
+    "billingEnabled": true,
+    "billingMode": "PAYSTACK",
+    "plan": {
+      "id": 1,
+      "code": "STARTER",
+      "name": "Starter",
+      "monthlyPricePesewas": 14900,
+      "annualPricePesewas": 143040
+    },
+    "interval": "MONTHLY",
+    "state": {
+      "lifecycleStatus": "AWAITING_PAYMENT",
+      "cancelAtPeriodEnd": false,
+      "complimentary": false,
+      "paymentStatus": "NONE",
+      "accessState": "LOCKED"
+    },
+    "trialEndsAt": null,
+    "currentPeriod": null,
+    "cancelEffectiveAt": null,
+    "complimentaryUntil": null,
+    "nextBilling": {
+      "at": "2026-12-02T09:35:00Z",
+      "amountPesewas": 14900,
+      "planCode": "STARTER",
+      "interval": "MONTHLY",
+      "reason": "FIRST_PAYMENT"
+    },
+    "lockedPricePesewas": 14900,
+    "grace": null,
+    "pendingChange": null,
+    "priceChange": null,
+    "card": {
+      "brand": "visa",
+      "last4": "4081",
+      "expMonth": 12,
+      "expYear": 2029,
+      "bank": "Test Bank",
+      "expiringSoon": false
+    },
+    "actions": {
+      "canChangePlan": false,
+      "canCancel": false,
+      "canReactivate": false,
+      "canUpdateCard": true,
+      "canRetryPayment": false,
+      "canSubscribe": false,
+      "canMakeFirstPayment": true
+    },
+    "banners": [
+      {
+        "kind": "FIRST_PAYMENT_REQUIRED",
+        "severity": "CRITICAL",
+        "dismissible": false,
+        "params": {
+          "amountPesewas": 14900,
+          "cardOnFile": true
+        }
+      }
+    ],
+    "version": 1
+  }
+}
+```
+
+The same store for a FRONT_DESK (no amount: the owner pays):
+
+<!-- example: summary-front-desk-awaiting-payment response BillingSummaryEnvelope 200 -->
+```json
+{
+  "description": null,
+  "data": {
+    "view": "BANNER",
+    "serverTime": "2026-12-02T09:35:00Z",
+    "accessState": "LOCKED",
+    "banners": [
+      {
+        "kind": "FIRST_PAYMENT_REQUIRED",
+        "severity": "CRITICAL",
+        "dismissible": false,
+        "params": {}
+      }
+    ]
+  }
+}
+```
 
 <!-- example: summary-front-desk response BillingSummaryEnvelope 200 -->
 ```json
@@ -4230,10 +4550,11 @@ The states, dates, `nextBilling`, `grace`, `pendingChange`, `priceChange`, `card
 
 ### 9.3 Banners
 
-The banners are codes and values, never display text; the frontend owns the copy (BILL-FE-02b AC6). Priority order (highest first, at most 10): `ACCESS_RESTRICTED`, `PAYMENT_FAILED_GRACE`, `PAYMENT_PENDING`, `PAYMENT_UNDER_REVIEW`, `TRIAL_NO_CARD`, `TRIAL_ENDING`, `CARD_EXPIRING`, `PRICE_CHANGE_NOTICE`, `CANCELLATION_SCHEDULED`, `COMPLIMENTARY_ENDING`, `INVOICE_AVAILABLE`.
+The banners are codes and values, never display text; the frontend owns the copy (BILL-FE-02b AC6). Priority order (highest first, at most 10): `FIRST_PAYMENT_REQUIRED` (PLAN-07a), `ACCESS_RESTRICTED`, `PAYMENT_FAILED_GRACE`, `PAYMENT_PENDING`, `PAYMENT_UNDER_REVIEW`, `TRIAL_NO_CARD`, `TRIAL_ENDING`, `CARD_EXPIRING`, `PRICE_CHANGE_NOTICE`, `CANCELLATION_SCHEDULED`, `COMPLIMENTARY_ENDING`, `INVOICE_AVAILABLE`.
 
 | `kind` | Present when | `severity` | `dismissible` | `params` (only these) | FRONT_DESK |
 |---|---|---|---|---|---|
+| `FIRST_PAYMENT_REQUIRED` | `accessState = LOCKED` (`AWAITING_PAYMENT`, 7.13) AND the lock is enforced (billing enabled, credentials `VERIFIED`): the admin shows only the "Complete your payment" screen | `CRITICAL` | no | `amountPesewas` (what `POST /first-payment` charges), `cardOnFile` | yes: no params (the screen says the owner must pay) |
 | `ACCESS_RESTRICTED` | `accessState = READ_ONLY` from billing (grace over, ended, manual restriction) | `CRITICAL` | no | `graceEndsAt?`, `amountPesewas?` (owed) | yes: `graceEndsAt` only |
 | `PAYMENT_FAILED_GRACE` | `accessState = GRACE` | `WARNING` | no | `graceEndsAt`, `nextRetryAt`, `amountPesewas` | yes: `graceEndsAt` only |
 | `PAYMENT_PENDING` | `paymentStatus = PENDING` | `INFO` | no | `amountPesewas` | no |
@@ -4379,7 +4700,8 @@ Failures: `400 CARD_AUTH_FAILED` (`retryAllowed`, `reason`), `404` for a referen
         "canReactivate": true,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [
         {
@@ -4488,7 +4810,8 @@ Failures: `400 CARD_AUTH_FAILED` (`retryAllowed`, `reason`), `404` for a referen
         "canReactivate": false,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [],
       "version": 11
@@ -4593,7 +4916,8 @@ Failures: `400 CARD_AUTH_FAILED` (`retryAllowed`, `reason`), `404` for a referen
         "canReactivate": false,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [],
       "version": 11
@@ -5103,7 +5427,8 @@ Outcomes (`ChangeResult.outcome`): `APPLIED` (`200`: an upgrade charged and appl
         "canReactivate": false,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [
         {
@@ -5190,7 +5515,8 @@ Outcomes (`ChangeResult.outcome`): `APPLIED` (`200`: an upgrade charged and appl
         "canReactivate": false,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [],
       "version": 8
@@ -5277,7 +5603,8 @@ Outcomes (`ChangeResult.outcome`): `APPLIED` (`200`: an upgrade charged and appl
         "canReactivate": false,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [],
       "version": 6
@@ -5346,7 +5673,8 @@ Outcomes (`ChangeResult.outcome`): `APPLIED` (`200`: an upgrade charged and appl
         "canReactivate": false,
         "canUpdateCard": true,
         "canRetryPayment": false,
-        "canSubscribe": false
+        "canSubscribe": false,
+        "canMakeFirstPayment": false
       },
       "banners": [],
       "version": 9
@@ -6186,20 +6514,20 @@ Paged (`page`, `size` 1..100, default 20), sorted, searchable, filterable. Every
 | Parameter | Values | Meaning |
 |---|---|---|
 | `search` | text <= 64 | case-insensitive substring of slug, display name or owner e-mail |
-| `status` | comma list of `TRIALING,ACTIVE,PAST_DUE,CANCELED,EXPIRED` | lifecycle |
+| `status` | comma list of `TRIALING,ACTIVE,PAST_DUE,CANCELED,EXPIRED,AWAITING_PAYMENT` | lifecycle (`AWAITING_PAYMENT`: PLAN-07a, a store locked until its first payment, 7.13) |
 | `paymentStatus` | comma list of `NONE,CURRENT,PENDING,RETRYING,FAILED` | |
-| `accessState` | comma list of `FULL,GRACE,READ_ONLY` | |
+| `accessState` | comma list of `FULL,GRACE,READ_ONLY,LOCKED` | |
 | `planId`, `interval` | integer, `MONTHLY` / `ANNUAL` | |
 | `cancelAtPeriodEnd`, `complimentary` | boolean | |
 | `trialing` | boolean | lifecycle `TRIALING` |
 | `trialEndsWithinDays` | 1..365 | `TRIALING` and `trialEndsAt <= now + N days` |
 | `renewalsDueWithinDays` | 1..365 | `next_billing_at` within N days, lifecycle `TRIALING`, `ACTIVE` or `PAST_DUE`, not complimentary |
-| `failedPayments` | boolean | `paymentStatus` is `RETRYING` or `FAILED` |
+| `failedPayments` | boolean | `paymentStatus` is `RETRYING` or `FAILED`, lifecycle not `AWAITING_PAYMENT` (a declined first payment owes nothing yet: it has its own filter and facet) |
 | `ended` | boolean | lifecycle `CANCELED` or `EXPIRED` |
 | `billingMode`, `environment` | `PAYSTACK` / `MANUAL`, `TEST` / `LIVE` | |
 | `sort`, `direction` | `nextBillingAt` (default), `trialEndsAt`, `currentPeriodEnd`, `slug`, `updatedAt`; `asc` (default) / `desc` | nulls last |
 
-Quick filters of the console map onto these: All (none), Trialing (`trialing=true`), Active (`status=ACTIVE`), Cancelled/Expired (`ended=true`), Upcoming renewals (`renewalsDueWithinDays=7`), Failed payments (`failedPayments=true`), Complimentary (`complimentary=true`). `facets` returns the counts of these quick filters over the whole environment-filtered set, not only the page. Rows carry the public-safe fields only (no authorization data).
+Quick filters of the console map onto these: All (none), Trialing (`trialing=true`), Active (`status=ACTIVE`), Cancelled/Expired (`ended=true`), Upcoming renewals (`renewalsDueWithinDays=7`), Failed payments (`failedPayments=true`), Complimentary (`complimentary=true`), Awaiting first payment (`status=AWAITING_PAYMENT`, PLAN-07a). `facets` returns the counts of these quick filters over the whole environment-filtered set, not only the page. Rows carry the public-safe fields only (no authorization data).
 
 <!-- example: subscriptions-page response SubscriptionPageEnvelope 200 -->
 ```json
@@ -6317,7 +6645,8 @@ Quick filters of the console map onto these: All (none), Trialing (`trialing=tru
       "EXPIRED": 0,
       "COMPLIMENTARY": 0,
       "RENEWALS_DUE_7D": 1,
-      "FAILED_PAYMENTS": 1
+      "FAILED_PAYMENTS": 1,
+      "AWAITING_PAYMENT": 0
     }
   }
 }
@@ -8332,13 +8661,13 @@ The range is `[from, to)` in UTC. An invalid date, enum or range is `400` with t
 | refunded | sum of refunds `COMPLETED` with `completedAt` in the range of payments that are `SUCCESS` and not `CARD_VERIFY` (same filters, by the refunded payment; BILL-07b, 14.5) |
 | net revenue | gross collected - refunded (may be negative in a bucket) |
 | fees | sum of Paystack fees recorded on those payments when Paystack returned them, otherwise `null`; shown separately, never subtracted from revenue or MRR (O21) |
-| MRR (as at `to`) | sum over subscriptions with `lifecycleStatus` `ACTIVE` or `PAST_DUE`, `billingMode PAYSTACK`, `complimentary false`, of the locked price per month: `MONTHLY` the locked amount, `ANNUAL` `round_half_up(locked / 12)`. Trialing, ended, complimentary and `MANUAL` subscriptions are excluded |
+| MRR (as at `to`) | sum over subscriptions with `lifecycleStatus` `ACTIVE` or `PAST_DUE`, `billingMode PAYSTACK`, `complimentary false`, of the locked price per month: `MONTHLY` the locked amount, `ANNUAL` `round_half_up(locked / 12)`. Trialing, ended, complimentary, `MANUAL` and `AWAITING_PAYMENT` (PLAN-07a: not paid yet) subscriptions are excluded |
 | active subscriptions (as at `to`) | the count of the subscriptions counted in MRR |
-| new subscriptions | subscriptions whose FIRST successful non-verification payment is in the range |
+| new subscriptions | subscriptions whose FIRST successful non-verification payment is in the range (PLAN-07a: the first payment of a store created without a trial, 7.13, counts here, never as a trial conversion) |
 | cancellations | `scheduled`: cancellation requests recorded in the range; `effective`: subscriptions that became `CANCELED` or `EXPIRED` in the range |
 | failed payments | payment attempts with status `FAILED` created in the range (count and amount) |
 | trial conversion | of the trials whose `trialEndsAt` is in the range (`trialsEnded`; **a zero-length trial of a signup that got no free trial under `oneTrialPerCard`, 5.7, is not a trial and is excluded from both counts**), those with a successful `TRIAL_CONVERSION` payment (`converted`); `rateBps = round_half_up(converted x 10000 / trialsEnded)`, `null` when none ended |
-| outstanding (as at `to`) | subscriptions with payment status `RETRYING` or `FAILED`, and the amount of their open charge (`amountAtRisk`) |
+| outstanding (as at `to`) | subscriptions with payment status `RETRYING` or `FAILED`, and the amount of their open charge (`amountAtRisk`); a store `AWAITING_PAYMENT` whose first payment was declined owes nothing yet and is excluded (PLAN-07a) |
 | revenue by plan | gross, refunded and net grouped by the plan of the payment |
 | ARPU | `round_half_up(MRR / active subscriptions)`, `null` when there are none |
 
@@ -8533,7 +8862,7 @@ Performance (BILL-07 AC4): indexed queries or a daily rollup refreshed by the bi
 - **Trials.** A trial ends when the subscription leaves `TRIALING`; its `trialEndsAt` is the one it held at that moment (an extended trial counts with the extended date). It is converted when the first billed period of that trial was paid: a `SUCCESS` payment of the same tenant and environment with purpose `TRIAL_CONVERSION` or `RETRY` (the retry of a declined first charge) whose period starts at that `trialEndsAt` (every first charge bills the period starting at the trial end). The match is on the period, not on the clock, and has no time bound: a retry that succeeds after the range still converts the trial.
 - **Failed payments** count every `FAILED` attempt of the range, `CARD_VERIFY` holds included.
 - **Cancellations** count `PAYSTACK` subscriptions only (a `MANUAL` tenant canceled through the PLAN-01 bridge is not a billing cancellation, as it is not in MRR either). `scheduled` is one per accepted `CANCEL_REQUESTED` transition (a repeated request that changes nothing is not a transition), `effective` one per transition INTO `CANCELED` or `EXPIRED`.
-- **Zero-length trials.** A trial whose `trialEndsAt` equals its start instant (the no-free-trial signup of 5.7, or a plan with 0 trial days) is not a trial and is excluded from both counts. A trial that leaves `TRIALING` early (a complimentary grant, an admin action) counts by the `trialEndsAt` it held at that moment.
+- **Zero-length trials.** A trial whose `trialEndsAt` equals its start instant (the no-free-trial signup of 5.7 before PLAN-07a) is not a trial and is excluded from both counts. Since PLAN-07a no new zero-length trial is created: a signup without a trial is `AWAITING_PAYMENT` (7.13), never `TRIALING`, so it never enters the trial counts; its first payment is a new subscription (history: E21 then E24, `AWAITING_PAYMENT` -> `ACTIVE`, MRR from that row on). A trial that leaves `TRIALING` early (a complimentary grant, an admin action) counts by the `trialEndsAt` it held at that moment.
 - **History time.** A history row is dated at its event instant; a tenant's rows are kept in time order (an event dated before the tenant's latest row is recorded at that row's instant), which the "as at" sums rely on.
 - **Series.** `MRR` of a bucket is the value as at the earlier of the bucket end and `to`. `CANCELLED` counts the effective cancellations. A bucket's flows use only rows inside `[from, to)`.
 - **Revenue by plan** has one row per plan CODE of the payment snapshot (a plan renamed inside the range is still one row), named by the current plan with that code, else by the latest snapshot name of the row's payments. Rows are ordered by the plan's `sortOrder`, then code, and list only the codes with gross or refunded money in the range. Payments without a plan snapshot form a last row with `planCode: null` and `planName: "Unknown plan"` (a placeholder code could collide with a real one), so the rows always add up to the totals.
@@ -8605,7 +8934,7 @@ Billing data is MASTER data, so billing notifications do not use the tenant outb
 | `COMPLIMENTARY_ENDED` | the complimentary term ended | E | event (E17) | planName | `complimentary-ended:{tenantId}:{untilEpoch}` |
 | `CARD_EXPIRING` | the default card expires this or next month | E, B | at the first round of the month before expiry | cardBrand, cardLast4, cardExpiry | `card-expiring:{authorizationId}` |
 | `CARD_UPDATED` | the default card was replaced | E | event | cardBrand, cardLast4 | `card-updated:{authorizationId}` |
-| `TRIAL_NOT_GRANTED` | provisioning completed without a free trial (`oneTrialPerCard`, 5.7): states that the first charge is taken now | E | event (E1 variant) | shopName, planName, amount, cardLast4 | `trial-not-granted:{tenantId}` |
+| `FIRST_PAYMENT_REQUIRED` | PLAN-07a (replaces `TRIAL_NOT_GRANTED`): provisioning completed without a free trial (the plan has 0 trial days, or `oneTrialPerCard` withheld it, 5.7): "payment required to open your store"; nothing is charged until the member pays (7.13). Subject "Complete your payment to open your store". The receipt and `PAYMENT_SUCCEEDED` of the first payment use the existing path. A plan priced 0 sends nothing | E, B `FIRST_PAYMENT_REQUIRED` | event (E21) | shopName, planName, amount, cardLast4, reason (`NO_TRIAL_ON_PLAN` \| `TRIAL_ALREADY_USED`), billingUrl | `first-payment-required:{tenantId}` |
 
 Admin-facing conditions (flagged payment, failed webhook event, open reconciliation finding, dispute, stuck round) are NOT e-mails: they are metrics, alerts and console rows (sections 12.8, 13).
 
@@ -8628,7 +8957,7 @@ Checks run in this order; the first failure answers. It extends [plans.md](plans
 
 ### 17.2 Never gated, never blocked by read-only mode (M15)
 
-The PLAN-02 allow-list scan test ([plans.md](plans.md) section 18 item 10) gets these additions: every controller under `/api/v1/admin/billing/**`, `/api/v1/platform/billing/**` and `/api/v1/dev/billing/**`, the card-setup endpoints `/api/v1/platform/onboarding/card/**`, and the billing webhook. They never call `EntitlementService.requireRoute` / `requireWrite` / `requireLimitSlot`; a billing endpoint answers `200` while the tenant is `READ_ONLY` (a test per endpoint family: the member has to be able to pay and cancel while restricted). Background billing code (section 15) never calls a gated service; BILL-01c classifies every existing background caller (`@NotPlanGated(reason)` / `@PlanGatedBackground`) and a test fails on an unclassified caller.
+The PLAN-02 allow-list scan test ([plans.md](plans.md) section 18 item 10) gets these additions: every controller under `/api/v1/admin/billing/**`, `/api/v1/platform/billing/**` and `/api/v1/dev/billing/**`, the card-setup endpoints `/api/v1/platform/onboarding/card/**`, and the billing webhook. They never call `EntitlementService.requireRoute` / `requireWrite` / `requireLimitSlot`; a billing endpoint answers `200` while the tenant is `READ_ONLY` (a test per endpoint family: the member has to be able to pay and cancel while restricted). The PLAN-07a lock (7.13.2) exempts all of `/api/v1/admin/billing/**` for the same reason: a locked store can always pay. Background billing code (section 15) never calls a gated service; BILL-01c classifies every existing background caller (`@NotPlanGated(reason)` / `@PlanGatedBackground`) and a test fails on an unclassified caller.
 Authorization: [authorization-matrix.md](authorization-matrix.md#3c-subscription-billing-bill-00-contract).
 
 ### 17.3 Error catalogue
@@ -8642,12 +8971,13 @@ All bodies are the envelope; `ApiCodeException` shape `{"description", "data": {
 | 400 | `PREVIEW_TOKEN_INVALID` | | change token missing, tampered, expired, foreign |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` | | header missing / malformed on a money POST |
 | 401 | none | | webhook: invalid signature; every route: not authenticated |
+| 402 | `FIRST_PAYMENT_REQUIRED` | | PLAN-07a (7.13.2): a member of staff of a store `AWAITING_PAYMENT` (access `LOCKED`) called a tenant route other than billing, `GET /admin/subscription`, `/auth/**` and the public storefront reads, while billing is usable. Checked after `401` and the URL role rules, before the controller (so before method-level `403`, plan gating and validation). Description "Complete your first payment to open your store." |
 | 404 | none | | not found, another tenant's id, expired card setup token, unknown environment |
 | 409 | `BILLING_NOT_CONFIGURED` | | billing disabled or no verified credentials for an action that needs Paystack |
 | 409 | `CARD_REQUIRED` | | an action needs a card on file |
 | 409 | `PAYMENT_PENDING` | `paymentId?`, `reason?` | a charge is already in flight for the subscription; `reason PAYMENT_UNDER_REVIEW` when that payment is FLAGGED (a verified mismatch): it is never retried, re-sent or re-verified, the platform resolves it in the console (11.10), so a client must not poll for it and the member has nothing to do: the wording is "your payment is under review, no further action needed, contact support" |
 | 409 | `PAYMENT_NOT_RELEASABLE` | `reason` | release of a payment that is not releasable (11.10): `NOT_IN_FLIGHT`, `CARD_VERIFY`, `TOO_RECENT` |
-| 409 | `PAYMENT_FAILED` | `payment` | a plan-change or subscribe charge was declined (no state change) |
+| 409 | `PAYMENT_FAILED` | `payment` | a plan-change or subscribe charge was declined (no state change), or a first payment of a locked store (7.13: `paymentStatus FAILED`, still locked) |
 | 409 | `CHANGE_NOT_ALLOWED` | `reason` | `NOT_ACTIVE`, `PAYMENT_OVERDUE`, `ENDED`, `COMPLIMENTARY`, `MANUAL_MODE`, `PLAN_NOT_PURCHASABLE`, `UPGRADE_WITH_INTERVAL_CHANGE`, `TRIAL_ENDED`, `NOTHING_DUE` |
 | 409 | `PENDING_CHANGE_CONFLICT` | | concurrent write on the one-pending-change slot |
 | 409 | `PRICE_CHANGED` | `reason`, `newPricePesewas?`, `chargeNowPesewas?` | the preview is stale (price or plan) |
@@ -8678,7 +9008,7 @@ Provider text is never returned: `failureCode` values are the fixed enum `DECLIN
 
 ### 17.4 Caching (S7; extends [plans.md](plans.md) section 15.1)
 
-The entitlement cache value gains `accessState` and `billingManaged` (BILL-01c). Every event of 3.2 that changes the subscription status, the access state, the plan or the lock evicts through the generation-guarded cache AFTER COMMIT (`TenantSubscriptionChangedEvent`), so the next tenant request sees it; a failed eviction of a change that REVOKES access (restriction, cancellation, downgrade, refund-driven cancel) is retried with backoff and, if still failing, a metric and an ERROR fire and the tenant key is written with a very short TTL marker. A reader that loaded the old state cannot write it back after the eviction (per-key generation compare-and-set). A Redis failure reads the database and never grants by default; `readOnly` is never cached.
+The entitlement cache value gains `accessState` and `billingManaged` (BILL-01c). Every event of 3.2 that changes the subscription status, the access state, the plan or the lock evicts through the generation-guarded cache AFTER COMMIT (`TenantSubscriptionChangedEvent`), so the next tenant request sees it; a failed eviction of a change that REVOKES access (restriction, cancellation, downgrade, refund-driven cancel) is retried with backoff and, if still failing, a metric and an ERROR fire and the tenant key is written with a very short TTL marker. A reader that loaded the old state cannot write it back after the eviction (per-key generation compare-and-set). A Redis failure reads the database and never grants by default; `readOnly` is never cached. The PLAN-07a lock (7.13.2) reads `accessState` through this cache: E21 is written in the provisioning transaction (no staff session exists before it), and E24 evicts after commit, so the store opens on the next request.
 
 ### 17.5 Audit (FR-26, BR-10, S6)
 
@@ -8831,6 +9161,7 @@ A PDF library is added: **Apache PDFBox 3.0.x** (picked by BILL-05; Apache-2.0, 
 23. **BILL-04 (no card at a renewal).** A billed subscription found without a usable authorization at its renewal enters the failure policy with no attempt (E5, no schedule, `PAYMENT_FAILED` mail) instead of being skipped silently; a card added during the grace is charged once (8.6).
 25. **BILL-06 (`PAYMENT_UNDER_REVIEW`).** The 409 for a flagged first charge is the existing code `PAYMENT_PENDING` with the extra key `reason: PAYMENT_UNDER_REVIEW` (an old client that only knows `PAYMENT_PENDING` keeps working; a new one stops polling). OWNER DECISION 2026-11-30 (Option A): there is no automatic refund-then-retry and no member-triggered release; the member side is humane, not actionable: the member gets an immediate in-app banner `PAYMENT_UNDER_REVIEW` and one e-mail (the `PAYMENT_FAILED` variant `underReview`, once per flagged payment) saying the payment is under review, no action is needed, contact support; the console release stays the ops tool and a refund that is slow or unknown stays blocked with that path. 26. **BILL-06 (release).** The audited console `release` of a payment held in flight is `POST /payments/{id}/release` (11.10), with `RELEASE_PAYMENT` in `allowedActions`; it makes no provider call, a flagged payment stays flagged and no longer blocks the member once released. 27. **BILL-06 (REACTIVATE).** E10 names the admin as a raiser, so the admin action `REACTIVATE` (the reverse of `CANCEL_AT_PERIOD_END`) is added to 7.11. 28. **BILL-06 (complimentary).** `allowedActions` of a complimentary subscription is `GRANT_COMPLIMENTARY`, `END_COMPLIMENTARY`; the granted plan and its price lock stay at the end; the end with a card is a renewal due at the end instant, the end without a card makes the end instant the billed point of the `NO_CARD` grace (7.9, 8.7). 29. **BILL-06 (manual term).** A fixed `ACTIVATE` term is stored as `next_billing_at` of a `MANUAL` subscription and ended by the billing round (E12). 30. **BILL-06 (timeline).** The console timeline reads the insert-only table `billing_subscription_transitions` (both full states and the event code, written with every transition). 31. **BILL-06 (refund answers).** A refund Paystack refuses or fails answers `200` with `refund.status FAILED`; `cancelSubscription` is applied with the request (7.10, 11.6), except on a FLAGGED payment that is not `SUCCESS`, where it is a `400` on the field (BILL-07c, PO decision 2026-12-01). 32. **BILL-06 (idempotency scope).** The replay store of the console is the member store with the scope `(platform admin, endpoint)`; an answer that is an error is not stored (the key is freed).
 24. **BILL-04 (alerts).** An in-flight payment that blocks a renewal raises a `STATUS_MISMATCH` finding with the key `in-flight-blocks-renewal` (once per blocking payment) and the metric `shopfi.billing.renewal.blocked`.
+26. **PLAN-07a (optional trial, pay first; owner decision 2026-12-02).** (a) A new lifecycle `AWAITING_PAYMENT` and access `LOCKED` instead of reusing `PAST_DUE` / `READ_ONLY`: no grace, dunning, retry, report or job rule applies to a store that never paid, and the lock is stronger than read-only (owner: "no admin access except a Complete your payment screen"). The legacy projection maps it to `PAST_DUE` (3.4). (b) The lock is enforced by one server-side check before every tenant controller, not by `readOnly`, so the platform-fault rule (20.6) lifts it without any write. (c) `402` (payment required) with ONE code `FIRST_PAYMENT_REQUIRED`; the lock is checked before method-level `@PreAuthorize`, so a locked FRONT_DESK gets `402` where an unlocked one would get `403`. (d) The first payment reuses the new-subscription charge (`sb` reference, purpose `RENEWAL`, 7.5), so the ledger, verify, webhook, reconciliation, release and receipt paths are unchanged; its period starts at the payment instant (a charge resolved late by the webhook keeps the instant of the attempt, as `subscribe` does). (e) The same name `FIRST_PAYMENT_REQUIRED` is the error code, the banner and the e-mail kind. (f) A plan priced 0 without a trial opens at once (nothing to pay). (g) With billing off, a default plan with 0 trial days gives the pre-billing rule (a `MANUAL` tenant whose `trial_ends_at` is the provisioning instant is read-only on arrival, [plans.md](plans.md) section 13): today's rule, unchanged (open owner question in the PR).
 
 ### 20.4 O9: tax treatment (STILL PENDING; kept: prices are tax-inclusive with an optional configurable tax line, empty until supplied)
 

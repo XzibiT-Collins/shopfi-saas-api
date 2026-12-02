@@ -194,8 +194,8 @@ Contract only; **BILL-01b** implements them. Every tenant summary object (list r
 
 | key | type | notes |
 |---|---|---|
-| `billingStatus` | string | `lifecycleStatus`: `TRIALING`, `ACTIVE`, `PAST_DUE`, `CANCELED`, `EXPIRED`. `subscriptionStatus` above stays the 4-value projection (`EXPIRED` projects to `CANCELED`), so existing console code keeps working |
-| `accessState` | string | `FULL`, `GRACE`, `READ_ONLY` (billing restriction; unrelated to the tenant `status` `SUSPENDED`, which stays the whole-store lock) |
+| `billingStatus` | string | `lifecycleStatus`: `TRIALING`, `ACTIVE`, `PAST_DUE`, `CANCELED`, `EXPIRED`, `AWAITING_PAYMENT` (PLAN-07a: created without a trial, first payment not made; `subscriptionStatus` projects it to `PAST_DUE`). `subscriptionStatus` above stays the 4-value projection (`EXPIRED` projects to `CANCELED`), so existing console code keeps working |
+| `accessState` | string | `FULL`, `GRACE`, `READ_ONLY`, `LOCKED` (PLAN-07a: only with `AWAITING_PAYMENT`, the staff can only pay, billing.md 7.13) (billing restriction; unrelated to the tenant `status` `SUSPENDED`, which stays the whole-store lock) |
 | `paymentStatus` | string | `NONE`, `CURRENT`, `PENDING`, `RETRYING`, `FAILED` |
 | `cardOnFile` | boolean | an active authorization exists |
 | `billingMode` | string | `PAYSTACK` (charged by the billing engine) or `MANUAL` (existing tenants and admin-activated tenants: not charged; the PLAN-01 status bridge applies) |

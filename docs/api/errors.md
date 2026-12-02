@@ -91,6 +91,14 @@ Field validation (`400`, `Validation failed` with a field map, no `data.code`) i
 
 Webhook receiver (`POST /api/v1/platform/billing/webhooks/paystack/{environment}`): `401 Invalid signature` (only a counter is incremented), `404 Not found` (an environment segment other than `test` / `live`; an environment with no stored keys answers the same `401` as a wrong signature), `413 Payload too large` (> 64 KiB), `400 Invalid payload`; a business outcome is never a 5xx ([billing.md](billing.md) section 12.3). Provider text, authorization codes, secrets and webhook bodies are never part of any error body or log (the `Paystack` section above applies to the platform client as well).
 
+## Store locked until its first payment (PLAN-07a)
+
+A store created without a free trial is `AWAITING_PAYMENT` with access `LOCKED` until its first payment succeeds ([billing.md](billing.md) section 7.13). While billing is usable (enabled, credentials verified), every tenant request of a member of staff (ADMIN or FRONT_DESK) is answered with ONE body, except `/api/v1/admin/billing/**`, `GET /api/v1/admin/subscription`, `/api/v1/auth/**` and the anonymous storefront reads:
+
+| Status | `data.code` | Extra `data` keys | When |
+|---|---|---|---|
+| 402 | `FIRST_PAYMENT_REQUIRED` | | `{"description": "Complete your first payment to open your store.", "data": {"code": "FIRST_PAYMENT_REQUIRED"}}`. Precedence: tenant resolution (400 / 404 / 423) -> 401 -> the URL role rules of `SecurityConfig` (403) -> **this 402** -> the controller (method-level `@PreAuthorize` 403, plan gate `402 SUBSCRIPTION_INACTIVE` / `PLAN_*`, validation 400). Customers and anonymous callers never get it. A client maps it to the "Complete your payment" screen, never to the plan-upgrade prompt |
+
 ## Kept: business messages (our own exception types)
 
 `ApiCodeException` (with `data.code`), `BadRequestException`, `CouponRejectedException`, `ValidationException`,
