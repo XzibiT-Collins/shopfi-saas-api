@@ -226,7 +226,9 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
         assertThat(s.at("/banners/0/kind").asText()).isEqualTo("FIRST_PAYMENT_REQUIRED");
         MockHttpServletResponse refused = pay(idem());
         assertThat(refused.getStatus()).isEqualTo(409);
-        assertThat(body(refused).at("/data/reason").asText()).isEqualTo("NOTHING_DUE");
+        assertThat(body(refused).at("/data/code").asText()).as("cannot be paid now: the same answer as billing off").isEqualTo("BILLING_NOT_CONFIGURED");
+        conforms("CodeErrorEnvelope", refused);
+        assertThat(subscriptionField("payment_status")).as("nothing written").isEqualTo("NONE");
         assertThat(fake.requests("POST", "/transaction/charge_authorization")).isEmpty();
         round.runOnce(billingClock.now().plus(Duration.ofDays(40)));
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
@@ -257,6 +259,49 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
             assertThat(subscriptionField("access_state")).isEqualTo("LOCKED");
             assertLocked(at(adminCookie2, ADMIN_ROUTE));
         }
+    }
+
+    /**
+     * PLAN-08c (coordinator point 2): the FIRST_PAYMENT_REQUIRED banner is present for all three reasons and for both roles; the
+     * FRONT_DESK banner view carries no reason and no actions; first-payment answers 409 BILLING_NOT_CONFIGURED whenever it cannot pay.
+     */
+    @Test
+    void theLockBanner_isShownForEveryReason_toAdminAndFrontDesk() throws Exception {
+        Cookie fd = frontDeskCookie();
+        String[] reasons = {"PAYMENT_REQUIRED", "PAYMENTS_UNAVAILABLE", "ACTIVATION_REQUIRED", "ACTIVATION_REQUIRED"};
+        for (int i = 0; i < reasons.length; i++) {
+            if (i == 3) {
+                setting("billingEnabled", true);
+                putAwaitingManual();
+            } else {
+                putAwaiting();
+            }
+            if (i == 1) {
+                exec("UPDATE master.billing_paystack_credentials SET status = 'FAILED', failure_code = 'KEY_REJECTED' WHERE environment = 'TEST'");
+            }
+            if (i == 2) {
+                exec("UPDATE master.billing_paystack_credentials SET status = 'VERIFIED', failure_code = NULL WHERE environment = 'TEST'");
+                setting("billingEnabled", false);
+            }
+            JsonNode admin = summary();
+            assertThat(lockReason(admin)).as("case " + i).isEqualTo(reasons[i]);
+            assertThat(admin.at("/banners/0/kind").asText()).as("ADMIN, " + reasons[i]).isEqualTo("FIRST_PAYMENT_REQUIRED");
+            MockHttpServletResponse front = at(fd, B + "/summary");
+            assertThat(front.getStatus()).isEqualTo(200);
+            conforms("BillingSummaryEnvelope", front);
+            JsonNode f = body(front).get("data");
+            assertThat(f.get("view").asText()).isEqualTo("BANNER");
+            assertThat(f.get("accessState").asText()).isEqualTo("LOCKED");
+            assertThat(f.at("/banners/0/kind").asText()).as("FRONT_DESK, " + reasons[i]).isEqualTo("FIRST_PAYMENT_REQUIRED");
+            assertThat(f.has("actions")).as("FRONT_DESK gets no reason").isFalse();
+            assertThat(f.toString()).doesNotContain("lockReason");
+            if (i > 0) {
+                MockHttpServletResponse r = pay(idem());
+                assertThat(r.getStatus()).as(reasons[i]).isEqualTo(409);
+                assertThat(body(r).at("/data/code").asText()).as(reasons[i]).isEqualTo("BILLING_NOT_CONFIGURED");
+            }
+        }
+        assertThat(fake.requests("POST", "/transaction/charge_authorization")).isEmpty();
     }
 
     /** PLAN-08c: lockReason is null for every store that is not awaiting its first payment, in every billing mode. */

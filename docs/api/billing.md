@@ -3528,7 +3528,9 @@ except these routes (exactly; compared without the query string):
   | `ACTIVATION_REQUIRED` | billing switched off, or a `MANUAL` store (created without the card step, 7.13.1) | `false` | waiting for activation by the platform (`ACTIVATE` / `GRANT_COMPLIMENTARY`) |
   | `PAYMENTS_UNAVAILABLE` | billing enabled but the active environment's credentials not `VERIFIED` (a platform fault, 20.6) | `false` | payments temporarily unavailable; back to `PAYMENT_REQUIRED` as soon as billing works (nothing is written) |
 
-  `lockReason` is `null` for every store that is not `AWAITING_PAYMENT`. The `FIRST_PAYMENT_REQUIRED` banner is present whenever the store is `LOCKED`. A store that has ALREADY paid is never `LOCKED`: during a platform fault it keeps full access (20.6 Option A, unchanged).
+  `lockReason` is `null` for every store that is not `AWAITING_PAYMENT`. The three values are a closed set for this contract: a new value is a contract change agreed with the frontend first (a strict client may refuse an unknown value). It is in the ADMIN (`FULL`) summary only, at `actions.lockReason` next to `actions.canMakeFirstPayment`; the FRONT_DESK (`BANNER`) view has no `actions` and no reason (FRONT_DESK always sees one "store unavailable" screen).
+
+  The `FIRST_PAYMENT_REQUIRED` banner is present whenever the store is `LOCKED`, for all three reasons and for both roles: ADMIN (`FULL` view, params `amountPesewas` and `cardOnFile`) and FRONT_DESK (`BANNER` view, `accessState` `LOCKED`, the banner without params). `POST /first-payment` answers `409 BILLING_NOT_CONFIGURED` for both reasons that cannot pay (7.13.3); it never answers `503`: once the row is written an unreachable Paystack is `202 PAYMENT_PENDING`, settled by `verify` and reconciliation. A store that has ALREADY paid is never `LOCKED`: during a platform fault it keeps full access (20.6 Option A, unchanged).
 - The lock is not plan-gating and not read-only mode: `402 SUBSCRIPTION_INACTIVE` and `readOnly` are unchanged.
 
 #### 7.13.3 `POST /api/v1/admin/billing/first-payment`
@@ -3544,7 +3546,7 @@ ADMIN, header `Idempotency-Key` (8..64 characters of `A-Za-z0-9_-`, 9.6 rules), 
 
 Retry safety: the same `Idempotency-Key` replays the stored answer (including the `409 PAYMENT_FAILED`) and never charges again; a different key while a charge is in flight is `409 PAYMENT_PENDING` (S4: at most one payment in flight, so never two `SUCCESS` payments for one period); after success every call is `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE`. A success that arrives late (webhook or reconciliation of a pending charge) applies E24 exactly once (the ledger rules of 12.6).
 
-Refusals: not awaiting (already open, never locked, ended, plan priced 0) or a `MANUAL` store awaiting activation (`lockReason` `ACTIVATION_REQUIRED`): `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE`; the charge (price plus tax) above `MAX_CHARGE_PESEWAS` (the cap of `subscribe`, 7.5): `409 CHANGE_NOT_ALLOWED` reason `PLAN_NOT_PURCHASABLE`, nothing charged; no card on file in the subscription's environment: `409 CARD_REQUIRED`; a charge in flight: `409 PAYMENT_PENDING` (or reason `PAYMENT_UNDER_REVIEW`); billing off or credentials not verified: `409 BILLING_NOT_CONFIGURED`; no key: `400 IDEMPOTENCY_KEY_REQUIRED`; rate limit: `429` (the plan-change bucket, 18).
+Refusals: **the store cannot be paid now** (`lockReason` `ACTIVATION_REQUIRED` or `PAYMENTS_UNAVAILABLE`: billing off, the active environment's credentials not `VERIFIED`, or a `MANUAL` store awaiting activation): `409 BILLING_NOT_CONFIGURED` (example `billing-not-configured`), nothing written, nothing charged (PLAN-08c: one code for both reasons; the lock screen follows `lockReason`, not this answer); not awaiting (already open, never locked, ended, plan priced 0): `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE`; the charge (price plus tax) above `MAX_CHARGE_PESEWAS` (the cap of `subscribe`, 7.5): `409 CHANGE_NOT_ALLOWED` reason `PLAN_NOT_PURCHASABLE`, nothing charged; no card on file in the subscription's environment: `409 CARD_REQUIRED`; a charge in flight: `409 PAYMENT_PENDING` (or reason `PAYMENT_UNDER_REVIEW`); no key: `400 IDEMPOTENCY_KEY_REQUIRED`; rate limit: `429` (the plan-change bucket, 18).
 
 **Replace the card first:** `POST /card/initialize` then `POST /card/verify` (9.5) work while locked; while `AWAITING_PAYMENT` the verify only replaces the default card (nothing is charged automatically, unlike the `PAST_DUE` retry of 8.6); the frontend then calls `POST /first-payment`.
 
@@ -4594,7 +4596,7 @@ The same lock when the store cannot pay now (PLAN-08c): `lockReason` `ACTIVATION
 }
 ```
 
-The same store for a FRONT_DESK (no amount: the owner pays):
+The same store for a FRONT_DESK (no amount: the owner pays; identical for every `lockReason`, PLAN-08c: FRONT_DESK gets no reason):
 
 <!-- example: summary-front-desk-awaiting-payment response BillingSummaryEnvelope 200 -->
 ```json

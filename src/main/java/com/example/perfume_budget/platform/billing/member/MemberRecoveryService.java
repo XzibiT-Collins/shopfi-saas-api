@@ -201,7 +201,8 @@ public class MemberRecoveryService {
      * {@code [attempt instant, + 1 interval)}). The row is inserted and E22 (payment PENDING) recorded BEFORE Paystack is called; the
      * outcome comes from {@code verify} only. Success: E24 (ACTIVE / FULL, the lock is gone at once); a decline: E23 (still LOCKED, no
      * grace) and {@code 409 PAYMENT_FAILED}; unknown: {@code PAYMENT_PENDING}. Never a second attempt while one is in flight (also a
-     * flagged one: {@code 409 PAYMENT_PENDING} reason PAYMENT_UNDER_REVIEW), never anything once the store is open.
+     * flagged one: {@code 409 PAYMENT_PENDING} reason PAYMENT_UNDER_REVIEW), never anything once the store is open. PLAN-08c: a store
+     * that cannot be paid now (lockReason ACTIVATION_REQUIRED or PAYMENTS_UNAVAILABLE) is {@code 409 BILLING_NOT_CONFIGURED}.
      */
     public SubscribeResult firstPayment(MemberCaller.Caller caller) {
         BillingSettingsData cfg = gate.require();
@@ -211,8 +212,8 @@ public class MemberRecoveryService {
             if (sub == null || sub.lifecycle() != LifecycleStatus.AWAITING_PAYMENT) {
                 throw BillingErrors.changeNotAllowed("NOTHING_DUE");
             }
-            if (sub.mode() != BillingMode.PAYSTACK) { // PLAN-08c: created without the card step: only the platform admin opens it
-                throw BillingErrors.changeNotAllowed("NOTHING_DUE");
+            if (sub.mode() != BillingMode.PAYSTACK) { // PLAN-08c: created without the card step (ACTIVATION_REQUIRED): only the platform admin opens it
+                throw BillingErrors.billingNotConfigured(); // the one answer of a store that cannot be paid now (7.13.3)
             }
             BillingEnvironment env = sub.environment() != null ? BillingEnvironment.valueOf(sub.environment()) : cfg.activeEnvironment();
             Optional<Long> inFlight = payments.inFlightId(tenantId);
