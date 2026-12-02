@@ -8557,6 +8557,8 @@ Refund requests that stay `PENDING` (a refund Paystack never received, one it ne
 
 **Refund listings (BILL-07b).** Every reader of `GET /refund` walks the whole listing: page after page (newest first, 100 per page, at most 50 pages) until the refunds read reach `meta.total`, a short page, or the page limit. The listing is PROVEN complete only when the refunds read reach `meta.total`; an answer without `meta.total`, a short page before the total, the page limit, or a page that cannot be read after the first leaves it unproven. The `ORPHAN_REFUND` scan reports what it read on every page (a refund that matches no local request is an orphan whatever the completeness; an unreadable first page fails the run as before). The stuck-refund rules of 11.6.1 and the card verification hold refund of the billing round (5.4, 21 item 32) count an absence only from a PROVEN complete listing. **Assumption (BILL-07c, PR #87 L5):** completeness counts the slots read, not unique ids. That proves every refund was seen only while Paystack's refund listing is STABLE and NEWEST FIRST by creation (a refund created during the walk pushes older ones down, so one may be read twice, never skipped) and no refund ever drops out of a `from` listing. If Paystack reordered or removed rows, a complete-looking listing could miss one. For a card verification hold, Paystack's own refusal of an over-refund (the hold is refunded in full) stays the backstop; for console refunds, a release needs 2 such listings and the hour (11.6.1).
 
+**`runId` (BILL-10):** the id of the reconciliation run that raised the finding, or `null` when the finding was raised by the webhook, not by a run (a `charge.success` for a billing reference that no local row explains raises `MISSING_LOCAL` at once, 12.5). Clients must accept `null` (finding 17 below is such a webhook-raised finding).
+
 A finding is `OPEN` or `RESOLVED`; resolving needs a reason (5..500 characters) and is audited; a resolved finding is not raised again for the same reference and state. Tests on the fake: a dropped webhook is healed by reconciliation; a wrong-amount remote success becomes a finding, never an entitlement.
 
 `GET /api/v1/platform/billing/reconciliation/findings?status=&type=&environment=&page&size`, `POST .../findings/{id}/resolve` `{reason}`, `GET .../reconciliation/runs`:
@@ -8580,7 +8582,7 @@ A finding is `OPEN` or `RESOLVED`; resolving needs a reason (5..500 characters) 
           "amountPesewas": 14900
         },
         "detectedAt": "2027-01-20T10:15:00Z",
-        "runId": 88,
+        "runId": null,
         "resolvedAt": null,
         "resolvedBy": null,
         "resolution": null
@@ -8646,7 +8648,7 @@ A finding is `OPEN` or `RESOLVED`; resolving needs a reason (5..500 characters) 
       "amountPesewas": 14900
     },
     "detectedAt": "2027-01-20T10:15:00Z",
-    "runId": 88,
+    "runId": null,
     "resolvedAt": "2027-01-20T11:00:00Z",
     "resolvedBy": "admin@shopfi.test",
     "resolution": "Checked in the Paystack dashboard, charge belongs to another product"

@@ -177,6 +177,16 @@ class WebhookProcessingIntegrationTest extends AbstractLedgerIntegrationTest {
         assertThat(string("SELECT status || '/' || failure_class FROM master.billing_webhook_events")).isEqualTo("FAILED/UNKNOWN_REFERENCE");
         assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE type = 'MISSING_LOCAL' AND reference = ?", ref)).isEqualTo(1);
         assertThat(scalar("SELECT count(*) FROM master.billing_payments")).isZero();
+        // BILL-10 AC1: the webhook-raised finding has no reconciliation run: the console answers runId null, valid per the schema
+        com.fasterxml.jackson.databind.JsonNode page = body(asAdmin(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .get("/api/v1/platform/billing/reconciliation/findings?type=MISSING_LOCAL&environment=TEST"), null));
+        assertThat(page.at("/data/items")).hasSize(1);
+        com.fasterxml.jackson.databind.JsonNode finding = page.at("/data/items/0");
+        assertThat(finding.get("reference").asText()).isEqualTo(ref);
+        assertThat(finding.has("runId")).as("the key is always present").isTrue();
+        assertThat(finding.get("runId").isNull()).as("raised by the webhook, not by a run").isTrue();
+        assertThat(new com.example.perfume_budget.contract.BillingDocExamples().validate("ReconciliationFindingPageEnvelope", page))
+                .as(page.toString()).isEmpty();
     }
 
     @Test

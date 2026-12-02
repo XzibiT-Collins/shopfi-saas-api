@@ -5358,7 +5358,15 @@
           "$ref": "#/$defs/Timestamp"
         },
         "runId": {
-          "type": "integer"
+          "description": "The reconciliation run that raised the finding; null when the webhook raised it (a MISSING_LOCAL finding for an unknown billing reference, BILL-10).",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer"
+            }
+          ]
         },
         "resolvedAt": {
           "oneOf": [
