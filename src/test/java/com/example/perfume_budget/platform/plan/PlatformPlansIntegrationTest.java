@@ -367,6 +367,21 @@ class PlatformPlansIntegrationTest extends AbstractPlansIntegrationTest {
 
     // ------------------------------------------------------------------------------------------ rules (AC6)
 
+    /** PLAN-07a AC1: trialDays 0 is valid on every plan, the default sign-up plan included (no trial: the store pays first). */
+    @Test
+    void defaultPlan_acceptsZeroTrialDays_andAZeroTrialPlanCanBecomeTheDefault() throws Exception {
+        MockHttpServletResponse zeroOnDefault = asAdmin(put(PLANS + "/1"), planBody(1).put("trialDays", 0).toString());
+        assertThat(zeroOnDefault.getStatus()).as(zeroOnDefault.getContentAsString()).isEqualTo(200);
+        assertThat(body(zeroOnDefault).get("data").get("trialDays").asInt()).isZero();
+        assertThat(scalar("SELECT trial_days FROM master.plans WHERE id = 1")).isZero();
+        // a 0-day plan may take the default flag too
+        MockHttpServletResponse zeroPlan = asAdmin(put(PLANS + "/2"), planBody(2).put("trialDays", 0).toString());
+        assertThat(zeroPlan.getStatus()).as(zeroPlan.getContentAsString()).isEqualTo(200);
+        MockHttpServletResponse moveDefault = asAdmin(put(PLANS + "/2"), planBody(2).put("trialDays", 0).put("isDefaultForSignup", true).toString());
+        assertThat(moveDefault.getStatus()).as(moveDefault.getContentAsString()).isEqualTo(200);
+        assertThat(scalar("SELECT trial_days FROM master.plans WHERE is_default_for_signup")).isZero();
+    }
+
     @Test
     void planRules_areCheckedOnTheFinalState_withTheFieldNamed() throws Exception {
         long before = auditRows();
@@ -375,16 +390,13 @@ class PlatformPlansIntegrationTest extends AbstractPlansIntegrationTest {
                 .isEqualTo("{\"description\":\"Validation failed\",\"data\":{\"active\":\"the default sign-up plan cannot be deactivated\"}}");
         MockHttpServletResponse unsetDefault = asAdmin(put(PLANS + "/1"), planBody(1).put("isDefaultForSignup", false).toString());
         assertThat(body(unsetDefault).get("data").get("isDefaultForSignup").asText()).isEqualTo("another plan must become the default first");
-        MockHttpServletResponse zeroTrial = asAdmin(put(PLANS + "/1"), planBody(1).put("trialDays", 0).toString());
-        assertThat(body(zeroTrial).toString())
-                .isEqualTo("{\"description\":\"Validation failed\",\"data\":{\"trialDays\":\"the default sign-up plan needs a trial of at least 1 day\"}}");
         exec("UPDATE master.plans SET active = FALSE WHERE id = 3");
         MockHttpServletResponse inactiveDefault = asAdmin(put(PLANS + "/3"), planBody(3).put("isDefaultForSignup", true).toString());
         assertThat(body(inactiveDefault).get("data").get("isDefaultForSignup").asText()).isEqualTo("an inactive plan cannot be the default");
         exec("UPDATE master.plans SET is_public = FALSE WHERE id = 2");
         MockHttpServletResponse lastPublic = asAdmin(put(PLANS + "/1"), planBody(1).put("isPublic", false).toString());
         assertThat(body(lastPublic).get("data").get("isPublic").asText()).isEqualTo("at least one public active plan must remain");
-        for (MockHttpServletResponse r : List.of(deactivateDefault, unsetDefault, zeroTrial, inactiveDefault, lastPublic)) {
+        for (MockHttpServletResponse r : List.of(deactivateDefault, unsetDefault, inactiveDefault, lastPublic)) {
             assertThat(r.getStatus()).isEqualTo(400);
         }
         assertThat(auditRows()).isEqualTo(before);

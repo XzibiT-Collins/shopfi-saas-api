@@ -445,9 +445,8 @@ public class PlanAdminService {
                 errors.put(def.prefix() + "active", "the default sign-up plan cannot be deactivated");
             }
         }
-        if (def.fields.trialDays() < 1) {
-            errors.put(def.prefix() + "trialDays", "the default sign-up plan needs a trial of at least 1 day");
-        }
+        // PLAN-07a: trialDays 0 is valid on every plan, the default sign-up plan included (plans.md 7): a signup without a trial
+        // is created LOCKED and opens at its first payment (billing.md 7.13); with billing off the pre-billing rule applies.
         boolean publicActiveRemains = all.stream().anyMatch(t -> t.fields.isPublic() && t.fields.active());
         if (!publicActiveRemains) {
             Target culprit = requested.stream()

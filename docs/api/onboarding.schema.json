@@ -100,13 +100,14 @@
           "description": "BILL-00: what the card step displays (billing.md section 5.2). Same shape as CardSetup in billing.schema.json.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["plan", "trialEligible", "trialDays", "trialEndsAtEstimate", "firstChargePesewas", "verificationAmountPesewas", "currency"],
+          "required": ["plan", "trialEligible", "trialDays", "trialEndsAtEstimate", "firstChargePesewas", "firstPaymentRequired", "verificationAmountPesewas", "currency"],
           "properties": {
             "plan": { "type": "object", "additionalProperties": false, "required": ["code", "name"], "properties": { "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,31}$" }, "name": { "type": "string" } } },
             "trialEligible": { "type": "boolean" },
             "trialDays": { "type": "integer", "minimum": 0 },
             "trialEndsAtEstimate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$" },
             "firstChargePesewas": { "type": "integer", "minimum": 0 },
+            "firstPaymentRequired": { "description": "PLAN-07a: true when trialDays is 0 (plan without a trial or trial withheld): the store opens only after the first payment (billing.md 7.13).", "type": "boolean" },
             "verificationAmountPesewas": { "type": "integer", "minimum": 0 },
             "currency": { "const": "GHS" }
           }

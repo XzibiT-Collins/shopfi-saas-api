@@ -105,7 +105,7 @@ public abstract class AbstractBillingIntegrationTest extends AbstractPlansIntegr
                 + "\"DOWNGRADE_APPLIED\": true, \"CANCELLATION_SCHEDULED\": true, \"CANCELLATION_REVERSED\": true, "
                 + "\"SUBSCRIPTION_ENDED\": true, \"INVOICE_AVAILABLE\": true, \"REFUND_ISSUED\": true, \"PRICE_CHANGE_NOTICE\": true, "
                 + "\"COMPLIMENTARY_STARTED\": true, \"COMPLIMENTARY_ENDING\": true, \"COMPLIMENTARY_ENDED\": true, \"CARD_EXPIRING\": true, "
-                + "\"CARD_UPDATED\": true, \"TRIAL_NOT_GRANTED\": true}'::jsonb");
+                + "\"CARD_UPDATED\": true, \"FIRST_PAYMENT_REQUIRED\": true}'::jsonb");
         exec("DELETE FROM master.billing_paystack_credentials");
         exec("INSERT INTO master.billing_paystack_credentials (environment) VALUES ('TEST'), ('LIVE')");
     }

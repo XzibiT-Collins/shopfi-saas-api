@@ -98,6 +98,24 @@ class SettlementDecisionSweepTest {
         assertThat(flags).isGreaterThan(1000);
     }
 
+    /** PLAN-07a review L3 (R01): a store awaiting its first payment is opened ONLY by its own new-subscription charge (sb). */
+    @Test
+    void anAwaitingStore_isOpenedOnlyByAnSbCharge_everyOtherChargeKindIsFlagged() {
+        for (PaymentStatus p : new PaymentStatus[]{PaymentStatus.NONE, PaymentStatus.PENDING, PaymentStatus.FAILED}) {
+            SubState awaiting = SubState.of(LifecycleStatus.AWAITING_PAYMENT, p, AccessState.LOCKED, BillingMode.PAYSTACK, false, false, false)
+                    .withEnvironment("TEST");
+            assertThat(StateInvariants.valid(awaiting)).isTrue();
+            assertThat(SettlementDecision.decide(awaiting, "RENEWAL", "sb", "TEST", A).event())
+                    .isEqualTo(com.example.perfume_budget.platform.billing.state.BillingEventType.FIRST_PAYMENT_SUCCEEDED);
+            for (String[] pk : new String[][]{{"TRIAL_CONVERSION", "tc"}, {"RENEWAL", "rn"}, {"RETRY", "rn"}, {"RENEWAL", "up"},
+                    {"RENEWAL", "mn"}, {"RETRY", "tc"}}) {
+                SettlementDecision.Result r = SettlementDecision.decide(awaiting, pk[0], pk[1], "TEST", A);
+                assertThat(r.event()).as(pk[0] + "/" + pk[1] + " on " + p).isNull();
+                assertThat(r.flagReason()).as(pk[0] + "/" + pk[1] + " on " + p).isEqualTo(SettlementDecision.STATE_MISMATCH);
+            }
+        }
+    }
+
     @Test
     void theDocumentedCases() {
         SubState active = SubState.of(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL, BillingMode.PAYSTACK, false, false, false)

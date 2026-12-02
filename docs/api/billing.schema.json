@@ -93,7 +93,8 @@
         "ACTIVE",
         "PAST_DUE",
         "CANCELED",
-        "EXPIRED"
+        "EXPIRED",
+        "AWAITING_PAYMENT"
       ]
     },
     "PaymentStatusOfSubscription": {
@@ -109,7 +110,8 @@
       "enum": [
         "FULL",
         "GRACE",
-        "READ_ONLY"
+        "READ_ONLY",
+        "LOCKED"
       ]
     },
     "BillingMode": {
@@ -316,6 +318,7 @@
     },
     "BannerKind": {
       "enum": [
+        "FIRST_PAYMENT_REQUIRED",
         "TRIAL_ENDING",
         "TRIAL_NO_CARD",
         "PAYMENT_PENDING",
@@ -436,7 +439,9 @@
         "canReactivate",
         "canUpdateCard",
         "canRetryPayment",
-        "canSubscribe"
+        "canSubscribe",
+        "canMakeFirstPayment",
+        "lockReason"
       ],
       "properties": {
         "canChangePlan": {
@@ -456,8 +461,30 @@
         },
         "canSubscribe": {
           "type": "boolean"
+        },
+        "canMakeFirstPayment": {
+          "type": "boolean"
+        },
+        "lockReason": {
+          "description": "PLAN-08c (billing.md 7.13.2): why a store AWAITING_PAYMENT is locked; null for every other store.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LockReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
+    },
+    "LockReason": {
+      "type": "string",
+      "enum": [
+        "PAYMENT_REQUIRED",
+        "ACTIVATION_REQUIRED",
+        "PAYMENTS_UNAVAILABLE"
+      ]
     },
     "NextBilling": {
       "type": "object",
@@ -487,7 +514,8 @@
           "enum": [
             "TRIAL_CONVERSION",
             "RENEWAL",
-            "RETRY"
+            "RETRY",
+            "FIRST_PAYMENT"
           ]
         }
       }
@@ -2100,7 +2128,8 @@
         "phase",
         "cardRequired",
         "card",
-        "trialGranted"
+        "trialGranted",
+        "firstPaymentRequired"
       ],
       "properties": {
         "slug": {
@@ -2119,6 +2148,9 @@
           "$ref": "#/$defs/Card"
         },
         "trialGranted": {
+          "type": "boolean"
+        },
+        "firstPaymentRequired": {
           "type": "boolean"
         }
       }
@@ -2140,7 +2172,7 @@
       }
     },
     "CardSetup": {
-      "description": "Everything the card step shows, from the server only (BILL-FE-02a AC2). trialEligible false (oneTrialPerCard, the owner e-mail already had a trial) means trialDays 0 and the first charge happens at provisioning.",
+      "description": "Everything the card step shows, from the server only (BILL-FE-02a AC2). trialEligible false (oneTrialPerCard, the owner e-mail already had a trial) or a plan with 0 trial days means trialDays 0 and firstPaymentRequired true: the store is created LOCKED (AWAITING_PAYMENT) and opens after the member pays (billing.md 7.13).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2150,7 +2182,8 @@
         "trialEndsAtEstimate",
         "firstChargePesewas",
         "verificationAmountPesewas",
-        "currency"
+        "currency",
+        "firstPaymentRequired"
       ],
       "properties": {
         "plan": {
@@ -2189,6 +2222,9 @@
         },
         "currency": {
           "$ref": "#/$defs/Currency"
+        },
+        "firstPaymentRequired": {
+          "type": "boolean"
         }
       }
     },
@@ -2290,7 +2326,7 @@
         "COMPLIMENTARY_ENDED",
         "CARD_EXPIRING",
         "CARD_UPDATED",
-        "TRIAL_NOT_GRANTED"
+        "FIRST_PAYMENT_REQUIRED"
       ]
     },
     "BillingSettings": {
@@ -3821,6 +3857,7 @@
                 "TRIALING",
                 "ACTIVE",
                 "PAST_DUE",
+                "AWAITING_PAYMENT",
                 "CANCELED",
                 "EXPIRED",
                 "COMPLIMENTARY",
@@ -3850,6 +3887,9 @@
                   "type": "integer"
                 },
                 "FAILED_PAYMENTS": {
+                  "type": "integer"
+                },
+                "AWAITING_PAYMENT": {
                   "type": "integer"
                 }
               }
@@ -6317,7 +6357,8 @@
         "FINDING_ALREADY_RESOLVED",
         "WEBHOOK_EVENT_NOT_RETRYABLE",
         "CARD_SETUP_PAUSED",
-        "REPORT_TIMEOUT"
+        "REPORT_TIMEOUT",
+        "FIRST_PAYMENT_REQUIRED"
       ]
     },
     "ErrorEnvelope": {

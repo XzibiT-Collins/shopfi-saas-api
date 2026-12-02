@@ -51,9 +51,9 @@ import java.util.regex.Pattern;
 public class SubscriptionConsoleService {
 
     static final Pattern SLUG_SHAPE = Pattern.compile("^[a-z0-9-]{3,40}$");
-    static final Set<String> LIFECYCLES = Set.of("TRIALING", "ACTIVE", "PAST_DUE", "CANCELED", "EXPIRED");
+    static final Set<String> LIFECYCLES = Set.of("TRIALING", "ACTIVE", "PAST_DUE", "CANCELED", "EXPIRED", "AWAITING_PAYMENT");
     static final Set<String> PAYMENTS = Set.of("NONE", "CURRENT", "PENDING", "RETRYING", "FAILED");
-    static final Set<String> ACCESS = Set.of("FULL", "GRACE", "READ_ONLY");
+    static final Set<String> ACCESS = Set.of("FULL", "GRACE", "READ_ONLY", "LOCKED");
     /** Hours a non-flagged payment must have been in flight before the console may release it (billing.md 11.10). */
     public static final Duration MIN_RELEASE_AGE = Duration.ofHours(24);
 
@@ -159,7 +159,9 @@ public class SubscriptionConsoleService {
         }
         Boolean failed = boolParam(p, "failedPayments", errors);
         if (failed != null) {
-            w.append(failed ? " AND s.payment_status IN ('RETRYING','FAILED')" : " AND s.payment_status NOT IN ('RETRYING','FAILED')");
+            // PLAN-07a: a store awaiting its first payment owes nothing yet: it has its own status and facet (AWAITING_PAYMENT)
+            w.append(failed ? " AND s.payment_status IN ('RETRYING','FAILED') AND s.lifecycle_status <> 'AWAITING_PAYMENT'"
+                    : " AND (s.payment_status NOT IN ('RETRYING','FAILED') OR s.lifecycle_status = 'AWAITING_PAYMENT')");
         }
         Boolean ended = boolParam(p, "ended", errors);
         if (ended != null) {
@@ -234,10 +236,12 @@ public class SubscriptionConsoleService {
                 + "count(*) FILTER (WHERE s.lifecycle_status = 'PAST_DUE'), count(*) FILTER (WHERE s.lifecycle_status = 'CANCELED'), "
                 + "count(*) FILTER (WHERE s.lifecycle_status = 'EXPIRED'), count(*) FILTER (WHERE s.complimentary), "
                 + "count(*) FILTER (WHERE s.next_billing_at <= ? AND s.lifecycle_status IN ('TRIALING','ACTIVE','PAST_DUE') AND NOT s.complimentary), "
-                + "count(*) FILTER (WHERE s.payment_status IN ('RETRYING','FAILED')) FROM master.tenant_subscriptions s" + where, rs -> {
+                + "count(*) FILTER (WHERE s.payment_status IN ('RETRYING','FAILED') AND s.lifecycle_status <> 'AWAITING_PAYMENT'), "
+                + "count(*) FILTER (WHERE s.lifecycle_status = 'AWAITING_PAYMENT') FROM master.tenant_subscriptions s" + where, rs -> {
             Map<String, Long> m = new LinkedHashMap<>();
             rs.next();
-            String[] keys = {"TRIALING", "ACTIVE", "PAST_DUE", "CANCELED", "EXPIRED", "COMPLIMENTARY", "RENEWALS_DUE_7D", "FAILED_PAYMENTS"};
+            String[] keys = {"TRIALING", "ACTIVE", "PAST_DUE", "CANCELED", "EXPIRED", "COMPLIMENTARY", "RENEWALS_DUE_7D", "FAILED_PAYMENTS",
+                    "AWAITING_PAYMENT"};
             for (int i = 0; i < keys.length; i++) {
                 m.put(keys[i], rs.getLong(i + 1));
             }

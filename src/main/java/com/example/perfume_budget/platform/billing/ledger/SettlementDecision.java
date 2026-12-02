@@ -50,6 +50,9 @@ public final class SettlementDecision {
             return flag(STATE_MISMATCH); // a complimentary subscription accepts no payment event (billing.md 3.2)
         }
         if (kind.equals("sb")) {
+            if (s.lifecycle() == com.example.perfume_budget.platform.billing.state.LifecycleStatus.AWAITING_PAYMENT) {
+                return ok(BillingEventType.FIRST_PAYMENT_SUCCEEDED); // PLAN-07a: the store's first payment (7.13)
+            }
             if (s.lifecycle().ended() || (s.lifecycle() == com.example.perfume_budget.platform.billing.state.LifecycleStatus.ACTIVE
                     && s.mode() == BillingMode.MANUAL)) {
                 return ok(BillingEventType.RESUBSCRIBED);
@@ -57,7 +60,7 @@ public final class SettlementDecision {
             return flag(s.lifecycle() == com.example.perfume_budget.platform.billing.state.LifecycleStatus.ACTIVE ? DUPLICATE_PERIOD : STATE_MISMATCH);
         }
         switch (s.lifecycle()) {
-            case CANCELED, EXPIRED:
+            case CANCELED, EXPIRED, AWAITING_PAYMENT: // a store awaiting its first payment is paid only by an sb charge (7.13)
                 return flag(STATE_MISMATCH);
             case TRIALING:
                 if (!purpose.equals("TRIAL_CONVERSION")) {

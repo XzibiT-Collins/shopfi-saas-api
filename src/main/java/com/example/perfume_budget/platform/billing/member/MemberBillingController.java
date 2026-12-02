@@ -43,6 +43,7 @@ public class MemberBillingController {
 
     private static final String CHANGES = "changes";
     private static final String SUBSCRIBE = "subscribe";
+    private static final String FIRST_PAYMENT = "first-payment";
 
     private final MemberCaller callers;
     private final MemberSummaryService summaries;
@@ -246,6 +247,42 @@ public class MemberBillingController {
             throw e;
         } catch (RuntimeException e) {
             idempotency.abandon(c.tenantId(), SUBSCRIBE, key);
+            throw e;
+        }
+    }
+
+    /**
+     * PLAN-07a (billing.md 7.13): the first payment of a store created without a free trial (AWAITING_PAYMENT / LOCKED), with the card
+     * on file. No body. 200 APPLIED (the store is open) / 202 PAYMENT_PENDING; a decline is 409 PAYMENT_FAILED (replayed for the same
+     * key, never charged again); throttled like subscribe.
+     */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping("/first-payment")
+    public ResponseEntity<String> firstPayment(@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey)
+            throws JsonProcessingException {
+        String key = MemberIdempotency.requireKey(idempotencyKey);
+        MemberCaller.Caller c = callers.caller();
+        throttle.change(c.tenantId());
+        Optional<MemberIdempotency.Stored> replay = idempotency.begin(c.tenantId(), FIRST_PAYMENT, key, CardHasher.sha256(FIRST_PAYMENT));
+        if (replay.isPresent()) {
+            return raw(replay.get().status(), replay.get().body());
+        }
+        try {
+            SubscribeResult r = recovery.firstPayment(c);
+            String out = json.writeValueAsString(CustomApiResponse.success(r));
+            int status = "APPLIED".equals(r.outcome()) ? 200 : 202;
+            idempotency.complete(c.tenantId(), FIRST_PAYMENT, key, status, out);
+            return raw(status, out);
+        } catch (ApiCodeException e) {
+            if ("PAYMENT_FAILED".equals(e.getCode())) { // a charge was attempted and declined: replay THIS answer, never charge again
+                String out = json.writeValueAsString(CustomApiResponse.error(e.getMessage(), e.body()));
+                idempotency.complete(c.tenantId(), FIRST_PAYMENT, key, e.getStatus().value(), out);
+                return raw(e.getStatus().value(), out);
+            }
+            idempotency.abandon(c.tenantId(), FIRST_PAYMENT, key);
+            throw e;
+        } catch (RuntimeException e) {
+            idempotency.abandon(c.tenantId(), FIRST_PAYMENT, key);
             throw e;
         }
     }

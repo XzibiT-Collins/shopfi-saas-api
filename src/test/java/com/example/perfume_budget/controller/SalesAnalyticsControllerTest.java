@@ -53,6 +53,10 @@ class SalesAnalyticsControllerTest {
     @MockBean
     AdminMetricService adminMetricService;
 
+    // PLAN-07a: the store-lock interceptor is a WebMvcConfigurer bean of every MVC slice (a mock never locks)
+    @MockBean
+    com.example.perfume_budget.platform.billing.lock.StoreLock storeLock;
+
     // Security infrastructure mocks — not part of the feature under test,
     // but required so @WebMvcTest can wire SecurityConfig without a real DB or Redis.
     @MockBean

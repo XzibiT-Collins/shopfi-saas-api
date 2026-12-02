@@ -52,6 +52,15 @@ class ReportsPureTest {
         assertThat(SubscriptionHistoryWriter.riskOf(s(LifecycleStatus.PAST_DUE, PaymentStatus.RETRYING, BillingMode.MANUAL, false))).isNull();
     }
 
+    /** PLAN-07a (14.2): a store awaiting its first payment is neither revenue nor at risk, even after a declined first payment. */
+    @Test
+    void aStoreAwaitingItsFirstPayment_isNotInMrr_norAtRisk() {
+        assertThat(SubscriptionHistoryWriter.mrrOf(s(LifecycleStatus.AWAITING_PAYMENT, PaymentStatus.NONE, BillingMode.PAYSTACK, false))).isNull();
+        assertThat(SubscriptionHistoryWriter.mrrOf(s(LifecycleStatus.AWAITING_PAYMENT, PaymentStatus.FAILED, BillingMode.PAYSTACK, false))).isNull();
+        assertThat(SubscriptionHistoryWriter.riskOf(s(LifecycleStatus.AWAITING_PAYMENT, PaymentStatus.FAILED, BillingMode.PAYSTACK, false))).isNull();
+        assertThat(SubscriptionHistoryWriter.riskOf(s(LifecycleStatus.AWAITING_PAYMENT, PaymentStatus.PENDING, BillingMode.PAYSTACK, false))).isNull();
+    }
+
     @Test
     void buckets_utcBoundaries() {
         Instant from = Instant.parse("2026-12-02T13:00:00Z"), to = Instant.parse("2026-12-14T00:00:00Z");

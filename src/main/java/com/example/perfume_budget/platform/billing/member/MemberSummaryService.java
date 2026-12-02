@@ -19,6 +19,8 @@ import com.example.perfume_budget.platform.billing.member.MemberViews.NextBillin
 import com.example.perfume_budget.platform.billing.member.MemberViews.PendingChange;
 import com.example.perfume_budget.platform.billing.member.MemberViews.PlanRef;
 import com.example.perfume_budget.platform.billing.member.MemberViews.PriceChange;
+import com.example.perfume_budget.platform.billing.lock.LockReason;
+import com.example.perfume_budget.platform.billing.lock.StoreLock;
 import com.example.perfume_budget.platform.billing.settings.BillingSettingsData;
 import com.example.perfume_budget.platform.billing.settings.BillingSettingsService;
 import com.example.perfume_budget.platform.billing.state.BillingInterval;
@@ -62,10 +64,12 @@ public class MemberSummaryService {
     private final BillingPaymentRepository payments;
     private final BillingClock clock;
     private final JdbcTemplate jdbc;
+    private final MemberBillingGate gate;
 
     public MemberSummaryService(SubscriptionRepository subscriptions, BillingPlanCatalog catalog, AuthorizationStore authorizations,
                                 BillingSettingsService settings, PriceChangeNotices notices,
-                                BillingPaymentRepository payments, BillingClock clock, JdbcTemplate jdbc) {
+                                BillingPaymentRepository payments, BillingClock clock, JdbcTemplate jdbc, MemberBillingGate gate) {
+        this.gate = gate;
         this.subscriptions = subscriptions;
         this.catalog = catalog;
         this.authorizations = authorizations;
@@ -89,6 +93,8 @@ public class MemberSummaryService {
         List<Banner> out = new ArrayList<>();
         for (Banner b : s.banners()) {
             switch (b.kind()) {
+                // PLAN-07a: the lock screen of FRONT_DESK (no amount, no card: the owner pays)
+                case "FIRST_PAYMENT_REQUIRED" -> out.add(new Banner(b.kind(), b.severity(), b.dismissible(), BannerParams.builder().build()));
                 case "ACCESS_RESTRICTED", "PAYMENT_FAILED_GRACE" -> out.add(new Banner(b.kind(), b.severity(), b.dismissible(),
                         BannerParams.builder().graceEndsAt(b.params().graceEndsAt()).build()));
                 case "TRIAL_ENDING" -> out.add(new Banner(b.kind(), b.severity(), b.dismissible(),
@@ -118,8 +124,11 @@ public class MemberSummaryService {
         NextBilling next = nextBilling(sub, plan, cfg, notice, grace);
         PendingChange pending = pending(sub, cfg);
         Long inFlight = payments.inFlightId(tenantId).orElse(null);
-        Actions actions = actions(sub, enabled, cardRow.isPresent(), inFlight != null);
-        List<Banner> banners = banners(tenantId, sub, plan, cfg, card, cardRow.isPresent(), grace, next, notice, now, inFlight, lock);
+        // PLAN-08c: an unpaid store is always LOCKED; the reason only says what the lock screen offers (pay, wait for activation, retry later)
+        LockReason lockReason = StoreLock.reason(sub, cfg.billingEnabled(), gate.usable(cfg));
+        Actions actions = actions(sub, enabled, cardRow.isPresent(), inFlight != null, lockReason);
+        List<Banner> banners = banners(tenantId, sub, plan, cfg, card, cardRow.isPresent(), grace, next, notice, now, inFlight, lock,
+                sub.access() == AccessState.LOCKED);
         return new BillingSummary("FULL", now.truncatedTo(ChronoUnit.SECONDS), enabled, sub.mode().name(),
                 new PlanRef(plan.id(), plan.code(), plan.name(), plan.monthlyPricePesewas(), plan.annualPricePesewas()), sub.interval().name(),
                 new MemberViews.State(sub.lifecycle().name(), sub.cancelAtPeriodEnd(), sub.complimentary(), sub.payment().name(), sub.access().name()),
@@ -183,6 +192,10 @@ public class MemberSummaryService {
     }
 
     private NextBilling nextBilling(SubState s, CatalogPlan plan, BillingSettingsData cfg, Optional<PriceChangeNotices.Notice> notice, Grace grace) {
+        if (s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT) { // PLAN-07a (7.13): due now, charged only when the member pays
+            long owed = s.lockedPricePesewas() != null ? s.lockedPricePesewas() : plan.price(s.interval());
+            return new NextBilling(sec(clock.now()), ChangeMath.charged(owed, cfg), plan.code(), s.interval().name(), "FIRST_PAYMENT");
+        }
         if (s.lifecycle() == LifecycleStatus.PAST_DUE) { // the next scheduled retry attempt, while one is scheduled (9.1)
             if (s.mode() != BillingMode.PAYSTACK || s.complimentary() || grace == null || grace.nextRetryAt() == null
                     || s.access() != AccessState.GRACE || s.payment() == PaymentStatus.FAILED) {
@@ -253,9 +266,10 @@ public class MemberSummaryService {
         return new Grace(sec(started), sec(s.graceEndsAt()), sec(next), remaining, "NO_CARD".equals(s.pastDueReason()) ? "NO_CARD" : "PAYMENT_FAILED");
     }
 
-    private static Actions actions(SubState s, boolean enabled, boolean hasCard, boolean inFlight) {
+    private static Actions actions(SubState s, boolean enabled, boolean hasCard, boolean inFlight, LockReason lockReason) {
+        String reason = lockReason == null ? null : lockReason.name();
         if (!enabled) {
-            return new Actions(false, false, false, false, false, false);
+            return new Actions(false, false, false, false, false, false, false, reason);
         }
         boolean paystack = s.mode() == BillingMode.PAYSTACK;
         boolean live = s.lifecycle().live();
@@ -265,16 +279,21 @@ public class MemberSummaryService {
         boolean canReactivate = paystack && live && s.cancelAtPeriodEnd();
         boolean canRetry = s.lifecycle() == LifecycleStatus.PAST_DUE && hasCard && !inFlight && s.payment() != PaymentStatus.PENDING
                 && paystack && !"NO_CARD".equals(s.pastDueReason());
-        boolean canSubscribe = s.lifecycle().ended() || (!paystack && hasCard);
-        return new Actions(canChange, canCancel, canReactivate, true, canRetry, canSubscribe);
+        boolean canSubscribe = s.lifecycle().ended() || (!paystack && hasCard && s.lifecycle() != LifecycleStatus.AWAITING_PAYMENT);
+        boolean canPayFirst = lockReason == LockReason.PAYMENT_REQUIRED && hasCard && !inFlight && s.payment() != PaymentStatus.PENDING;
+        return new Actions(canChange, canCancel, canReactivate, true, canRetry, canSubscribe, canPayFirst, reason);
     }
 
     // ------------------------------------------------------------------------------------------------------------ banners
 
     private List<Banner> banners(long tenantId, SubState s, CatalogPlan plan, BillingSettingsData cfg, Card card, boolean hasCard, Grace grace,
-                                 NextBilling next, Optional<PriceChangeNotices.Notice> notice, Instant now, Long inFlight, long lock) {
+                                 NextBilling next, Optional<PriceChangeNotices.Notice> notice, Instant now, Long inFlight, long lock,
+                                 boolean locked) {
         List<Banner> out = new ArrayList<>();
         long owed = ChangeMath.charged(lock, cfg);
+        if (locked) { // PLAN-07a / PLAN-08c (7.13): the store is LOCKED until its first payment: the frontend shows only the lock screen
+            out.add(new Banner("FIRST_PAYMENT_REQUIRED", "CRITICAL", false, BannerParams.builder().amount(owed).cardOnFile(hasCard).build()));
+        }
         if (s.access() == AccessState.READ_ONLY) {
             BannerParams.Builder b = BannerParams.builder();
             if (s.lifecycle() == LifecycleStatus.PAST_DUE && s.graceEndsAt() != null) {

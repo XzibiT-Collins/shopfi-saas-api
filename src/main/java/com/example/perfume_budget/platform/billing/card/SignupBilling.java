@@ -42,8 +42,13 @@ public class SignupBilling {
     public record Plan(String code, String name) {
     }
 
+    /**
+     * PLAN-07a: {@code firstPaymentRequired} is true when {@code trialDays} is 0 (the plan has no trial, or the owner e-mail already
+     * had one) and the plan is not free: the store is created LOCKED and opens when the member pays {@code firstChargePesewas}
+     * (billing.md 5.2, 7.13).
+     */
     public record CardSetupView(Plan plan, boolean trialEligible, int trialDays, Instant trialEndsAtEstimate, long firstChargePesewas,
-                                long verificationAmountPesewas, String currency) {
+                                long verificationAmountPesewas, String currency, boolean firstPaymentRequired) {
     }
 
     /** {@code plainToken} is shown exactly once, in the verify response. */
@@ -131,7 +136,8 @@ public class SignupBilling {
         setups.upsertAwaiting(tenantId, CardHasher.sha256(token), expires, env, eligible, hasher.emailForCounters(ownerEmail));
         int trialDays = eligible ? plan.trialDays() : 0;
         CardSetupView view = new CardSetupView(new Plan(plan.code(), plan.name()), eligible, trialDays,
-                clock.now().plus(Duration.ofDays(trialDays)), plan.monthlyPricePesewas(), cfg.cardVerificationAmountPesewas(), "GHS");
+                clock.now().plus(Duration.ofDays(trialDays)), plan.monthlyPricePesewas(), cfg.cardVerificationAmountPesewas(), "GHS",
+                trialDays == 0 && plan.monthlyPricePesewas() > 0);
         return Optional.of(new Opened(token, expires, view));
     }
 
@@ -156,8 +162,10 @@ public class SignupBilling {
 
     /**
      * Runs in the SAME transaction as the tenant becoming ACTIVE (billing.md 5.5). With a card on file it creates the
-     * subscription (E1: TRIALING, PAYSTACK, locked price, {@code next_billing_at = trial_ends_at}) and, when a trial is
-     * granted, writes the one-trial marks; a withheld trial starts a zero-length trial and queues TRIAL_NOT_GRANTED.
+     * subscription. A free trial (the plan has at least one trial day and oneTrialPerCard did not withhold it): E1 (TRIALING,
+     * PAYSTACK, locked price, {@code next_billing_at = trial_ends_at}) and the one-trial marks. No free trial (PLAN-07a, 7.13):
+     * E21 (AWAITING_PAYMENT, access LOCKED, no billing date: nothing is charged until the member pays), no marks, and the
+     * FIRST_PAYMENT_REQUIRED notice. The lock exists from the very transaction in which the store becomes ACTIVE.
      *
      * @return false when the tenant has no card on file (the caller then keeps the pre-billing trial rule)
      */
@@ -176,23 +184,35 @@ public class SignupBilling {
         long planId = ((Number) t.get("plan_id")).longValue();
         String ownerEmail = String.valueOf(t.get("owner_email"));
         PlanRow plan = plan(tenantId);
-        boolean granted = Boolean.TRUE.equals(s.trialGranted());
+        boolean trial = Boolean.TRUE.equals(s.trialGranted()) && plan.trialDays() > 0;
         Instant now = clock.now();
-        Instant trialEnds = granted ? now.plus(Duration.ofDays(plan.trialDays())) : now;
-        BillingEvent e = BillingEvent.of(BillingEventType.TRIAL_STARTED, now).withPlan(planId, BillingInterval.MONTHLY)
-                .withTrialEndsAt(trialEnds).withNextBillingAt(trialEnds).withLockedPrice(plan.monthlyPricePesewas())
-                .withEnvironment(env.name());
-        state.startTrial(tenantId, e, BillingActor.SYSTEM);
-        if (granted) {
+        if (trial) {
+            Instant trialEnds = now.plus(Duration.ofDays(plan.trialDays()));
+            BillingEvent e = BillingEvent.of(BillingEventType.TRIAL_STARTED, now).withPlan(planId, BillingInterval.MONTHLY)
+                    .withTrialEndsAt(trialEnds).withNextBillingAt(trialEnds).withLockedPrice(plan.monthlyPricePesewas())
+                    .withEnvironment(env.name());
+            state.startTrial(tenantId, e, BillingActor.SYSTEM);
             marks.mark(env, hasher.email(env, ownerEmail), authorizations.signatureHmac(s.authorizationId()).orElse(null));
-        } else {
-            Map<String, String> vars = new LinkedHashMap<>();
-            vars.put("shopName", String.valueOf(t.get("display_name")));
-            vars.put("planName", plan.name());
-            vars.put("amount", Money.decimal(plan.monthlyPricePesewas()));
-            authorizations.byId(s.authorizationId()).ifPresent(c -> vars.put("cardLast4", c.last4()));
-            outbox.enqueue(NotificationKind.TRIAL_NOT_GRANTED, "trial-not-granted:" + tenantId, tenantId, vars);
+            return true;
         }
+        // pay first (PLAN-07a): no zero-length trial, no automatic charge; no marks (no trial started)
+        BillingEvent e = BillingEvent.of(BillingEventType.AWAITING_PAYMENT_STARTED, now).withPlan(planId, BillingInterval.MONTHLY)
+                .withLockedPrice(plan.monthlyPricePesewas()).withEnvironment(env.name());
+        state.startAwaitingPayment(tenantId, e, BillingActor.SYSTEM);
+        if (plan.monthlyPricePesewas() <= 0) { // a free plan: nothing to pay, the store opens at once (E24 without a payment)
+            Instant end = com.example.perfume_budget.platform.billing.job.TrialEndService.addInterval(now, BillingInterval.MONTHLY);
+            state.submit(tenantId, BillingEvent.of(BillingEventType.FIRST_PAYMENT_SUCCEEDED, now).withPeriod(now, end).withNextBillingAt(end),
+                    BillingActor.SYSTEM, null, "free plan, nothing to pay");
+            return true;
+        }
+        Map<String, String> vars = new LinkedHashMap<>();
+        vars.put("shopName", String.valueOf(t.get("display_name")));
+        vars.put("planName", plan.name());
+        vars.put("amount", Money.decimal(plan.monthlyPricePesewas()));
+        authorizations.byId(s.authorizationId()).ifPresent(c -> vars.put("cardLast4", c.last4()));
+        vars.put("reason", plan.trialDays() > 0 ? "TRIAL_ALREADY_USED" : "NO_TRIAL_ON_PLAN");
+        vars.put("billingUrl", "/admin/settings/billing");
+        outbox.enqueue(NotificationKind.FIRST_PAYMENT_REQUIRED, "first-payment-required:" + tenantId, tenantId, vars);
         return true;
     }
 

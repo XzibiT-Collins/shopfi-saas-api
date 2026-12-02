@@ -78,6 +78,9 @@ class AdminActionsTest {
                 out.add(Action.CHANGE_PLAN);
                 out.add(Action.CANCEL_NOW);
             }
+            if (s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT) {
+                out.add(Action.CANCEL_NOW); // PLAN-07a (7.13.5): a store that never paid can be ended; nothing else is billed
+            }
             if (live && !s.cancelAtPeriodEnd()) {
                 out.add(Action.CANCEL_AT_PERIOD_END);
             }

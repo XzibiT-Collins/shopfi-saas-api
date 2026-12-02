@@ -311,8 +311,8 @@
         "ownerEmail", "customDomain", "customDomainStatus", "createdAt", "updatedAt", "billingStatus", "accessState", "paymentStatus",
         "cardOnFile", "billingMode"],
       "properties": {
-        "billingStatus": { "enum": ["TRIALING", "ACTIVE", "PAST_DUE", "CANCELED", "EXPIRED"] },
-        "accessState": { "enum": ["FULL", "GRACE", "READ_ONLY"] },
+        "billingStatus": { "enum": ["TRIALING", "ACTIVE", "PAST_DUE", "CANCELED", "EXPIRED", "AWAITING_PAYMENT"] },
+        "accessState": { "enum": ["FULL", "GRACE", "READ_ONLY", "LOCKED"] },
         "paymentStatus": { "enum": ["NONE", "CURRENT", "PENDING", "RETRYING", "FAILED"] },
         "cardOnFile": { "type": "boolean" },
         "billingMode": { "enum": ["PAYSTACK", "MANUAL"] },

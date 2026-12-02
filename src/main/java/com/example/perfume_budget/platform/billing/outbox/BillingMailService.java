@@ -46,6 +46,7 @@ public class BillingMailService {
         Context ctx = new Context();
         ctx.setVariable("subject", subject);
         ctx.setVariable("vars", clean);
+        ctx.setVariable("explanation", explanation(kind, clean));
         transport.send(new MailMessage(from, to, subject, templates.process("billing-notification", ctx), attachments));
     }
 
@@ -67,7 +68,8 @@ public class BillingMailService {
             case "TRIAL_REMINDER" -> "Your free trial ends soon";
             case "TRIAL_ENDS_TODAY" -> "Your free trial ends today";
             case "TRIAL_ENDED" -> "Your free trial has ended";
-            case "TRIAL_NOT_GRANTED" -> "Your subscription has started";
+            case "FIRST_PAYMENT_REQUIRED" -> "Complete your payment to open your store";
+            case "TRIAL_NOT_GRANTED" -> "Your subscription has started"; // rows queued before PLAN-07a still drain with their subject
             case "GRACE_STARTED" -> "Action needed: add a payment card";
             case "UPGRADE_APPLIED" -> "Your plan was upgraded";
             case "DOWNGRADE_SCHEDULED" -> "Your plan change is scheduled";
@@ -84,6 +86,23 @@ public class BillingMailService {
             default -> "Subscription update (" + kind.toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ")";
         };
         return shopName == null || shopName.isBlank() ? base : base + " - " + shopName;
+    }
+
+    /**
+     * PLAN-07a review L5: the sentence that says WHY, for the kinds whose cause is a variable. FIRST_PAYMENT_REQUIRED (16.2): the
+     * {@code reason} TRIAL_ALREADY_USED or NO_TRIAL_ON_PLAN. Null for every other kind (the template then shows nothing).
+     */
+    static String explanation(String kind, Map<String, String> vars) {
+        if (!"FIRST_PAYMENT_REQUIRED".equals(kind)) {
+            return null;
+        }
+        return switch (vars.getOrDefault("reason", "")) {
+            case "TRIAL_ALREADY_USED" -> "A free trial was already used with this e-mail address or card, so your store opens after its first "
+                    + "payment. Your store has been created and is waiting for you: sign in and complete your payment to open it.";
+            case "NO_TRIAL_ON_PLAN" -> "Your plan does not include a free trial, so your store opens after its first payment. Your store has "
+                    + "been created and is waiting for you: sign in and complete your payment to open it.";
+            default -> "Your store has been created and opens after its first payment: sign in and complete your payment to open it.";
+        };
     }
 
     private static String documentLabel(String type) {

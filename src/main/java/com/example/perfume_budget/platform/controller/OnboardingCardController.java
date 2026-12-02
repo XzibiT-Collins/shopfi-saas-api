@@ -60,7 +60,7 @@ public class OnboardingCardController {
     }
 
     @Operation(summary = "Verify the authorization after the hosted checkout, store the card and continue provisioning (token-gated)")
-    @ApiResponse(responseCode = "200", description = "New phase, card display data, trialGranted. Idempotent for 15 minutes after a success")
+    @ApiResponse(responseCode = "200", description = "New phase, card display data, trialGranted, firstPaymentRequired. Idempotent for 15 minutes after a success")
     @ApiResponse(responseCode = "400", description = "CARD_AUTH_FAILED with retryAllowed and a reason", content = @Content)
     @ApiResponse(responseCode = "404", description = "Token unknown, expired, replayed or of another signup (one body)", content = @Content)
     @ApiResponse(responseCode = "409", description = "BILLING_NOT_CONFIGURED", content = @Content)

@@ -46,6 +46,9 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "firstPaymentRequired" : {
+            "type" : "boolean"
+          },
           "plan" : {
             "$ref" : "#/components/schemas/Plan"
           },
@@ -417,6 +420,9 @@
           "cardRequired" : {
             "type" : "boolean"
           },
+          "firstPaymentRequired" : {
+            "type" : "boolean"
+          },
           "phase" : {
             "type" : "string"
           },
@@ -469,7 +475,7 @@
                 }
               }
             },
-            "description" : "New phase, card display data, trialGranted. Idempotent for 15 minutes after a success"
+            "description" : "New phase, card display data, trialGranted, firstPaymentRequired. Idempotent for 15 minutes after a success"
           },
           "400" : {
             "description" : "CARD_AUTH_FAILED with retryAllowed and a reason"

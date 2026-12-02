@@ -44,6 +44,7 @@ class CardStepIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(v.at("/cardSetup/trialDays").asInt()).isEqualTo(scalar("SELECT trial_days FROM master.plans WHERE is_default_for_signup"));
         assertThat(v.at("/cardSetup/verificationAmountPesewas").asInt()).isEqualTo(100);
         assertThat(v.at("/cardSetup/currency").asText()).isEqualTo("GHS");
+        assertThat(v.at("/cardSetup/firstPaymentRequired").asBoolean()).isFalse();
         // the token exists only as its SHA-256 and the status endpoint never returns it
         assertThat(string("SELECT token_hash FROM master.billing_card_setups")).isEqualTo(com.example.perfume_budget.platform.billing.card.CardHasher.sha256(token));
         assertThat(status(s.slug())).contains("AWAITING_CARD").doesNotContain(token).doesNotContain("cardSetupToken");
@@ -68,6 +69,7 @@ class CardStepIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(d.at("/card/last4").asText()).isEqualTo("4081");
         assertThat(d.at("/card/brand").asText()).isEqualTo("visa");
         assertThat(d.get("trialGranted").asBoolean()).isTrue();
+        assertThat(d.get("firstPaymentRequired").asBoolean()).as("PLAN-07a: a trial: nothing to pay first").isFalse();
         assertThat(ok.getContentAsString()).doesNotContain("AUTH_").doesNotContain("SIG_").doesNotContain("authorization");
         long tenant = tenantIdOf(s.slug());
 

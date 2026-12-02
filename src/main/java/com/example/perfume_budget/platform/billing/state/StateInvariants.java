@@ -35,6 +35,14 @@ public final class StateInvariants {
         if (s.cancelAtPeriodEnd() && !s.lifecycle().live()) {
             v.add("4: cancelAtPeriodEnd implies TRIALING, ACTIVE or PAST_DUE");
         }
+        if ((s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT) != (s.access() == AccessState.LOCKED)) {
+            v.add("7: AWAITING_PAYMENT if and only if LOCKED");
+        }
+        if (s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT && (s.payment() == PaymentStatus.CURRENT
+                || s.payment() == PaymentStatus.RETRYING || s.complimentary() || (s.mode() != BillingMode.PAYSTACK && s.payment() != PaymentStatus.NONE)
+                || s.nextBillingAt() != null || s.graceEndsAt() != null)) {
+            v.add("7: AWAITING_PAYMENT implies payment NONE, PENDING or FAILED (NONE when MANUAL), not complimentary, no billing date, no grace");
+        }
         return v;
     }
 

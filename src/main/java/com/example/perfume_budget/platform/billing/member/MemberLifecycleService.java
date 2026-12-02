@@ -107,5 +107,8 @@ public class MemberLifecycleService {
         if (sub.lifecycle() == LifecycleStatus.CANCELED || sub.lifecycle() == LifecycleStatus.EXPIRED) {
             throw BillingErrors.changeNotAllowed("ENDED");
         }
+        if (sub.lifecycle() == LifecycleStatus.AWAITING_PAYMENT) {
+            throw BillingErrors.changeNotAllowed("NOT_ACTIVE"); // PLAN-07a: nothing runs yet, so nothing to cancel (7.13)
+        }
     }
 }

@@ -55,11 +55,14 @@ public class MemberRecoveryService {
     private final BillingClock clock;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
+    private final com.example.perfume_budget.platform.billing.state.SubscriptionStateService state;
 
     public MemberRecoveryService(MemberBillingGate gate, SubscriptionRepository subscriptions, RenewalService renewals, ChargeRunner runner,
                                  BillingPaymentRepository payments, BillingPlanCatalog catalog, AuthorizationStore authorizations,
                                  MemberPaymentViews paymentViews, MemberSummaryService summaries, BillingClock clock, JdbcTemplate jdbc,
-                                 PlatformTransactionManager txManager) {
+                                 PlatformTransactionManager txManager,
+                                 com.example.perfume_budget.platform.billing.state.SubscriptionStateService state) {
+        this.state = state;
         this.gate = gate;
         this.subscriptions = subscriptions;
         this.renewals = renewals;
@@ -184,6 +187,76 @@ public class MemberRecoveryService {
             case FAILED:
             case MISMATCH:
                 throw BillingErrors.paymentFailed(view == null ? Map.of() : view);
+            default:
+                return new SubscribeResult("PAYMENT_PENDING", view, summaries.full(tenantId));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ first payment (PLAN-07a)
+
+    /**
+     * {@code POST /first-payment} (billing.md 7.13): the member pays to open a store that was created without a free trial
+     * (AWAITING_PAYMENT / LOCKED). ONE charge of the subscription's locked price (plus tax in exclusive mode) for its interval, with
+     * the card on file, as a new-subscription charge {@code sb-<generation>-<attempt>} (purpose RENEWAL; the period is
+     * {@code [attempt instant, + 1 interval)}). The row is inserted and E22 (payment PENDING) recorded BEFORE Paystack is called; the
+     * outcome comes from {@code verify} only. Success: E24 (ACTIVE / FULL, the lock is gone at once); a decline: E23 (still LOCKED, no
+     * grace) and {@code 409 PAYMENT_FAILED}; unknown: {@code PAYMENT_PENDING}. Never a second attempt while one is in flight (also a
+     * flagged one: {@code 409 PAYMENT_PENDING} reason PAYMENT_UNDER_REVIEW), never anything once the store is open. PLAN-08c: a store
+     * that cannot be paid now (lockReason ACTIVATION_REQUIRED or PAYMENTS_UNAVAILABLE) is {@code 409 BILLING_NOT_CONFIGURED}.
+     */
+    public SubscribeResult firstPayment(MemberCaller.Caller caller) {
+        BillingSettingsData cfg = gate.require();
+        long tenantId = caller.tenantId();
+        Payment inserted = tx.execute(s -> {
+            SubState sub = subscriptions.lock(tenantId).orElse(null);
+            if (sub == null || sub.lifecycle() != LifecycleStatus.AWAITING_PAYMENT) {
+                throw BillingErrors.changeNotAllowed("NOTHING_DUE");
+            }
+            if (sub.mode() != BillingMode.PAYSTACK) { // PLAN-08c: created without the card step (ACTIVATION_REQUIRED): only the platform admin opens it
+                throw BillingErrors.billingNotConfigured(); // the one answer of a store that cannot be paid now (7.13.3)
+            }
+            BillingEnvironment env = sub.environment() != null ? BillingEnvironment.valueOf(sub.environment()) : cfg.activeEnvironment();
+            Optional<Long> inFlight = payments.inFlightId(tenantId);
+            if (inFlight.isPresent()) {
+                throw BillingErrors.paymentPending(inFlight.get(), payments);
+            }
+            if (authorizations.chargeToken(tenantId, env).isEmpty()) {
+                throw BillingErrors.cardRequired();
+            }
+            long price = sub.lockedPricePesewas() == null ? 0 : sub.lockedPricePesewas();
+            if (price <= 0) {
+                throw BillingErrors.changeNotAllowed("NOTHING_DUE");
+            }
+            long amount = TrialEndService.withTax(price, cfg);
+            if (amount > ChangeMath.MAX_CHARGE_PESEWAS) { // the same cap as subscribe (PLAN-07a review L2)
+                throw BillingErrors.changeNotAllowed("PLAN_NOT_PURCHASABLE");
+            }
+            int[] ref = payments.nextSubscribeReference(tenantId, env);
+            String reference = BillingReferences.charge(env, tenantId, "sb", ref[0], ref[1]);
+            Instant now = clock.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+            Map<String, Object> t = jdbc.queryForMap("SELECT slug, owner_email FROM master.tenants WHERE id = ?", tenantId);
+            long id;
+            try {
+                id = payments.insertInitiated(tenantId, (String) t.get("slug"), (String) t.get("owner_email"), env, reference, "RENEWAL", amount,
+                        ref[1], (String) t.get("owner_email"), now, TrialEndService.addInterval(now, sub.interval()),
+                        catalog.snapshot(sub.planId(), sub.interval(), price));
+            } catch (DuplicateKeyException e) {
+                throw BillingErrors.paymentPending(null);
+            }
+            payments.markPending(id);
+            state.submit(tenantId, com.example.perfume_budget.platform.billing.state.BillingEvent.of(
+                    com.example.perfume_budget.platform.billing.state.BillingEventType.FIRST_PAYMENT_STARTED, now), caller.actor(), reference, null);
+            return payments.findById(id).orElseThrow();
+        });
+        ChargeRunner.Outcome outcome = runner.run(inserted, true);
+        PaymentView view = view(tenantId, inserted);
+        switch (outcome) {
+            case SUCCEEDED:
+                return new SubscribeResult("APPLIED", view, summaries.full(tenantId));
+            case FAILED:
+                throw BillingErrors.firstPaymentFailed(view == null ? Map.of() : view);
+            case MISMATCH: // verified but flagged (11.6.1): under review, released by ops only; the summary shows PAYMENT_UNDER_REVIEW
+                return new SubscribeResult("PAYMENT_PENDING", view, summaries.full(tenantId));
             default:
                 return new SubscribeResult("PAYMENT_PENDING", view, summaries.full(tenantId));
         }

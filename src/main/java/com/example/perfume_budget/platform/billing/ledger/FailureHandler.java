@@ -83,10 +83,16 @@ public class FailureHandler {
             return; // card holds belong to the signup
         }
         String kind = BillingReferences.parse(p.reference()).map(BillingReferences.Parsed::kind).orElse("");
+        SubState s = sub.get();
         if (kind.equals("sb")) {
+            // PLAN-07a (7.13): a declined first payment of a store awaiting it keeps the lock (E23), no grace, no retry schedule, no
+            // e-mail (the member is on the payment screen). Only the charge in flight can fail it, and only when no other one is.
+            if (s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT && s.payment() == PaymentStatus.PENDING
+                    && !payments.otherInFlight(p.tenantId(), p.id())) {
+                state.submitIfLegal(p.tenantId(), BillingEvent.of(BillingEventType.FIRST_PAYMENT_FAILED, now), actor, p.reference(), null);
+            }
             return; // a failed new-subscription charge starts no grace and changes no state (7.5, 8.8)
         }
-        SubState s = sub.get();
         BillingSettingsData cfg = settings.current();
         if (s.lifecycle() == LifecycleStatus.TRIALING || s.lifecycle() == LifecycleStatus.ACTIVE) {
             if (s.payment() != PaymentStatus.PENDING) { // only the charge in flight (E3) can fail the subscription; a stale one cannot
