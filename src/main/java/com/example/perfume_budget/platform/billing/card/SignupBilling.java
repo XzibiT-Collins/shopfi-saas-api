@@ -24,6 +24,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -103,9 +104,22 @@ public class SignupBilling {
                 && credentials.findById(cfg.activeEnvironment()).map(c -> c.getStatus() == CredentialStatus.VERIFIED).orElse(false);
     }
 
-    /** The public plans envelope flag: true only when the card step would apply to a signup now. */
+    /**
+     * The public plans envelope flag: true only when the card step would apply to a signup now. Sign-up starts on the default
+     * sign-up plan, so a free default plan without a trial (PLAN-08d: nothing to pay, no card step) answers false.
+     */
     public boolean cardRequiredNow() {
-        return cardStepApplies();
+        if (!cardStepApplies()) {
+            return false;
+        }
+        List<Boolean> free = jdbc.query("SELECT trial_days = 0 AND monthly_price_pesewas <= 0 FROM master.plans WHERE is_default_for_signup",
+                (rs, i) -> rs.getBoolean(1));
+        return free.isEmpty() || !free.get(0);
+    }
+
+    /** PLAN-08d (owner decision 2026-12-02): a free plan without a trial has nothing to pay, so it never has a card step. */
+    private static boolean freeWithoutTrial(PlanRow plan) {
+        return plan.trialDays() == 0 && plan.monthlyPricePesewas() <= 0;
     }
 
     /**
@@ -123,10 +137,15 @@ public class SignupBilling {
         if (!cardStepApplies(cfg)) {
             return Optional.empty();
         }
+        PlanRow plan = plan(tenantId);
+        if (freeWithoutTrial(plan)) {
+            // PLAN-08d: no card, no hold, no payment wording; an earlier unfinished setup of this signup is dropped
+            jdbc.update("DELETE FROM master.billing_card_setups WHERE tenant_id = ?", tenantId);
+            return Optional.empty();
+        }
         limits.requireNotPaused(); // no NEW token while the platform stop is latched (before the OTP is burned: rolls back)
         BillingEnvironment env = cfg.activeEnvironment();
         boolean eligible = !cfg.oneTrialPerCard() || !marks.emailMarked(env, ownerEmail);
-        PlanRow plan = plan(tenantId);
         String token = "cst_" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(24));
         Instant expires = clock.now().plus(TOKEN_TTL);
         if (existing.isPresent() && !existing.get().awaiting()) {

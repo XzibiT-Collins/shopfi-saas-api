@@ -14,6 +14,7 @@ public final class PlanErrors {
     public static final String PLAN_VERSION_CONFLICT = "PLAN_VERSION_CONFLICT";
     public static final String PLAN_INACTIVE = "PLAN_INACTIVE";
     public static final String TRIAL_NOT_STARTED = "TRIAL_NOT_STARTED";
+    public static final String SUBSCRIPTION_NOT_STARTED = "SUBSCRIPTION_NOT_STARTED";
 
     private PlanErrors() {
     }
@@ -35,6 +36,15 @@ public final class PlanErrors {
     public static ApiCodeException trialNotStarted() {
         return new ApiCodeException(HttpStatus.BAD_REQUEST, TRIAL_NOT_STARTED,
                 "The trial starts when the store has been provisioned; it cannot be set before that");
+    }
+
+    /**
+     * PLAN-08d (review D-L1): {@code subscriptionStatus} cannot be set before the store is provisioned (its subscription starts
+     * then); only the plan can change before that.
+     */
+    public static ApiCodeException subscriptionNotStarted() {
+        return new ApiCodeException(HttpStatus.BAD_REQUEST, SUBSCRIPTION_NOT_STARTED,
+                "The subscription starts when the store has been provisioned; its status cannot be set before that");
     }
 
     /** One entry per stale plan of the request; the dedicated 409, never the generic 503 TRY_AGAIN. */

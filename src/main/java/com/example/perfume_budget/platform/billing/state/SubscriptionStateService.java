@@ -189,6 +189,23 @@ public class SubscriptionStateService {
     }
 
     /**
+     * PLAN-08d (review D-L1, plans.md 11): the plan of a store that is not provisioned yet and has no subscription row is only
+     * recorded on the tenant; no row is created, so provisioning later applies the normal rule for that plan (a paid plan
+     * without a trial ends LOCKED in every billing mode, a free one ACTIVE). The caller holds the tenant row lock.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordPlanBeforeProvisioning(long tenantId, long planId) {
+        if (repository.lock(tenantId).isPresent()) {
+            throw new IllegalStateException("tenant " + tenantId + " already has a subscription");
+        }
+        jdbc.update("UPDATE master.tenants SET plan_id = ?, updated_at = now() WHERE id = ?", planId, tenantId);
+        if (em != null) {
+            em.clear();
+        }
+        events.publishEvent(new TenantSubscriptionChangedEvent(tenantId));
+    }
+
+    /**
      * PLAN-01 (plans.md 15, Security L5): the trial starts when provisioning FIRST completes: {@code trial_ends_at} = now + the
      * plan's trial days, ONLY while it is null (a reprovision or re-approve never resets it). Same transaction as the caller's.
      */
@@ -200,6 +217,9 @@ public class SubscriptionStateService {
         SubState before = lockOrCreateManual(tenantId);
         if (before.lifecycle() == LifecycleStatus.AWAITING_PAYMENT) {
             return; // reprovisioned while awaiting: the store stays locked, no trial clock (PLAN-08c)
+        }
+        if (before.lifecycle() == LifecycleStatus.ACTIVE) {
+            return; // an open store (a free plan, PLAN-08d) never gets a trial clock: it would never be read
         }
         List<java.sql.Timestamp> set = jdbc.query("UPDATE master.tenants t SET trial_ends_at = now() + make_interval(days => p.trial_days) "
                 + "FROM master.plans p WHERE t.id = ? AND p.id = t.plan_id AND t.trial_ends_at IS NULL RETURNING t.trial_ends_at",
@@ -213,25 +233,43 @@ public class SubscriptionStateService {
     }
 
     /**
-     * PLAN-08c (owner decision 2026-12-02, billing.md 7.13.1): a store provisioned WITHOUT the card step (billing off, or the step
-     * does not apply) whose plan has no free trial and is not free is an unpaid store: never read-only, never full access, it is
-     * created AWAITING_PAYMENT / LOCKED as a MANUAL row (E21 without an environment, lockReason ACTIVATION_REQUIRED) and only the
-     * platform admin opens it (ACTIVATE or GRANT_COMPLIMENTARY). Only for the first provisioning (no subscription row and no trial
-     * clock yet). A plan with a trial, or a free plan, keeps the pre-billing trial rule.
+     * The first provisioning of a store without the card step (billing off, or the step does not apply) whose plan has no free
+     * trial (no subscription row and no trial clock yet). Billing.md 7.13.1:
+     * <ul>
+     * <li>PLAN-08c (owner decision 2026-12-02): a plan priced above 0 is an unpaid store: never read-only, never full access, it
+     * is created AWAITING_PAYMENT / LOCKED as a MANUAL row (E21 without an environment, lockReason ACTIVATION_REQUIRED) and
+     * only the platform admin opens it (ACTIVATE or GRANT_COMPLIMENTARY).</li>
+     * <li>PLAN-08d (owner decision 2026-12-02): a FREE plan (price 0) has nothing to pay: the store opens ACTIVE with full access
+     * as a MANUAL row with no trial clock, no period and no billing date, so no job ever selects it and nothing is sent.</li>
+     * </ul>
+     * A plan with a trial keeps the pre-billing trial rule.
      *
-     * @return true when the store was created locked
+     * @return true when the subscription was created here
      */
     private boolean startAwaitingActivationIfNoTrial(long tenantId) {
         List<Object[]> rows = jdbc.query("SELECT t.plan_id, p.trial_days, p.monthly_price_pesewas FROM master.tenants t "
                 + "JOIN master.plans p ON p.id = t.plan_id WHERE t.id = ? AND t.trial_ends_at IS NULL",
                 (rs, i) -> new Object[] {rs.getLong(1), rs.getInt(2), rs.getLong(3)}, tenantId);
-        if (rows.isEmpty() || (int) rows.get(0)[1] > 0 || (long) rows.get(0)[2] <= 0) {
+        if (rows.isEmpty() || (int) rows.get(0)[1] > 0) {
             return false;
+        }
+        if ((long) rows.get(0)[2] <= 0) {
+            openFreePlan(tenantId);
+            return true;
         }
         BillingEvent e = BillingEvent.of(BillingEventType.AWAITING_PAYMENT_STARTED, clock.now())
                 .withPlan((long) rows.get(0)[0], BillingInterval.MONTHLY).withLockedPrice((long) rows.get(0)[2]);
         startAwaitingPayment(tenantId, e, BillingActor.SYSTEM);
         return true;
+    }
+
+    /** PLAN-08d: the MANUAL row of a free store, opened at once (the bridge activation, by SYSTEM): ACTIVE / NONE / FULL, no dates. */
+    private void openFreePlan(long tenantId) {
+        SubState before = lockOrCreateManual(tenantId);
+        Instant now = clock.now();
+        SubState next = SubscriptionTransitions.apply(before, BillingEvent.of(BillingEventType.BRIDGE_ACTIVATED, now));
+        persist(before, next, BillingEventType.BRIDGE_ACTIVATED, BillingActor.SYSTEM, null, "free plan without a trial, nothing to pay",
+                "SUBSCRIPTION_CREATED", now);
     }
 
     /** The five billing keys of the platform tenant summary for a page of tenants (one query); tenants without a row are absent. */
