@@ -5358,7 +5358,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "runId": {
-          "description": "The reconciliation run that raised the finding; null when the webhook raised it (a MISSING_LOCAL finding for an unknown billing reference, BILL-10).",
+          "description": "Set only for a finding raised by a reconciliation run: the id of that run. null when the finding was not raised by a reconciliation run but by live processing (a webhook, a charge, a renewal, a card hold or a plan change; BILL-10).",
           "oneOf": [
             {
               "type": "null"

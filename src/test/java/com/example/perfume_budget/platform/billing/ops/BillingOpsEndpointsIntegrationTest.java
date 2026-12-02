@@ -108,10 +108,12 @@ class BillingOpsEndpointsIntegrationTest extends AbstractLedgerIntegrationTest {
     @Test
     void findings_listFilter_andResolveNeedsAReason_isAuditedAndOnlyOnce() throws Exception {
         fake.seedTransaction("sub-t-" + tenantId + "-rn-5-1", 14900, ownerEmail(), "success");
-        reconciliation.execute(reconciliation.start(BillingEnvironment.TEST, false, "MANUAL"));
+        ReconciliationService.Run run = reconciliation.execute(reconciliation.start(BillingEnvironment.TEST, false, "MANUAL"));
         JsonNode open = body(asAdmin(get(BASE + "/reconciliation/findings?status=OPEN&type=MISSING_LOCAL&environment=TEST"), null)).get("data");
         assertThat(open.get("items")).hasSize(1);
         JsonNode f = open.get("items").get(0);
+        // BILL-10 AC1: a finding raised by a reconciliation run carries that run's id (runId is set only for these)
+        assertThat(f.get("runId").asLong()).isEqualTo(run.id());
         assertThat(f.get("local").isNull()).isTrue();
         assertThat(f.get("remote").get("amountPesewas").asLong()).isEqualTo(14900);
         long id = f.get("id").asLong();

@@ -288,6 +288,19 @@ class RenewalIntegrationTest extends AbstractMemberBillingIntegrationTest {
         assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE tenant_id = ? AND finding_key = 'in-flight-blocks-renewal'", tenantId))
                 .as("one finding, not one per round").isEqualTo(1);
         assertThat(meterRegistry().counter("shopfi.billing.renewal.blocked", "purpose", "UPGRADE").count()).isGreaterThanOrEqualTo(1.0);
+        // BILL-10 AC1: raised by the renewal job (live processing), not by a reconciliation run: runId null, valid per the schema
+        JsonNode page = body(asAdmin(get("/api/v1/platform/billing/reconciliation/findings?type=STATUS_MISMATCH"), null));
+        JsonNode finding = null;
+        for (JsonNode f : page.at("/data/items")) {
+            if (f.get("reference").asText().equals(rn(0, 9).replace("-rn-", "-up-"))) {
+                finding = f;
+            }
+        }
+        assertThat(finding).as(page.toString()).isNotNull();
+        assertThat(finding.has("runId")).isTrue();
+        assertThat(finding.get("runId").isNull()).as("raised by the renewal job, not by a reconciliation run").isTrue();
+        assertThat(new com.example.perfume_budget.contract.BillingDocExamples().validate("ReconciliationFindingPageEnvelope", page))
+                .as(page.toString()).isEmpty();
     }
 
     // ------------------------------------------------------------------------------------------------ the first failure
