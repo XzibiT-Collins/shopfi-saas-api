@@ -12,8 +12,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * BILL-02 / billing.md 5.7 (Security M4), 21 item 19: one free trial per card and owner e-mail per environment, kept as keyed
- * HMAC marks. A repeat owner (or a repeat card) gets NO free trial: a zero-length trial, the first charge at the next billing
- * round, the TRIAL_NOT_GRANTED notice, and the standard failure policy when that charge fails (accepted: recorded in the PR).
+ * HMAC marks. A repeat owner (or a repeat card) gets NO free trial. PLAN-07a (7.13): the store is then created locked
+ * (AWAITING_PAYMENT / LOCKED), the FIRST_PAYMENT_REQUIRED notice is queued and nothing is charged until the member pays.
  */
 class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
 
@@ -36,41 +36,83 @@ class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
         return both;
     }
 
+    /** PLAN-07a (billing.md 5.7, 7.13): a repeat owner gets no trial and the SAME pay-first flow as a plan without a trial. */
     @Test
-    void aRepeatOwnerEmail_getsNoTrial_zeroLengthTrial_firstChargeAtTheNextRound_noticeSent() throws Exception {
+    void aRepeatOwnerEmail_getsNoTrial_theStoreIsCreatedLocked_neverChargedByTheRound_noticeSent() throws Exception {
         Signup s = newSignup();
         marks.mark(BillingEnvironment.TEST, hasher.email(BillingEnvironment.TEST, s.email().toUpperCase()), null); // case-insensitive
         JsonNode v = signupAndVerify(s);
         assertThat(v.at("/cardSetup/trialEligible").asBoolean()).isFalse();
         assertThat(v.at("/cardSetup/trialDays").asInt()).isZero();
+        assertThat(v.at("/cardSetup/firstPaymentRequired").asBoolean()).isTrue();
         assertThat(v.get("cardSetupToken").asText()).startsWith("cst_");
         String token = v.get("cardSetupToken").asText();
         String reference = checkout(s, token, FakeCard.SUCCESS);
-        assertThat(body(callback(reference, token)).at("/data/trialGranted").asBoolean()).isFalse();
+        JsonNode cb = body(callback(reference, token)).get("data");
+        assertThat(cb.get("trialGranted").asBoolean()).isFalse();
+        assertThat(cb.get("firstPaymentRequired").asBoolean()).isTrue();
         awaitActive(s.slug());
         long t = tenantIdOf(s.slug());
-        assertThat(sub(t, "lifecycle_status")).isEqualTo("TRIALING");
-        assertThat(sub(t, "trial_ends_at")).as("a zero-length trial: the provisioning instant itself").isNotNull();
-        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'TRIAL_NOT_GRANTED' AND tenant_id = ?", t)).isEqualTo(1);
+        assertThat(sub(t, "lifecycle_status")).as("no zero-length TRIALING any more").isEqualTo("AWAITING_PAYMENT");
+        assertThat(sub(t, "access_state")).isEqualTo("LOCKED");
+        assertThat(sub(t, "payment_status")).isEqualTo("NONE");
+        assertThat(sub(t, "trial_ends_at")).as("no trial").isNull();
+        assertThat(sub(t, "next_billing_at")).as("no billing date: no job selects it").isNull();
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", t)).isEqualTo("LOCKED");
+        assertThat(string("SELECT subscription_status FROM master.tenants WHERE id = ?", t)).isEqualTo("PAST_DUE");
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'FIRST_PAYMENT_REQUIRED' AND tenant_id = ?", t)).isEqualTo(1);
+        assertThat(string("SELECT payload->>'reason' FROM master.billing_outbox WHERE kind = 'FIRST_PAYMENT_REQUIRED' AND tenant_id = ?", t))
+                .isEqualTo("TRIAL_ALREADY_USED");
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'TRIAL_NOT_GRANTED'")).isZero();
         assertThat(scalar("SELECT count(*) FROM master.billing_trial_marks")).as("no new marks: no trial started").isEqualTo(1);
-        // the normal trial-end charge takes the first payment now, billed as a trial conversion
-        assertThat(round.runOnce(billingClock.now().plusSeconds(1)).trialCharges()).isEqualTo(1);
-        assertThat(string("SELECT status FROM master.billing_payments WHERE reference = ?", "sub-t-" + t + "-tc-0-1")).isEqualTo("SUCCESS");
-        assertThat(sub(t, "lifecycle_status")).isEqualTo("ACTIVE");
+        // the billing round never charges a store awaiting its first payment, however much later it runs
+        round.runOnce(billingClock.now().plusSeconds(1));
+        round.runOnce(billingClock.now().plus(java.time.Duration.ofDays(40)));
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND purpose <> 'CARD_VERIFY'", t)).isZero();
+        assertThat(sub(t, "lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
+        assertThat(sub(t, "access_state")).isEqualTo("LOCKED");
     }
 
+    /** PLAN-07a: a default plan with 0 trial days follows the same pay-first flow; the reason says so; no mark is written. */
     @Test
-    void aRepeatOwnerWhoseFirstChargeFails_followsTheStandardFailurePolicy() throws Exception {
+    void aDefaultPlanWithoutATrial_paysFirst_theCardStepSaysSo_reasonNoTrialOnPlan() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0 WHERE is_default_for_signup");
+        publicPlanCache.evict();
         Signup s = newSignup();
-        marks.mark(BillingEnvironment.TEST, hasher.email(BillingEnvironment.TEST, s.email()), null);
-        String token = signupAndVerify(s).get("cardSetupToken").asText();
-        callback(checkout(s, token, FakeCard.SUCCESS), token);
+        JsonNode v = signupAndVerify(s);
+        assertThat(v.at("/cardSetup/trialEligible").asBoolean()).as("the owner is eligible; the plan has no trial").isTrue();
+        assertThat(v.at("/cardSetup/trialDays").asInt()).isZero();
+        assertThat(v.at("/cardSetup/firstPaymentRequired").asBoolean()).isTrue();
+        String token = v.get("cardSetupToken").asText();
+        JsonNode cb = body(callback(checkout(s, token, FakeCard.SUCCESS), token)).get("data");
+        assertThat(cb.get("trialGranted").asBoolean()).as("no trial starts").isFalse();
+        assertThat(cb.get("firstPaymentRequired").asBoolean()).isTrue();
         awaitActive(s.slug());
         long t = tenantIdOf(s.slug());
-        fake.script("sub-t-" + t + "-tc", FakeOutcome.DECLINED);
-        round.runOnce(billingClock.now().plusSeconds(1));
-        assertThat(sub(t, "lifecycle_status")).isEqualTo("PAST_DUE");
-        assertThat(sub(t, "access_state")).isEqualTo("GRACE");
+        assertThat(sub(t, "lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
+        assertThat(sub(t, "access_state")).isEqualTo("LOCKED");
+        assertThat(string("SELECT payload->>'reason' FROM master.billing_outbox WHERE kind = 'FIRST_PAYMENT_REQUIRED' AND tenant_id = ?", t))
+                .isEqualTo("NO_TRIAL_ON_PLAN");
+        assertThat(scalar("SELECT count(*) FROM master.billing_trial_marks")).as("no trial: no mark").isZero();
+    }
+
+    /** PLAN-07a: a free plan (price 0) without a trial has nothing to pay: it opens at once (E21 then E24), no notice. */
+    @Test
+    void aFreeDefaultPlanWithoutATrial_opensAtOnce_nothingToPay_noNotice() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0, monthly_price_pesewas = 0 WHERE is_default_for_signup");
+        publicPlanCache.evict();
+        Signup s = newSignup();
+        JsonNode v = signupAndVerify(s);
+        assertThat(v.at("/cardSetup/firstPaymentRequired").asBoolean()).as("nothing to pay").isFalse();
+        String token = v.get("cardSetupToken").asText();
+        JsonNode cb = body(callback(checkout(s, token, FakeCard.SUCCESS), token)).get("data");
+        assertThat(cb.get("firstPaymentRequired").asBoolean()).isFalse();
+        awaitActive(s.slug());
+        long t = tenantIdOf(s.slug());
+        assertThat(sub(t, "lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(sub(t, "access_state")).isEqualTo("FULL");
+        assertThat(sub(t, "next_billing_at")).isNotNull();
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'FIRST_PAYMENT_REQUIRED' AND tenant_id = ?", t)).isZero();
     }
 
     @Test
@@ -85,9 +127,11 @@ class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
         String token = v.get("cardSetupToken").asText();
         JsonNode cb = body(callback(checkout(b, token, FakeCard.SUCCESS), token)).get("data");
         assertThat(cb.get("trialGranted").asBoolean()).isFalse();
+        assertThat(cb.get("firstPaymentRequired").asBoolean()).isTrue();
         assertThat(cb.at("/card/last4").asText()).isEqualTo("4081");
         awaitActive(b.slug());
-        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'TRIAL_NOT_GRANTED'")).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'FIRST_PAYMENT_REQUIRED'")).isEqualTo(1);
+        assertThat(sub(tenantIdOf(b.slug()), "lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
         assertThat(scalar("SELECT count(*) FROM master.billing_trial_marks")).as("still the first signup's two marks").isEqualTo(2);
     }
 

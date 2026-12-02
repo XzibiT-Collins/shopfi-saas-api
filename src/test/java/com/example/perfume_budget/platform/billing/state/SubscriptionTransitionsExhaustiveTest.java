@@ -124,8 +124,14 @@ class SubscriptionTransitionsExhaustiveTest {
         }
         LifecycleStatus l = s.lifecycle();
         switch (t) {
-            case TRIAL_STARTED:
-                return false; // only from "none"
+            case TRIAL_STARTED, AWAITING_PAYMENT_STARTED:
+                return false; // only from "none" (E1, E21)
+            case FIRST_PAYMENT_STARTED: // PLAN-07a E22: the member's first charge, never two in flight
+                return l == LifecycleStatus.AWAITING_PAYMENT && s.payment() != PaymentStatus.PENDING;
+            case FIRST_PAYMENT_FAILED: // E23: only the outcome of the charge in flight
+                return l == LifecycleStatus.AWAITING_PAYMENT && s.payment() == PaymentStatus.PENDING;
+            case FIRST_PAYMENT_SUCCEEDED: // E24: a verified first payment (also a late success after E23)
+                return doc.get(t).from().contains(l);
             case TRIAL_CHARGE_SUCCEEDED, RENEWAL_SUCCEEDED, CHARGE_STARTED, CHARGE_FAILED, PAYMENT_SETTLED, CANCEL_REQUESTED,
                  CANCEL_EFFECTIVE, ACCESS_RESTRICTED_MANUAL, ACCESS_RESTORED_MANUAL, TRIAL_EXTENDED:
                 return doc.get(t).from().contains(l);
@@ -166,13 +172,19 @@ class SubscriptionTransitionsExhaustiveTest {
                 continue; // BILL03 events are not rows of the contract table: SelfServiceTransitionsTest owns them
             }
             assertThat(doc).as("row of " + t).containsKey(t);
-            if (t != BillingEventType.CANCEL_REVERSED && t != BillingEventType.COMPLIMENTARY_GRANTED) { // "as E9", "any live or ended state"
+            if (t != BillingEventType.CANCEL_REVERSED && t != BillingEventType.COMPLIMENTARY_GRANTED
+                    && t != BillingEventType.AWAITING_PAYMENT_STARTED) { // "as E9", "any live or ended state", E21 "none"
                 assertThat(doc.get(t).from()).as("source lifecycles of " + t).isNotEmpty();
             }
         }
         // spot checks that the parser reads the documented sets
         assertThat(doc.get(BillingEventType.CHARGE_FAILED).from()).containsExactlyInAnyOrder(LifecycleStatus.TRIALING, LifecycleStatus.ACTIVE);
-        assertThat(doc.get(BillingEventType.CANCEL_EFFECTIVE).from()).containsExactlyInAnyOrder(LifecycleStatus.TRIALING, LifecycleStatus.ACTIVE, LifecycleStatus.PAST_DUE);
+        assertThat(doc.get(BillingEventType.CANCEL_EFFECTIVE).from()).containsExactlyInAnyOrder(LifecycleStatus.TRIALING, LifecycleStatus.ACTIVE,
+                LifecycleStatus.PAST_DUE, LifecycleStatus.AWAITING_PAYMENT);
+        assertThat(doc.get(BillingEventType.FIRST_PAYMENT_STARTED).from()).containsExactly(LifecycleStatus.AWAITING_PAYMENT);
+        assertThat(doc.get(BillingEventType.FIRST_PAYMENT_FAILED).from()).containsExactly(LifecycleStatus.AWAITING_PAYMENT);
+        assertThat(doc.get(BillingEventType.FIRST_PAYMENT_SUCCEEDED).from()).containsExactly(LifecycleStatus.AWAITING_PAYMENT);
+        assertThat(doc.get(BillingEventType.AWAITING_PAYMENT_STARTED).from()).isEmpty();
         assertThat(doc.get(BillingEventType.TRIAL_CHARGE_SUCCEEDED).from()).containsExactly(LifecycleStatus.TRIALING);
     }
 
@@ -184,8 +196,9 @@ class SubscriptionTransitionsExhaustiveTest {
         long legalPairs = 0;
         long illegalPairs = 0;
         for (BillingEventType t : BillingEventType.values()) {
-            if (t == BillingEventType.TRIAL_STARTED || t.tableId().equals("BILL03") || t.tableId().equals("BILL06")) {
-                continue; // the BILL-06 event is covered by AdminTransitionsTest
+            if (t == BillingEventType.TRIAL_STARTED || t == BillingEventType.AWAITING_PAYMENT_STARTED || t.tableId().equals("BILL03")
+                    || t.tableId().equals("BILL06")) {
+                continue; // the BILL-06 event is covered by AdminTransitionsTest; E1 and E21 only create a row (tests below)
             }
             for (SubState s : states) {
                 for (BillingEvent e : variants(t)) {
@@ -373,6 +386,26 @@ class SubscriptionTransitionsExhaustiveTest {
                 assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.TRIALING);
                 assertThat(r.mode()).isEqualTo(BillingMode.MANUAL);
             }
+            case FIRST_PAYMENT_STARTED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.AWAITING_PAYMENT);
+                assertThat(r.payment()).isEqualTo(PaymentStatus.PENDING);
+                assertThat(r.access()).as("E22: still locked while the charge is in flight").isEqualTo(AccessState.LOCKED);
+            }
+            case FIRST_PAYMENT_FAILED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.AWAITING_PAYMENT);
+                assertThat(r.payment()).isEqualTo(PaymentStatus.FAILED);
+                assertThat(r.access()).as("E23: a decline keeps the lock, no grace").isEqualTo(AccessState.LOCKED);
+                assertThat(r.graceEndsAt()).isNull();
+            }
+            case FIRST_PAYMENT_SUCCEEDED -> {
+                assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
+                assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
+                assertThat(r.access()).as("E24: full access at once").isEqualTo(AccessState.FULL);
+                assertThat(r.mode()).isEqualTo(BillingMode.PAYSTACK);
+                assertThat(r.cancelAtPeriodEnd()).isFalse();
+                assertThat(r.complimentary()).isFalse();
+                assertThat(r.manualRestriction()).isFalse();
+            }
             default -> throw new AssertionError("no oracle for " + t);
         }
         assertThat(r.tenantId()).isEqualTo(s.tenantId());
@@ -421,7 +454,7 @@ class SubscriptionTransitionsExhaustiveTest {
                     expNext = null; // nothing is billed any more
                 }
             }
-            case RESUBSCRIBED -> {
+            case RESUBSCRIBED, FIRST_PAYMENT_SUCCEEDED -> { // E24: the paid period starts at the payment (7.13)
                 expPeriodStart = e.periodStart();
                 expPeriodEnd = e.periodEnd();
                 expNext = e.nextBillingAt();
@@ -474,7 +507,8 @@ class SubscriptionTransitionsExhaustiveTest {
         assertThat(r.graceEndsAt()).as(ctx + " graceEndsAt").isEqualTo(expGrace);
         assertThat(r.complimentaryUntil()).as(ctx + " complimentaryUntil").isEqualTo(expUntil);
         // columns no transition may touch
-        boolean e14 = (t == BillingEventType.PLAN_CHANGED || t == BillingEventType.RESUBSCRIBED || t == BillingEventType.COMPLIMENTARY_GRANTED) && e.planId() != null; // E13 takes the plan of the new subscription (BILL-04, 7.5)
+        boolean e14 = (t == BillingEventType.PLAN_CHANGED || t == BillingEventType.RESUBSCRIBED || t == BillingEventType.COMPLIMENTARY_GRANTED
+                || t == BillingEventType.FIRST_PAYMENT_SUCCEEDED) && e.planId() != null; // E13 takes the plan of the new subscription (BILL-04, 7.5)
         assertThat(r.planId()).as(ctx + " planId (only E14 moves it)").isEqualTo(e14 ? e.planId() : s.planId());
         assertThat(r.interval()).as(ctx + " interval").isEqualTo(e14 && e.interval() != null ? e.interval() : s.interval());
         assertThat(r.lockedPricePesewas()).as(ctx + " locked price").isEqualTo(e14 && e.lockedPricePesewas() != null ? e.lockedPricePesewas() : s.lockedPricePesewas());
@@ -483,6 +517,7 @@ class SubscriptionTransitionsExhaustiveTest {
         assertThat(r.changeSequence()).isEqualTo(s.changeSequence());
         // BILL-03: a cancellation (7.4) and an applied plan change (E14: the pending change is spent or superseded) clear the pending change
         boolean clears = (t == BillingEventType.COMPLIMENTARY_GRANTED || t == BillingEventType.CANCEL_EFFECTIVE || t == BillingEventType.RESUBSCRIBED
+                || t == BillingEventType.FIRST_PAYMENT_SUCCEEDED
                 || t == BillingEventType.CANCEL_REQUESTED || (t == BillingEventType.PLAN_CHANGED && e.planId() != null)
                 || t == BillingEventType.GRACE_EXPIRED || t == BillingEventType.TERM_ENDED || t == BillingEventType.BRIDGE_ACTIVATED
                 || t == BillingEventType.BRIDGE_CANCELED || t == BillingEventType.BRIDGE_TRIAL_SET)
@@ -500,9 +535,9 @@ class SubscriptionTransitionsExhaustiveTest {
 
     /** The covered transitions: every contract row has an entry here and a date branch in {@link #assertDates}. */
     private static final java.util.Set<String> COVERED_IDS = java.util.Set.of("E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11",
-            "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20");
-    /** SHA-256 of the 20 contract rows (E1..E20) the oracle was written against: a change of the table changes this and fails the test. */
-    private static final String CONTRACT_TABLE_DIGEST = "61ecf8d1fc32725343f623847d8ed8a380da20c22555f447c28ac99af6b298ee";
+            "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23", "E24");
+    /** SHA-256 of the 24 contract rows (E1..E24; PLAN-07a added E21..E24 and AWAITING_PAYMENT to E11 and E16) the oracle was written against: a change of the table changes this and fails the test. */
+    private static final String CONTRACT_TABLE_DIGEST = "5b7f7e11ad3aeb195f34a3954ab8522a8cfc1dd6f1a66e22866c78eb1fc289b5";
 
     @Test
     void theOracleCoversTheContractTable_aNewOrChangedTransitionFailsHere() throws Exception {
@@ -519,6 +554,53 @@ class SubscriptionTransitionsExhaustiveTest {
                 .digest(String.join("\n", rows).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         assertThat(digest).as("the contract transition table changed: review the oracle (legality, targets, dates) and then update the digest")
                 .isEqualTo(CONTRACT_TABLE_DIGEST);
+    }
+
+    /** PLAN-07a E21: a store created without a trial is AWAITING_PAYMENT / NONE / LOCKED, only as the first state of a new row. */
+    @Test
+    void e21StartsAwaitingPayment_onlyFromNone_lockedWithNoBillingDate() {
+        BillingEvent e = BillingEvent.of(BillingEventType.AWAITING_PAYMENT_STARTED, NOW).withPlan(7L, BillingInterval.MONTHLY)
+                .withLockedPrice(14900L).withEnvironment("LIVE");
+        SubState s = SubscriptionTransitions.awaitingPaymentStarted(12, e);
+        assertThat(s.lifecycle()).isEqualTo(LifecycleStatus.AWAITING_PAYMENT);
+        assertThat(s.payment()).isEqualTo(PaymentStatus.NONE);
+        assertThat(s.access()).isEqualTo(AccessState.LOCKED);
+        assertThat(s.mode()).isEqualTo(BillingMode.PAYSTACK);
+        assertThat(s.nextBillingAt()).as("no job ever selects it").isNull();
+        assertThat(s.trialEndsAt()).as("no trial").isNull();
+        assertThat(s.periodStart()).isNull();
+        assertThat(s.lockedPricePesewas()).isEqualTo(14900L);
+        assertThat(s.planId()).isEqualTo(7L);
+        assertThat(s.environment()).isEqualTo("LIVE");
+        assertThat(StateInvariants.valid(s)).isTrue();
+        for (SubState from : allLegalStates()) {
+            assertThatThrownBy(() -> SubscriptionTransitions.apply(from, e)).isInstanceOf(IllegalBillingTransitionException.class);
+        }
+        assertThatThrownBy(() -> SubscriptionTransitions.awaitingPaymentStarted(12, BillingEvent.of(BillingEventType.AWAITING_PAYMENT_STARTED, NOW)))
+                .as("a plan and a locked price are required").isInstanceOf(RuntimeException.class);
+    }
+
+    /** Invariant 7 (billing.md 3.1): AWAITING_PAYMENT if and only if LOCKED, and its money side is NONE, PENDING or FAILED. */
+    @Test
+    void invariant7_awaitingIffLocked() {
+        for (SubState s : allLegalStates()) {
+            assertThat(s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT).as(describe(s)).isEqualTo(s.access() == AccessState.LOCKED);
+            if (s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT) {
+                assertThat(s.payment()).isIn(PaymentStatus.NONE, PaymentStatus.PENDING, PaymentStatus.FAILED);
+                assertThat(s.mode()).isEqualTo(BillingMode.PAYSTACK);
+                assertThat(s.complimentary()).isFalse();
+                assertThat(s.cancelAtPeriodEnd()).isFalse();
+            }
+        }
+        assertThat(allLegalStates()).anyMatch(s -> s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT);
+        SubState lockedActive = SubState.of(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.LOCKED, BillingMode.PAYSTACK, false, false, false);
+        assertThat(StateInvariants.violations(lockedActive)).anyMatch(v -> v.startsWith("7"));
+        SubState awaitingFull = SubState.of(LifecycleStatus.AWAITING_PAYMENT, PaymentStatus.NONE, AccessState.FULL, BillingMode.PAYSTACK, false, false, false);
+        assertThat(StateInvariants.violations(awaitingFull)).anyMatch(v -> v.startsWith("7"));
+        SubState awaitingCurrent = SubState.of(LifecycleStatus.AWAITING_PAYMENT, PaymentStatus.CURRENT, AccessState.LOCKED, BillingMode.PAYSTACK, false, false, false);
+        assertThat(StateInvariants.violations(awaitingCurrent)).anyMatch(v -> v.startsWith("7"));
+        SubState awaitingManual = SubState.of(LifecycleStatus.AWAITING_PAYMENT, PaymentStatus.NONE, AccessState.LOCKED, BillingMode.MANUAL, false, false, false);
+        assertThat(StateInvariants.violations(awaitingManual)).anyMatch(v -> v.startsWith("7"));
     }
 
     @Test

@@ -152,7 +152,7 @@ class MemberSummaryIntegrationTest extends AbstractMemberBillingIntegrationTest 
         setting("billingEnabled", false);
         JsonNode off = summary();
         assertThat(off.get("billingEnabled").asBoolean()).isFalse();
-        for (String f : new String[]{"canChangePlan", "canCancel", "canReactivate", "canUpdateCard", "canRetryPayment", "canSubscribe"}) {
+        for (String f : new String[]{"canChangePlan", "canCancel", "canReactivate", "canUpdateCard", "canRetryPayment", "canSubscribe", "canMakeFirstPayment"}) {
             assertThat(off.at("/actions/" + f).asBoolean()).as(f).isFalse();
         }
         // every other billing endpoint says BILLING_NOT_CONFIGURED
