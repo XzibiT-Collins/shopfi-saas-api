@@ -433,6 +433,22 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
         assertThat(subscriptionField("locked_price_pesewas")).isEqualTo(String.valueOf(otherPrice));
     }
 
+    /**
+     * Review Q-1: a legacy MANUAL tenant without a subscription row (before BILL-01) whose row the bridge materialises gets its plan's
+     * current price as its locked price, so no new MANUAL row is written without one.
+     */
+    @Test
+    void aLegacyTenantMaterialisedByTheBridge_getsItsPlansPrice() throws Exception {
+        exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
+        exec("UPDATE master.tenants SET plan_id = ?, subscription_status = 'ACTIVE', access_state = 'FULL', billing_managed = FALSE, "
+                + "trial_ends_at = NULL WHERE id = ?", PAID, tenantId);
+        entitlementCache.evictTenant(tenantId);
+        MockHttpServletResponse r = move("{\"subscriptionStatus\":\"CANCELED\"}");
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
+        assertThat(subscriptionField("billing_mode")).isEqualTo("MANUAL");
+        assertThat(subscriptionField("locked_price_pesewas")).isEqualTo(String.valueOf(paidPrice));
+    }
+
     /** Review Q-1: V62 backfills MANUAL non-complimentary rows without a locked price with their plan's catalog price, nothing else. */
     @Test
     void theV62Backfill_writesTheCatalogPriceOnManualRowsWithoutOne_only() throws Exception {
