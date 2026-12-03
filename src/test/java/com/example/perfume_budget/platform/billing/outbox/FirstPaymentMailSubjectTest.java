@@ -35,6 +35,36 @@ class FirstPaymentMailSubjectTest {
         assertThat(body("PAYMENT_FAILED", "NO_TRIAL_ON_PLAN")).doesNotContain("free trial").doesNotContain("first payment");
     }
 
+    /** PLAN-08f (billing.md 7.13.7, 16.2): a free store moved onto a paid plan already existed: the wording says so, not "created". */
+    @Test
+    void aFreeStoreMovedOntoAPaidPlan_hasItsOwnSubjectAndBody() {
+        assertThat(BillingMailService.subject("FIRST_PAYMENT_REQUIRED_PLAN_CHANGED", "Acme"))
+                .isEqualTo("Your store moved to a paid plan: complete your payment to reopen it - Acme");
+        List<MailMessage> sent = new ArrayList<>();
+        mail(sent).send("FIRST_PAYMENT_REQUIRED", "owner@example.com", Map.of("shopName", "Acme", "reason", "PLAN_CHANGED_TO_PAID"));
+        assertThat(sent.get(0).subject()).isEqualTo("Your store moved to a paid plan: complete your payment to reopen it - Acme");
+        assertThat(sent.get(0).html()).contains("moved from a free plan to a paid plan").contains("Your data is safe")
+                .contains("complete your payment to reopen your store").doesNotContain("has been created").doesNotContain("PLAN_CHANGED_TO_PAID");
+        // the other reasons keep the signup subject
+        sent.clear();
+        mail(sent).send("FIRST_PAYMENT_REQUIRED", "owner@example.com", Map.of("shopName", "Acme", "reason", "NO_TRIAL_ON_PLAN"));
+        assertThat(sent.get(0).subject()).isEqualTo("Complete your payment to open your store - Acme");
+        // the reason alone never changes another kind's subject
+        sent.clear();
+        mail(sent).send("PAYMENT_FAILED", "owner@example.com", Map.of("shopName", "Acme", "reason", "PLAN_CHANGED_TO_PAID"));
+        assertThat(sent.get(0).subject()).doesNotContain("paid plan");
+    }
+
+    private static BillingMailService mail(List<MailMessage> sent) {
+        ClassLoaderTemplateResolver resolver = new ClassLoaderTemplateResolver();
+        resolver.setPrefix("templates/");
+        resolver.setSuffix(".html");
+        resolver.setTemplateMode("HTML");
+        SpringTemplateEngine engine = new SpringTemplateEngine();
+        engine.setTemplateResolver(resolver);
+        return new BillingMailService(sent::add, engine, "no-reply@localhost");
+    }
+
     private static String body(String kind, String reason) {
         ClassLoaderTemplateResolver resolver = new ClassLoaderTemplateResolver();
         resolver.setPrefix("templates/");

@@ -188,7 +188,12 @@ documented in [plans.md](plans.md) section 11. It writes a tenant audit row with
 audit log. A trial cannot be set before it has started: `trialEndsAt` on a tenant whose `trialEndsAt` is still `null`
 (not provisioned yet) is `400 {"data": {"code": "TRIAL_NOT_STARTED"}}`. Before provisioning (`PENDING`, `PROVISIONING` or
 `FAILED`, no subscription yet) only the plan can change: it is recorded on the tenant without creating a subscription, and
-`subscriptionStatus` is `400 {"data": {"code": "SUBSCRIPTION_NOT_STARTED"}}` (PLAN-08d). The list has no plan filter yet.
+`subscriptionStatus` is `400 {"data": {"code": "SUBSCRIPTION_NOT_STARTED"}}` (PLAN-08d). Moving a provisioned FREE store
+(billing `ACTIVE`, `billingMode MANUAL`, not complimentary, current plan priced 0) onto a PAID plan locks it until the owner
+pays (PLAN-08f, [billing.md](billing.md) 7.13.7): the answer shows `subscriptionStatus` `PAST_DUE`, `billingStatus`
+`AWAITING_PAYMENT` and `accessState` `LOCKED`, so the store is listed under "Awaiting first payment". The console warns
+before such a move ("The store will be locked until the owner pays") when the current plan's `monthlyPricePesewas` is 0 and
+the target plan's is above 0; no extra field is needed. The list has no plan filter yet.
 
 ## Billing fields (BILL-00)
 

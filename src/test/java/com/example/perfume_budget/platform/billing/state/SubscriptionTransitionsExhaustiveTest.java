@@ -168,7 +168,8 @@ class SubscriptionTransitionsExhaustiveTest {
     void theContractTableIsParsed_everyEventHasARow() throws Exception {
         Map<BillingEventType, DocRow> doc = docTable();
         for (BillingEventType t : BillingEventType.values()) {
-            if (t.tableId().equals("BRIDGE") || t.tableId().equals("BILL03") || t.tableId().equals("BILL06") || t == BillingEventType.TRIAL_STARTED) {
+            if (t.tableId().equals("BRIDGE") || t.tableId().equals("BILL03") || t.tableId().equals("BILL06") || t.tableId().equals("PLAN08F")
+                    || t == BillingEventType.TRIAL_STARTED) {
                 continue; // BILL03 events are not rows of the contract table: SelfServiceTransitionsTest owns them
             }
             assertThat(doc).as("row of " + t).containsKey(t);
@@ -197,8 +198,8 @@ class SubscriptionTransitionsExhaustiveTest {
         long illegalPairs = 0;
         for (BillingEventType t : BillingEventType.values()) {
             if (t == BillingEventType.TRIAL_STARTED || t == BillingEventType.AWAITING_PAYMENT_STARTED || t.tableId().equals("BILL03")
-                    || t.tableId().equals("BILL06")) {
-                continue; // the BILL-06 event is covered by AdminTransitionsTest; E1 and E21 only create a row (tests below)
+                    || t.tableId().equals("BILL06") || t.tableId().equals("PLAN08F")) {
+                continue; // BILL-06: AdminTransitionsTest; PLAN-08f: PaidPlanAssignedTransitionTest; E1 and E21 only create a row (tests below)
             }
             for (SubState s : states) {
                 for (BillingEvent e : variants(t)) {

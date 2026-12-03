@@ -189,6 +189,28 @@ public class SubscriptionStateService {
     }
 
     /**
+     * PLAN-08f (owner decision 2026-12-03, billing.md 7.13.7): the PLAN-01 bridge moves a FREE store (ACTIVE / MANUAL, not
+     * complimentary) onto a PAID plan: PAID_PLAN_ASSIGNED locks it (AWAITING_PAYMENT / NONE / LOCKED) on the new plan at
+     * {@code lockedPricePesewas}, the price at the move. {@code environment} is the active environment while billing is on (a PAYSTACK
+     * row the member pays with first-payment), null while it is off (a MANUAL row awaiting activation). One audited change, same
+     * transaction as the caller's.
+     */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public Applied lockForPaidPlan(long tenantId, long planId, long lockedPricePesewas, String environment, Instant now,
+                                   BillingActor actor, String reason) {
+        SubState before = repository.lock(tenantId)
+                .orElseThrow(() -> new IllegalBillingTransitionException(BillingEventType.PAID_PLAN_ASSIGNED, null));
+        BillingEvent e = BillingEvent.of(BillingEventType.PAID_PLAN_ASSIGNED, now).withPlan(planId, BillingInterval.MONTHLY)
+                .withLockedPrice(lockedPricePesewas).withEnvironment(environment);
+        SubState next = SubscriptionTransitions.apply(before, e);
+        List<String> broken = StateInvariants.violations(next);
+        if (!broken.isEmpty()) {
+            throw new IllegalStateException("PAID_PLAN_ASSIGNED would break invariant " + broken);
+        }
+        return persist(before, next, BillingEventType.PAID_PLAN_ASSIGNED, actor, null, reason, "PLAN_CHANGED_TO_PAID", now);
+    }
+
+    /**
      * PLAN-08d (review D-L1, plans.md 11): the plan of a store that is not provisioned yet and has no subscription row is only
      * recorded on the tenant; no row is created, so provisioning later applies the normal rule for that plan (a paid plan
      * without a trial ends LOCKED in every billing mode, a free one ACTIVE). The caller holds the tenant row lock.
@@ -463,6 +485,7 @@ public class SubscriptionStateService {
             case FIRST_PAYMENT_STARTED -> "PAYMENT_ATTEMPTED";
             case FIRST_PAYMENT_FAILED -> "PAYMENT_FAILED";
             case FIRST_PAYMENT_SUCCEEDED -> "FIRST_PAYMENT_SUCCEEDED";
+            case PAID_PLAN_ASSIGNED -> "PLAN_CHANGED_TO_PAID"; // PLAN-08f (7.13.7)
         };
     }
 }

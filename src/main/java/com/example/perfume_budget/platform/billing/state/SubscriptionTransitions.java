@@ -223,6 +223,16 @@ public final class SubscriptionTransitions {
                         .withDates(from.periodStart(), null, from.trialEndsAt(), null, e.nextBillingAt());
             case AWAITING_PAYMENT_STARTED: // E21: only as the first state of a new row (awaitingPaymentStarted)
                 throw illegal(t, from);
+            case PAID_PLAN_ASSIGNED: { // PLAN-08f (7.13.7): a free store moved onto a paid plan is locked until its first payment
+                require(l == LifecycleStatus.ACTIVE && from.mode() == BillingMode.MANUAL && e.planId() != null
+                        && e.lockedPricePesewas() != null && e.lockedPricePesewas() > 0, t, from);
+                SubState r = from.with(LifecycleStatus.AWAITING_PAYMENT, PaymentStatus.NONE, AccessState.LOCKED)
+                        .withFlags(false, false, false, e.environment() != null ? BillingMode.PAYSTACK : BillingMode.MANUAL)
+                        .withoutPendingChange().withReason(null).withComplimentaryUntil(null)
+                        .withDates(null, null, null, null, null)
+                        .withPlan(e.planId(), BillingInterval.MONTHLY, e.lockedPricePesewas());
+                return r.withEnvironment(e.environment());
+            }
             case FIRST_PAYMENT_STARTED: // E22: the member's first-payment charge is about to be sent (never by a job)
                 require(l == LifecycleStatus.AWAITING_PAYMENT && from.payment() != PaymentStatus.PENDING && from.mode() == BillingMode.PAYSTACK, t, from);
                 return from.with(l, PaymentStatus.PENDING, AccessState.LOCKED);
