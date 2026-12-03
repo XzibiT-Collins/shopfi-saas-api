@@ -294,13 +294,14 @@ public class SubscriptionStateService {
      * its row says: a plan move writes the target plan's current catalog price for the row's interval (a paid store moved to free
      * then pays 0), and an activation of a row without one writes its plan's price. Any other MANUAL row (a trial, a NO_CARD grace, an
      * ended row) gets no price notice, so it has no frozen price: a plan move clears it and it follows the catalog until its first
-     * paid period (the NO_CARD charge and E19 then charge the catalog price of that moment). Complimentary rows keep theirs.
+     * paid period (the NO_CARD charge and E19 then charge the catalog price of that moment). A complimentary row never gets here
+     * (the bridge refuses it, and every bridge transition clears the flag).
      */
     private Long manualPrice(SubState s, boolean planMoved) {
         if (s.lifecycle() != LifecycleStatus.ACTIVE) {
             return planMoved ? null : s.lockedPricePesewas();
         }
-        if (planMoved || (s.lockedPricePesewas() == null && !s.complimentary())) {
+        if (planMoved || s.lockedPricePesewas() == null) {
             return catalogPrice(s.planId(), s.interval());
         }
         return s.lockedPricePesewas();
