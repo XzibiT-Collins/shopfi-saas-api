@@ -69,7 +69,9 @@ public class FreeToPaidLock {
     /** True when moving this tenant onto {@code targetPlanId} is a free store moving onto a paid plan (the caller holds the row lock). */
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean applies(long tenantId, long targetPlanId) {
-        Optional<SubState> sub = state.find(tenantId);
+        // review S-1: lock the subscription row FIRST (a member subscribe locks it before its own checks), so the decision here and
+        // the in-flight check in lock() see every charge committed before us, and a later subscribe sees the locked store
+        Optional<SubState> sub = state.lockRow(tenantId);
         if (sub.isEmpty()) {
             return false;
         }
@@ -77,8 +79,8 @@ public class FreeToPaidLock {
         if (s.lifecycle() != LifecycleStatus.ACTIVE || s.mode() != BillingMode.MANUAL || s.complimentary() || s.planId() == targetPlanId) {
             return false;
         }
-        // review M1: "free" is what the store pays: the row's locked price wins over the catalog (a grandfathered free row whose plan
-        // was priced later is still free); a row without a locked price (legacy, or opened free) uses its plan's catalog price
+        // review M1 / Q-1: "free" is what the store pays: the row's locked price, authoritative on MANUAL rows (the free store writes
+        // 0, every bridge plan move writes the target's catalog price, V62 backfilled the rest); only a row without one uses the catalog
         long current = s.lockedPricePesewas() != null ? s.lockedPricePesewas() : price(s.planId());
         return current <= 0 && price(targetPlanId) > 0;
     }
@@ -86,8 +88,10 @@ public class FreeToPaidLock {
     /** Locks the store on the paid plan (one audited transition) and queues the e-mail when the member can pay now. */
     @Transactional(propagation = Propagation.MANDATORY)
     public SubscriptionStateService.Applied lock(long tenantId, long targetPlanId, Instant now, BillingActor actor) {
-        // review M2: a member charge in flight (subscribe) would settle onto its own plan and silently undo the move: refuse it,
-        // nothing written, no mail (409 PAYMENT_PENDING; PAYMENT_UNDER_REVIEW when that payment is flagged)
+        // review M2 / S-1: a member charge in flight (subscribe) would settle onto its own plan and silently undo the move: refuse it,
+        // nothing written, no mail (409 PAYMENT_PENDING; PAYMENT_UNDER_REVIEW when that payment is flagged). Read only after the row
+        // lock taken in applies() (same transaction; re-taken here for a caller that did not ask applies() first)
+        state.lockRow(tenantId);
         Optional<Long> inFlight = payments.inFlightId(tenantId);
         if (inFlight.isPresent()) {
             throw BillingErrors.paymentPending(inFlight.get(), payments);

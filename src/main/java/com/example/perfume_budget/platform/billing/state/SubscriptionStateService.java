@@ -180,7 +180,9 @@ public class SubscriptionStateService {
             cur = SubscriptionTransitions.apply(before, BillingEvent.of(type, now).withTrialEndsAt(trialEndsAt));
         }
         if (planId != cur.planId()) {
-            cur = cur.withPlan(planId, cur.interval(), cur.lockedPricePesewas());
+            // PLAN-08f (review Q-1): the locked price of a MANUAL row is authoritative ("what the store pays"): a bridge plan move
+            // writes the target plan's current catalog price for the row's interval (a paid store moved to free then pays 0)
+            cur = cur.withPlan(planId, cur.interval(), cur.mode() == BillingMode.MANUAL ? catalogPrice(planId, cur.interval()) : cur.lockedPricePesewas());
         }
         if (trialEndsAt != null && type != BillingEventType.BRIDGE_TRIAL_SET && !Objects.equals(trialEndsAt, cur.trialEndsAt())) {
             cur = cur.withDates(cur.periodStart(), cur.periodEnd(), trialEndsAt, cur.graceEndsAt(), cur.nextBillingAt());
@@ -285,11 +287,37 @@ public class SubscriptionStateService {
         return true;
     }
 
+    /**
+     * The plan's current catalog price for an interval (PLAN-08f review Q-1: written as the locked price of MANUAL rows). The annual
+     * price is derived by the one server function (plans.md, owner O5).
+     */
+    private long catalogPrice(long planId, BillingInterval interval) {
+        return jdbc.query("SELECT monthly_price_pesewas, annual_discount_percent FROM master.plans WHERE id = ?", rs -> {
+            if (!rs.next()) {
+                return 0L;
+            }
+            long monthly = rs.getLong(1);
+            return interval == BillingInterval.ANNUAL
+                    ? com.example.perfume_budget.platform.plan.PlanPricing.derive(monthly, rs.getInt(2)).annualPricePesewas() : monthly;
+        }, planId);
+    }
+
+    /**
+     * PLAN-08f (review S-1): the subscription row, locked FOR UPDATE in the caller's transaction, so a decision taken on it (and a
+     * read of the in-flight payments after it) cannot interleave with a member charge, which locks the same row first.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public java.util.Optional<SubState> lockRow(long tenantId) {
+        return repository.lock(tenantId);
+    }
+
     /** PLAN-08d: the MANUAL row of a free store, opened at once (the bridge activation, by SYSTEM): ACTIVE / NONE / FULL, no dates. */
     private void openFreePlan(long tenantId) {
         SubState before = lockOrCreateManual(tenantId);
         Instant now = clock.now();
-        SubState next = SubscriptionTransitions.apply(before, BillingEvent.of(BillingEventType.BRIDGE_ACTIVATED, now));
+        // PLAN-08f (review Q-1): the free store's row says it pays 0 (the locked price is authoritative on MANUAL rows)
+        SubState next = SubscriptionTransitions.apply(before, BillingEvent.of(BillingEventType.BRIDGE_ACTIVATED, now))
+                .withPlan(before.planId(), before.interval(), 0L);
         persist(before, next, BillingEventType.BRIDGE_ACTIVATED, BillingActor.SYSTEM, null, "free plan without a trial, nothing to pay",
                 "SUBSCRIPTION_CREATED", now);
     }
@@ -340,7 +368,8 @@ public class SubscriptionStateService {
         Object trial = t.get("trial_ends_at");
         SubState s = new SubState(tenantId, ((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY, l, false, false, null,
                 PaymentStatus.NONE, l == LifecycleStatus.CANCELED ? AccessState.READ_ONLY : AccessState.FULL, BillingMode.MANUAL, false,
-                null, null, null, null, trial == null ? null : ((java.sql.Timestamp) trial).toInstant(), null, null, null, null, 0,
+                null, null, null, null, trial == null ? null : ((java.sql.Timestamp) trial).toInstant(),
+                catalogPrice(((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY), null, null, null, 0,
                 null, null, null, null, null, java.util.List.of(), 0);
         repository.insert(s);
         return s;

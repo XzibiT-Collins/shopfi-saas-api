@@ -2,6 +2,7 @@ package com.example.perfume_budget.platform.billing.member;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.example.perfume_budget.entitlement.EntitlementCache;
@@ -31,12 +32,19 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
     static final String ADMIN_ROUTE = "/api/v1/admin/front-desk/users";
 
     @Autowired EntitlementCache entitlementCache;
+    @Autowired com.example.perfume_budget.platform.billing.state.SubscriptionStateService stateService;
+    @Autowired javax.sql.DataSource dataSource;
 
     long paidPrice;
+    /** The catalog rows of PAID and OTHER as found (price, trial days), put back after each test. */
+    long[][] catalog;
 
     @BeforeEach
     void setUp() throws Exception {
         setUpMember("billfreepaid");
+        catalog = new long[][] {{PAID, scalar("SELECT monthly_price_pesewas FROM master.plans WHERE id = ?", PAID),
+                scalar("SELECT trial_days FROM master.plans WHERE id = ?", PAID)}, {OTHER, scalar("SELECT monthly_price_pesewas FROM master.plans "
+                + "WHERE id = ?", OTHER), scalar("SELECT trial_days FROM master.plans WHERE id = ?", OTHER)}};
         exec("UPDATE master.plans SET monthly_price_pesewas = 0, trial_days = 0 WHERE id = ?", FREE);
         paidPrice = scalar("SELECT monthly_price_pesewas FROM master.plans WHERE id = ?", PAID);
         assertThat(paidPrice).isPositive();
@@ -45,6 +53,10 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
 
     @AfterEach
     void cleanup() {
+        for (long[] c : catalog) {
+            exec("UPDATE master.plans SET monthly_price_pesewas = ?, trial_days = ? WHERE id = ?", c[1], (int) c[2], c[0]);
+        }
+        exec("UPDATE master.plans SET monthly_price_pesewas = 0, trial_days = 0 WHERE id = ?", FREE);
         // review M2: never leave a charge in flight for the next test
         exec("UPDATE master.billing_payments SET status = 'FAILED' WHERE tenant_id = ? AND status IN ('INITIATED','PENDING')", tenantId);
         exec("UPDATE master.billing_paystack_credentials SET status = 'VERIFIED', failure_code = NULL WHERE environment = 'TEST'");
@@ -53,14 +65,37 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
         entitlementCache.evictTenant(tenantId);
     }
 
-    /** The free store of PLAN-08d (7.13.1): ACTIVE / NONE / FULL, MANUAL, no environment, no dates, on the free plan. */
+    /**
+     * The free store of PLAN-08d (7.13.1) as production creates it (review Q-1: no hand-written row price): the provisioning step
+     * {@code startTrialIfUnset} on the free plan without a trial opens it ACTIVE / NONE / FULL, MANUAL, no dates, locked price 0.
+     */
     void putFree(long tenant) {
+        openOn(tenant, FREE);
+        assertThat(string("SELECT lifecycle_status || '/' || billing_mode || '/' || locked_price_pesewas FROM master.tenant_subscriptions "
+                + "WHERE tenant_id = ?", tenant)).isEqualTo("ACTIVE/MANUAL/0");
+    }
+
+    /** Provisioning's subscription step for {@code plan} (no trial): free opens ACTIVE, paid is E21 MANUAL awaiting activation. */
+    void openOn(long tenant, long plan) {
         exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenant);
-        exec("INSERT INTO master.tenant_subscriptions (tenant_id, plan_id, billing_interval, lifecycle_status, payment_status, access_state, "
-                + "billing_mode, locked_price_pesewas) VALUES (?, ?, 'MONTHLY', 'ACTIVE', 'NONE', 'FULL', 'MANUAL', 0)", tenant, FREE);
-        exec("UPDATE master.tenants SET plan_id = ?, subscription_status = 'ACTIVE', access_state = 'FULL', billing_managed = FALSE, "
-                + "trial_ends_at = NULL WHERE id = ?", FREE, tenant);
+        exec("UPDATE master.tenants SET plan_id = ?, subscription_status = 'TRIALING', access_state = 'FULL', billing_managed = FALSE, "
+                + "trial_ends_at = NULL WHERE id = ?", plan, tenant);
+        stateService.startTrialIfUnset(tenant);
         entitlementCache.evictTenant(tenant);
+    }
+
+    /** A MANUAL paid store as production creates it: E21 (no card step, paid plan, no trial), then the console ACTIVATE. */
+    void putPaidManual(long plan) throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0 WHERE id = ?", plan);
+        openOn(tenantId, plan);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
+        MockHttpServletResponse act = asAdmin(post("/api/v1/platform/billing/subscriptions/" + slug + "/actions").header("Idempotency-Key", idem())
+                .contentType("application/json"), "{\"action\":\"ACTIVATE\",\"reason\":\"Opened by the platform for the test\",\"expectedVersion\":"
+                + subVersion() + "}");
+        assertThat(act.getStatus()).as(act.getContentAsString()).isEqualTo(200);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("billing_mode")).isEqualTo("MANUAL");
+        entitlementCache.evictTenant(tenantId);
     }
 
     MockHttpServletResponse move(String json) throws Exception {
@@ -178,9 +213,7 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
         assertThat(subscriptionField("plan_id")).isEqualTo(String.valueOf(OTHER));
         exec("UPDATE master.plans SET monthly_price_pesewas = 99900 WHERE id = ?", OTHER);
         // a paid store (admin-activated on a paid plan) moved onto another paid plan: the bridge as before, still open
-        putFree(tenantId);
-        exec("UPDATE master.tenant_subscriptions SET plan_id = ?, locked_price_pesewas = ? WHERE tenant_id = ?", PAID, paidPrice, tenantId);
-        exec("UPDATE master.tenants SET plan_id = ? WHERE id = ?", PAID, tenantId);
+        putPaidManual(PAID);
         assertThat(move("{\"planId\":" + OTHER + "}").getStatus()).isEqualTo(200);
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
         assertThat(subscriptionField("access_state")).isEqualTo("FULL");
@@ -356,21 +389,218 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
         assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("READ_ONLY");
     }
 
-    /** Review M1: "free" is the price the row pays; the row's locked price wins over the catalog in both directions. */
+    /**
+     * Review M1 / Q-1 (probe d2): a REAL free store (created by provisioning, locked price 0) whose free plan is priced later is still
+     * free: moved onto a paid plan it is locked. And a MANUAL store that pays a price (E21 + ACTIVATE) on a plan whose catalog price
+     * became 0 is not free: the bridge as before.
+     */
     @Test
-    void theRowsLockedPriceDecides_aGrandfatheredFreeRowLocks_aRowPayingMoreDoesNot() throws Exception {
-        // the free plan is priced later; the row still pays 0: moved onto a paid plan, it is locked
+    void theRowsLockedPriceDecides_aRealFreeStoreWhosePlanWasPricedLater_isLocked_aPayingRowIsNot() throws Exception {
         exec("UPDATE master.plans SET monthly_price_pesewas = 5000 WHERE id = ?", FREE);
         assertThat(move("{\"planId\":" + PAID + "}").getStatus()).isEqualTo(200);
         assertLockedOn("PAYSTACK", "TEST");
-        // a row that pays a price on a plan whose catalog price is 0 is not a free store: the bridge as before
         exec("UPDATE master.plans SET monthly_price_pesewas = 0 WHERE id = ?", FREE);
-        putFree(tenantId);
-        exec("UPDATE master.tenant_subscriptions SET locked_price_pesewas = 1000 WHERE tenant_id = ?", tenantId);
+        // a paying MANUAL store whose plan's catalog price later became 0
+        putPaidManual(OTHER);
+        long otherPrice = scalar("SELECT locked_price_pesewas FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
+        assertThat(otherPrice).isPositive();
+        exec("UPDATE master.plans SET monthly_price_pesewas = 0 WHERE id = ?", OTHER);
         long before = assigned();
-        assertThat(move("{\"planId\":" + OTHER + "}").getStatus()).isEqualTo(200);
+        assertThat(move("{\"planId\":" + PAID + "}").getStatus()).isEqualTo(200);
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
         assertThat(subscriptionField("access_state")).isEqualTo("FULL");
         assertThat(assigned()).isEqualTo(before);
+    }
+
+    /**
+     * Review Q-1 (probe d1, the regression at edb9a6b): a MANUAL paid store (E21 + ACTIVATE) moved paid to free now pays 0 (the bridge
+     * writes the target's catalog price), so a later move onto a paid plan locks it.
+     */
+    @Test
+    void aPaidManualStore_movedToFree_thenToPaid_isLocked() throws Exception {
+        putPaidManual(PAID);
+        assertThat(subscriptionField("locked_price_pesewas")).isEqualTo(String.valueOf(paidPrice));
+        assertThat(move("{\"planId\":" + FREE + "}").getStatus()).isEqualTo(200);
+        assertThat(subscriptionField("plan_id")).isEqualTo(String.valueOf(FREE));
+        assertThat(subscriptionField("locked_price_pesewas")).as("the bridge writes the free plan's price").isEqualTo("0");
+        assertThat(subscriptionField("access_state")).isEqualTo("FULL");
+        assertThat(move("{\"planId\":" + PAID + "}").getStatus()).isEqualTo(200);
+        assertLockedOn("PAYSTACK", "TEST");
+        // and a paid-to-paid bridge move writes the new plan's price (the row says what the store pays)
+        putPaidManual(PAID);
+        long otherPrice = scalar("SELECT monthly_price_pesewas FROM master.plans WHERE id = ?", OTHER);
+        assertThat(move("{\"planId\":" + OTHER + "}").getStatus()).isEqualTo(200);
+        assertThat(subscriptionField("locked_price_pesewas")).isEqualTo(String.valueOf(otherPrice));
+    }
+
+    /** Review Q-1: V62 backfills MANUAL non-complimentary rows without a locked price with their plan's catalog price, nothing else. */
+    @Test
+    void theV62Backfill_writesTheCatalogPriceOnManualRowsWithoutOne_only() throws Exception {
+        String sql = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(
+                "src/main/resources/db/migrations/master/V62__manual_locked_price.sql")))
+                .replace("UPDATE tenant_subscriptions", "UPDATE master.tenant_subscriptions").replace("FROM plans", "FROM master.plans");
+        long annualDiscount = scalar("SELECT annual_discount_percent FROM master.plans WHERE id = ?", PAID);
+        long annual = com.example.perfume_budget.platform.plan.PlanPricing.derive(paidPrice, (int) annualDiscount).annualPricePesewas();
+        // a legacy MANUAL row (no price), monthly then annual; a complimentary one; a PAYSTACK one
+        String[][] cases = {{"MONTHLY", "MANUAL", "false", String.valueOf(paidPrice)}, {"ANNUAL", "MANUAL", "false", String.valueOf(annual)},
+                {"MONTHLY", "MANUAL", "true", null}, {"MONTHLY", "PAYSTACK", "false", null}};
+        for (String[] c : cases) {
+            exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
+            exec("INSERT INTO master.tenant_subscriptions (tenant_id, plan_id, billing_interval, lifecycle_status, payment_status, access_state, "
+                    + "billing_mode, complimentary, environment) VALUES (?, ?, ?, 'ACTIVE', ?, 'FULL', ?, ?::boolean, ?)", tenantId, PAID, c[0],
+                    c[1].equals("PAYSTACK") ? "CURRENT" : "NONE", c[1], c[2], c[1].equals("PAYSTACK") ? "TEST" : null);
+            exec(sql);
+            assertThat(subscriptionField("locked_price_pesewas")).as(String.join("/", c[0], c[1], "comp=" + c[2])).isEqualTo(c[3]);
+        }
+        putFree(tenantId);
+        exec(sql);
+        assertThat(subscriptionField("locked_price_pesewas")).as("a row with a price is untouched").isEqualTo("0");
+    }
+
+    /** The in-flight payment shape: a delayed subscribe, then failed (forward only) so it is a template, not in flight. */
+    long paymentTemplate() throws Exception {
+        fake.script("sub-t-" + tenantId + "-sb", FakeOutcome.DELAYED);
+        fake.delayedSeconds(3600);
+        assertThat(adminPost("/subscribe", "{\"planId\":" + OTHER + ",\"interval\":\"MONTHLY\"}", idem()).getStatus()).isEqualTo(202);
+        long template = scalar("SELECT max(id) FROM master.billing_payments WHERE tenant_id = ? AND purpose = 'RENEWAL'", tenantId);
+        exec("UPDATE master.billing_payments SET status = 'FAILED' WHERE id = ?", template);
+        return template;
+    }
+
+    String copyAsPendingSql() throws Exception {
+        java.util.List<String> cols = new java.util.ArrayList<>();
+        try (java.sql.Connection c = dataSource.getConnection();
+             java.sql.ResultSet rs = c.getMetaData().getColumns(null, "master", "billing_payments", null)) {
+            while (rs.next()) {
+                cols.add(rs.getString("COLUMN_NAME"));
+            }
+        }
+        cols.remove("id");
+        StringBuilder sel = new StringBuilder();
+        for (String col : cols) {
+            String v = switch (col) {
+                case "reference" -> "reference || '-race'";
+                case "status" -> "'PENDING'";
+                case "attempt_no" -> "attempt_no + 1";
+                default -> col;
+            };
+            sel.append(sel.length() == 0 ? "" : ", ").append(v);
+        }
+        return "INSERT INTO master.billing_payments (" + String.join(", ", cols) + ") SELECT " + sel + " FROM master.billing_payments WHERE id = ?";
+    }
+
+    long inFlight() {
+        return scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND status IN ('INITIATED','PENDING') AND purpose <> 'CARD_VERIFY'", tenantId);
+    }
+
+    /** Waits until {@code n} sessions of this database wait on a lock (the interleaving is then fixed). */
+    void awaitLockWaiters(int n) throws Exception {
+        long deadline = System.currentTimeMillis() + 20000;
+        while (scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") < n) {
+            assertThat(System.currentTimeMillis()).as("lock waiters").isLessThan(deadline);
+            Thread.sleep(50);
+        }
+    }
+
+    /**
+     * Review S-1 (probe d3), order 1: the member's subscribe transaction holds the subscription row and has inserted its payment, not
+     * committed yet; the bridge waits for the row, then sees the committed payment: 409 PAYMENT_PENDING, nothing written, no mail.
+     */
+    @Test
+    void race_subscribeHoldsTheRowFirst_thenTheMoveIs409PaymentPending() throws Exception {
+        long template = paymentTemplate();
+        String insert = copyAsPendingSql();
+        assertThat(inFlight()).isZero();
+        String before = row();
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<String> member = pool.submit(() -> {
+                try (java.sql.Connection c = dataSource.getConnection()) {
+                    c.setAutoCommit(false);
+                    try (java.sql.PreparedStatement p = c.prepareStatement("SELECT 1 FROM master.tenant_subscriptions WHERE tenant_id = ? FOR UPDATE")) {
+                        p.setLong(1, tenantId);
+                        p.executeQuery();
+                    }
+                    try (java.sql.PreparedStatement p = c.prepareStatement(insert)) {
+                        p.setLong(1, template);
+                        p.executeUpdate();
+                    }
+                    held.countDown();
+                    release.await();
+                    c.commit();
+                    return "committed";
+                }
+            });
+            held.await();
+            java.util.concurrent.Future<MockHttpServletResponse> bridge = pool.submit(() -> move("{\"planId\":" + PAID + "}"));
+            awaitLockWaiters(1); // the bridge waits for the subscription row
+            release.countDown();
+            assertThat(member.get()).isEqualTo("committed");
+            MockHttpServletResponse m = bridge.get();
+            assertThat(m.getStatus()).as(m.getContentAsString()).isEqualTo(409);
+            assertThat(body(m).at("/data/code").asText()).isEqualTo("PAYMENT_PENDING");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(row()).isEqualTo(before);
+        assertThat(assigned()).isZero();
+        assertThat(firstPaymentMails()).isZero();
+        assertThat(scalar("SELECT plan_id FROM master.tenants WHERE id = ?", tenantId)).isEqualTo(FREE);
+    }
+
+    /**
+     * Review S-1 (probe d3), order 2: the bridge gets the subscription row first and locks the store; the member's subscribe, waiting
+     * for the same row, then sees AWAITING_PAYMENT: 409 ALREADY_SUBSCRIBED, no payment row, so nothing can settle onto its plan. The
+     * store stays locked on the admin's plan at the price of the move (first-payment pays exactly that).
+     */
+    @Test
+    void race_theMoveHoldsTheRowFirst_thenTheMembersSubscribeIsRefused_noCharge() throws Exception {
+        long paymentsBefore = scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ?", tenantId);
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(3);
+        try {
+            // a gate holding the row so that both requests queue on it in a known order
+            java.util.concurrent.Future<String> gate = pool.submit(() -> {
+                try (java.sql.Connection c = dataSource.getConnection()) {
+                    c.setAutoCommit(false);
+                    try (java.sql.PreparedStatement p = c.prepareStatement("SELECT 1 FROM master.tenant_subscriptions WHERE tenant_id = ? FOR UPDATE")) {
+                        p.setLong(1, tenantId);
+                        p.executeQuery();
+                    }
+                    held.countDown();
+                    release.await();
+                    c.commit();
+                    return "released";
+                }
+            });
+            held.await();
+            java.util.concurrent.Future<MockHttpServletResponse> bridge = pool.submit(() -> move("{\"planId\":" + PAID + "}"));
+            awaitLockWaiters(1); // the bridge is first in the row's queue
+            java.util.concurrent.Future<MockHttpServletResponse> member = pool.submit(() ->
+                    adminPost("/subscribe", "{\"planId\":" + OTHER + ",\"interval\":\"MONTHLY\"}", idem()));
+            awaitLockWaiters(2); // the subscribe queues behind it
+            release.countDown();
+            assertThat(gate.get()).isEqualTo("released");
+            MockHttpServletResponse m = bridge.get();
+            assertThat(m.getStatus()).as(m.getContentAsString()).isEqualTo(200);
+            MockHttpServletResponse sub = member.get();
+            assertThat(sub.getStatus()).as(sub.getContentAsString()).isEqualTo(409);
+            assertThat(body(sub).at("/data/code").asText()).isEqualTo("ALREADY_SUBSCRIBED");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertLockedOn("PAYSTACK", "TEST");
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ?", tenantId)).as("no charge started").isEqualTo(paymentsBefore);
+        assertThat(inFlight()).isZero();
+        // the only way out is the first payment, at the price locked at the move, on the admin's plan
+        MockHttpServletResponse paid = adminPost("/first-payment", null, idem());
+        assertThat(paid.getStatus()).as(paid.getContentAsString()).isEqualTo(200);
+        assertThat(body(paid).at("/data/payment/amountPesewas").asLong()).isEqualTo(paidPrice);
+        assertThat(subscriptionField("plan_id")).isEqualTo(String.valueOf(PAID));
     }
 }
