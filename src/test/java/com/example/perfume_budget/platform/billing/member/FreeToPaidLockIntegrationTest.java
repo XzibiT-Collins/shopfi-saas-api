@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.example.perfume_budget.entitlement.EntitlementCache;
+import com.example.perfume_budget.platform.billing.fake.FakeOutcome;
 import com.example.perfume_budget.support.TestPlans;
 import com.example.perfume_budget.support.TestTenant;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -44,6 +45,8 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
 
     @AfterEach
     void cleanup() {
+        // review M2: never leave a charge in flight for the next test
+        exec("UPDATE master.billing_payments SET status = 'FAILED' WHERE tenant_id = ? AND status IN ('INITIATED','PENDING')", tenantId);
         exec("UPDATE master.billing_paystack_credentials SET status = 'VERIFIED', failure_code = NULL WHERE environment = 'TEST'");
         exec("UPDATE master.tenants SET access_state = 'FULL', subscription_status = 'TRIALING' WHERE id = ?", tenantId);
         exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
@@ -119,6 +122,11 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
                 .isEqualTo("PLAN_CHANGED_TO_PAID");
         assertThat(string("SELECT payload->>'amount' FROM master.billing_outbox WHERE tenant_id = ? AND kind = 'FIRST_PAYMENT_REQUIRED'", tenantId))
                 .isEqualTo(com.example.perfume_budget.platform.billing.card.Money.decimal(paidPrice));
+        // review L4 (R09): the card the member will pay with
+        String last4 = string("SELECT last4 FROM master.billing_authorizations WHERE tenant_id = ? AND status = 'ACTIVE' AND is_default", tenantId);
+        assertThat(last4).isNotBlank();
+        assertThat(string("SELECT payload->>'cardLast4' FROM master.billing_outbox WHERE tenant_id = ? AND kind = 'FIRST_PAYMENT_REQUIRED'", tenantId))
+                .isEqualTo(last4);
         // the audit rows: one plan audit row with the plan and the lock, one tenant audit row
         assertThat(scalar("SELECT count(*) FROM master.plan_audit_log WHERE tenant_id = ?", tenantId)).isEqualTo(planAudit + 1);
         String changes = string("SELECT changes::text FROM master.plan_audit_log WHERE tenant_id = ? ORDER BY id DESC LIMIT 1", tenantId);
@@ -171,7 +179,7 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
         exec("UPDATE master.plans SET monthly_price_pesewas = 99900 WHERE id = ?", OTHER);
         // a paid store (admin-activated on a paid plan) moved onto another paid plan: the bridge as before, still open
         putFree(tenantId);
-        exec("UPDATE master.tenant_subscriptions SET plan_id = ? WHERE tenant_id = ?", PAID, tenantId);
+        exec("UPDATE master.tenant_subscriptions SET plan_id = ?, locked_price_pesewas = ? WHERE tenant_id = ?", PAID, paidPrice, tenantId);
         exec("UPDATE master.tenants SET plan_id = ? WHERE id = ?", PAID, tenantId);
         assertThat(move("{\"planId\":" + OTHER + "}").getStatus()).isEqualTo(200);
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
@@ -229,5 +237,140 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
             exec("UPDATE master.tenants SET access_state = 'FULL', subscription_status = 'TRIALING' WHERE id = ?", otherId);
             entitlementCache.evictTenant(otherId);
         }
+    }
+
+    String row() {
+        return string("SELECT lifecycle_status || '/' || access_state || '/' || billing_mode || '/plan=' || plan_id || '/price=' "
+                + "|| coalesce(locked_price_pesewas::text,'null') || '/v=' || version FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
+    }
+
+    long assigned() {
+        return scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ? AND event = 'PAID_PLAN_ASSIGNED'", tenantId);
+    }
+
+    /** Review L4 (probe p1, R01/R02 context) and L3: a locked store moved again is 409 BILLING_MANAGED, nothing written, no mail. */
+    @Test
+    void lockedStore_movedAgain_toAnotherPaidPlanOrBackToFree_is409BillingManaged_nothingWritten() throws Exception {
+        assertThat(move("{\"planId\":" + PAID + "}").getStatus()).isEqualTo(200);
+        String locked = row();
+        MockHttpServletResponse other = move("{\"planId\":" + OTHER + "}");
+        assertThat(other.getStatus()).isEqualTo(409);
+        assertThat(body(other).at("/data/code").asText()).isEqualTo("BILLING_MANAGED");
+        MockHttpServletResponse back = move("{\"planId\":" + FREE + "}");
+        assertThat(back.getStatus()).isEqualTo(409);
+        assertThat(body(back).at("/data/code").asText()).isEqualTo("BILLING_MANAGED");
+        // L3 (documented): the same move retried WITH subscriptionStatus ACTIVE is not a no-op on a locked store
+        MockHttpServletResponse retry = move("{\"planId\":" + PAID + ",\"subscriptionStatus\":\"ACTIVE\"}");
+        assertThat(retry.getStatus()).isEqualTo(409);
+        assertThat(body(retry).at("/data/code").asText()).isEqualTo("BILLING_MANAGED");
+        assertThat(row()).isEqualTo(locked);
+        assertThat(firstPaymentMails()).isEqualTo(1);
+        assertThat(assigned()).isEqualTo(1);
+    }
+
+    /** Review L4 (probe p2, R04): a store free again and moved again is mailed again, with a distinct key. */
+    @Test
+    void aSecondMoveAfterTheStoreWasFreeAgain_isMailedAgain_withADistinctKey() throws Exception {
+        assertThat(move("{\"planId\":" + PAID + "}").getStatus()).isEqualTo(200);
+        exec("UPDATE master.tenant_subscriptions SET lifecycle_status = 'ACTIVE', access_state = 'FULL', billing_mode = 'MANUAL', environment = NULL, "
+                + "plan_id = ?, locked_price_pesewas = 0, version = version + 1 WHERE tenant_id = ?", FREE, tenantId);
+        exec("UPDATE master.tenants SET plan_id = ?, subscription_status = 'ACTIVE', access_state = 'FULL', billing_managed = FALSE WHERE id = ?", FREE, tenantId);
+        entitlementCache.evictTenant(tenantId);
+        assertThat(move("{\"planId\":" + PAID + "}").getStatus()).isEqualTo(200);
+        assertThat(firstPaymentMails()).isEqualTo(2);
+        assertThat(scalar("SELECT count(DISTINCT dedupe_key) FROM master.billing_outbox WHERE tenant_id = ? AND kind = 'FIRST_PAYMENT_REQUIRED'", tenantId))
+                .isEqualTo(2);
+        assertThat(assigned()).isEqualTo(2);
+    }
+
+    /**
+     * Review L4 (probe p7, R01/R02) and L2: a PAYSTACK free store (card step E21 + E24) is billing-managed (409 BILLING_MANAGED, as
+     * before); a MANUAL free store in its trial stays in its trial on the paid plan (only ACTIVE free stores are locked).
+     */
+    @Test
+    void aPaystackFreeStore_is409BillingManaged_andATrialingFreeStore_staysInItsTrial() throws Exception {
+        exec("UPDATE master.tenant_subscriptions SET billing_mode = 'PAYSTACK', environment = 'TEST', payment_status = 'CURRENT', "
+                + "period_start = now(), period_end = now() + interval '30 days', next_billing_at = now() + interval '30 days' WHERE tenant_id = ?", tenantId);
+        MockHttpServletResponse a = move("{\"planId\":" + PAID + "}");
+        assertThat(a.getStatus()).as(a.getContentAsString()).isEqualTo(409);
+        assertThat(body(a).at("/data/code").asText()).isEqualTo("BILLING_MANAGED");
+        putFree(tenantId);
+        exec("UPDATE master.tenant_subscriptions SET lifecycle_status = 'TRIALING', trial_ends_at = now() + interval '5 days' WHERE tenant_id = ?", tenantId);
+        exec("UPDATE master.tenants SET subscription_status = 'TRIALING', trial_ends_at = now() + interval '5 days' WHERE id = ?", tenantId);
+        MockHttpServletResponse b = move("{\"planId\":" + PAID + "}");
+        assertThat(b.getStatus()).as(b.getContentAsString()).isEqualTo(200);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("TRIALING");
+        assertThat(subscriptionField("access_state")).isEqualTo("FULL");
+        assertThat(subscriptionField("plan_id")).isEqualTo(String.valueOf(PAID));
+        assertThat(assigned()).isZero();
+        assertThat(firstPaymentMails()).isZero();
+    }
+
+    /** Review L4 (R06): the plan audit row records the status the store really gets, once. */
+    @Test
+    void thePlanAudit_recordsTheResultingStatusOnce_evenWhenAStatusWasRequested() throws Exception {
+        exec("UPDATE master.tenants SET subscription_status = 'TRIALING' WHERE id = ?", tenantId); // a stale projection: ACTIVE is a change
+        assertThat(move("{\"planId\":" + PAID + ",\"subscriptionStatus\":\"ACTIVE\"}").getStatus()).isEqualTo(200);
+        long id = scalar("SELECT max(id) FROM master.plan_audit_log WHERE tenant_id = ?", tenantId);
+        assertThat(scalar("SELECT count(*) FROM master.plan_audit_log p, jsonb_array_elements(p.changes) c WHERE p.id = ? "
+                + "AND c->>'field' = 'subscriptionStatus'", id)).isEqualTo(1);
+        assertThat(string("SELECT c->>'after' FROM master.plan_audit_log p, jsonb_array_elements(p.changes) c WHERE p.id = ? "
+                + "AND c->>'field' = 'subscriptionStatus'", id)).isEqualTo("PAST_DUE");
+    }
+
+    /** Review M2: a member charge in flight refuses the move (409 PAYMENT_PENDING): nothing written, no mail. */
+    @Test
+    void aMemberChargeInFlight_refusesTheMove_409PaymentPending_nothingWritten_noMail() throws Exception {
+        fake.script("sub-t-" + tenantId + "-sb", FakeOutcome.DELAYED);
+        fake.delayedSeconds(3600);
+        MockHttpServletResponse sub = adminPost("/subscribe", "{\"planId\":" + OTHER + ",\"interval\":\"MONTHLY\"}", idem());
+        assertThat(sub.getStatus()).as(sub.getContentAsString()).isEqualTo(202);
+        String before = row();
+        long planAudit = scalar("SELECT count(*) FROM master.plan_audit_log WHERE tenant_id = ?", tenantId);
+        MockHttpServletResponse m = move("{\"planId\":" + PAID + "}");
+        assertThat(m.getStatus()).as(m.getContentAsString()).isEqualTo(409);
+        assertThat(body(m).at("/data/code").asText()).isEqualTo("PAYMENT_PENDING");
+        assertThat(row()).isEqualTo(before);
+        assertThat(scalar("SELECT plan_id FROM master.tenants WHERE id = ?", tenantId)).isEqualTo(FREE);
+        assertThat(assigned()).isZero();
+        assertThat(firstPaymentMails()).isZero();
+        assertThat(scalar("SELECT count(*) FROM master.plan_audit_log WHERE tenant_id = ?", tenantId)).isEqualTo(planAudit);
+        assertThat(at(ADMIN_ROUTE).getStatus()).as("still open").isEqualTo(200);
+    }
+
+    /** Review S-M1: an admin restriction survives the lock and the first payment: the store opens READ_ONLY until an admin lifts it. */
+    @Test
+    void anAdminRestrictedFreeStore_movedAndPaid_staysRestricted() throws Exception {
+        exec("UPDATE master.tenant_subscriptions SET manual_restriction = TRUE, access_state = 'READ_ONLY' WHERE tenant_id = ?", tenantId);
+        exec("UPDATE master.tenants SET access_state = 'READ_ONLY' WHERE id = ?", tenantId);
+        entitlementCache.evictTenant(tenantId);
+        assertThat(move("{\"planId\":" + PAID + "}").getStatus()).isEqualTo(200);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
+        assertThat(subscriptionField("access_state")).isEqualTo("LOCKED");
+        assertThat(subscriptionField("manual_restriction")).as("kept through the lock").isEqualTo("true");
+        MockHttpServletResponse paid = adminPost("/first-payment", null, idem());
+        assertThat(paid.getStatus()).as(paid.getContentAsString()).isEqualTo(200);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("access_state")).as("still restricted after the payment").isEqualTo("READ_ONLY");
+        assertThat(subscriptionField("manual_restriction")).isEqualTo("true");
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("READ_ONLY");
+    }
+
+    /** Review M1: "free" is the price the row pays; the row's locked price wins over the catalog in both directions. */
+    @Test
+    void theRowsLockedPriceDecides_aGrandfatheredFreeRowLocks_aRowPayingMoreDoesNot() throws Exception {
+        // the free plan is priced later; the row still pays 0: moved onto a paid plan, it is locked
+        exec("UPDATE master.plans SET monthly_price_pesewas = 5000 WHERE id = ?", FREE);
+        assertThat(move("{\"planId\":" + PAID + "}").getStatus()).isEqualTo(200);
+        assertLockedOn("PAYSTACK", "TEST");
+        // a row that pays a price on a plan whose catalog price is 0 is not a free store: the bridge as before
+        exec("UPDATE master.plans SET monthly_price_pesewas = 0 WHERE id = ?", FREE);
+        putFree(tenantId);
+        exec("UPDATE master.tenant_subscriptions SET locked_price_pesewas = 1000 WHERE tenant_id = ?", tenantId);
+        long before = assigned();
+        assertThat(move("{\"planId\":" + OTHER + "}").getStatus()).isEqualTo(200);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("access_state")).isEqualTo("FULL");
+        assertThat(assigned()).isEqualTo(before);
     }
 }

@@ -12,7 +12,8 @@ import org.junit.jupiter.api.Test;
 /**
  * PLAN-08f (billing.md 7.13.7): PAID_PLAN_ASSIGNED, the free store moved onto a paid plan. Over every state that keeps the invariants
  * (the generator of the exhaustive table test): legal ONLY from ACTIVE / MANUAL / not complimentary, and only with the new plan and a
- * locked price above 0; the result is AWAITING_PAYMENT / NONE / LOCKED on that plan and price, monthly, with no dates, no flags, no
+ * locked price above 0; the result is AWAITING_PAYMENT / NONE / LOCKED on that plan and price, monthly, with no dates, no flags but
+ * an admin restriction (kept, review S-M1), no
  * pending change, PAYSTACK in the event's environment while billing is on and MANUAL without one; it keeps the invariants.
  */
 class PaidPlanAssignedTransitionTest {
@@ -90,7 +91,7 @@ class PaidPlanAssignedTransitionTest {
                 assertThat(r.nextBillingAt()).as("no billing date: no job selects it").isNull();
                 assertThat(r.cancelAtPeriodEnd()).isFalse();
                 assertThat(r.complimentary()).isFalse();
-                assertThat(r.manualRestriction()).isFalse();
+                assertThat(r.manualRestriction()).as("review S-M1: an admin restriction is kept").isEqualTo(s.manualRestriction());
                 assertThat(r.pendingPlanId()).isNull();
                 assertThat(r.pastDueReason()).isNull();
                 assertThat(r.tenantId()).isEqualTo(s.tenantId());

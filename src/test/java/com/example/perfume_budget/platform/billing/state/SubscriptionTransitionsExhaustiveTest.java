@@ -401,11 +401,12 @@ class SubscriptionTransitionsExhaustiveTest {
             case FIRST_PAYMENT_SUCCEEDED -> {
                 assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
                 assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
-                assertThat(r.access()).as("E24: full access at once").isEqualTo(AccessState.FULL);
+                // PLAN-08f review S-M1: full access at once, unless an admin restriction (kept by PAID_PLAN_ASSIGNED) applies
+                assertThat(r.access()).as("E24: full access at once (unless E15 applies)").isEqualTo(fullOrRestricted);
                 assertThat(r.mode()).isEqualTo(BillingMode.PAYSTACK);
                 assertThat(r.cancelAtPeriodEnd()).isFalse();
                 assertThat(r.complimentary()).isFalse();
-                assertThat(r.manualRestriction()).isFalse();
+                assertThat(r.manualRestriction()).isEqualTo(s.manualRestriction());
             }
             default -> throw new AssertionError("no oracle for " + t);
         }
@@ -537,8 +538,8 @@ class SubscriptionTransitionsExhaustiveTest {
     /** The covered transitions: every contract row has an entry here and a date branch in {@link #assertDates}. */
     private static final java.util.Set<String> COVERED_IDS = java.util.Set.of("E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11",
             "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23", "E24");
-    /** SHA-256 of the 24 contract rows (E1..E24; PLAN-07a added E21..E24 and AWAITING_PAYMENT to E11 and E16; PLAN-08c: E21 also MANUAL, E22 PAYSTACK only) the oracle was written against: a change of the table changes this and fails the test. */
-    private static final String CONTRACT_TABLE_DIGEST = "e6adde7fa08fb7593f99576588fdd17777f80e6b2cfae00ab1967fd397077e41";
+    /** SHA-256 of the 24 contract rows (E1..E24; PLAN-07a added E21..E24 and AWAITING_PAYMENT to E11 and E16; PLAN-08c: E21 also MANUAL, E22 PAYSTACK only; PLAN-08f review S-M1: E24 keeps an admin restriction) the oracle was written against: a change of the table changes this and fails the test. */
+    private static final String CONTRACT_TABLE_DIGEST = "460715ce7d76fcd68e4bccc4137bf9a059c31cac32848e1fd3ebccae5184c127";
 
     @Test
     void theOracleCoversTheContractTable_aNewOrChangedTransitionFailsHere() throws Exception {

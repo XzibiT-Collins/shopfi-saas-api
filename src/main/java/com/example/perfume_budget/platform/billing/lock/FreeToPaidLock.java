@@ -1,6 +1,8 @@
 package com.example.perfume_budget.platform.billing.lock;
 
 import com.example.perfume_budget.platform.billing.BillingEnvironment;
+import com.example.perfume_budget.platform.billing.BillingErrors;
+import com.example.perfume_budget.platform.billing.ledger.BillingPaymentRepository;
 import com.example.perfume_budget.platform.billing.NotificationKind;
 import com.example.perfume_budget.platform.billing.audit.BillingActor;
 import com.example.perfume_budget.platform.billing.card.AuthorizationStore;
@@ -28,7 +30,10 @@ import org.springframework.transaction.annotation.Transactional;
  * ({@code PUT /platform/tenants/{slug}/plan}) moving a provisioned FREE store onto a PAID plan locks it until its first payment,
  * exactly like a signup without a trial:
  * <ul>
- * <li>a free store is ACTIVE / MANUAL / not complimentary on a plan whose catalog price is 0; the target plan's price is above 0;</li>
+ * <li>a free store is ACTIVE / MANUAL / not complimentary and pays 0: its locked price is 0 (no locked price: its plan's catalog
+ * price is 0); the target plan's catalog price is above 0;</li>
+ * <li>refused with 409 PAYMENT_PENDING while a member charge is in flight (nothing written);</li>
+ * <li>an admin restriction ({@code manualRestriction}) is kept: the store opens READ_ONLY after its first payment until RESTORE;</li>
  * <li>billing on: a PAYSTACK row in the active environment (lockReason PAYMENT_REQUIRED, or PAYMENTS_UNAVAILABLE while our keys are not
  * verified); billing off: a MANUAL row (ACTIVATION_REQUIRED);</li>
  * <li>the price is locked at the move (the member pays it with first-payment, never the catalog price changed later);</li>
@@ -47,9 +52,12 @@ public class FreeToPaidLock {
     private final BillingOutboxService outbox;
     private final AuthorizationStore authorizations;
     private final JdbcTemplate jdbc;
+    private final BillingPaymentRepository payments;
 
     public FreeToPaidLock(SubscriptionStateService state, BillingSettingsService settings, MemberBillingGate gate,
-                          BillingOutboxService outbox, AuthorizationStore authorizations, JdbcTemplate jdbc) {
+                          BillingOutboxService outbox, AuthorizationStore authorizations, JdbcTemplate jdbc,
+                          BillingPaymentRepository payments) {
+        this.payments = payments;
         this.state = state;
         this.settings = settings;
         this.gate = gate;
@@ -69,12 +77,21 @@ public class FreeToPaidLock {
         if (s.lifecycle() != LifecycleStatus.ACTIVE || s.mode() != BillingMode.MANUAL || s.complimentary() || s.planId() == targetPlanId) {
             return false;
         }
-        return price(s.planId()) <= 0 && price(targetPlanId) > 0;
+        // review M1: "free" is what the store pays: the row's locked price wins over the catalog (a grandfathered free row whose plan
+        // was priced later is still free); a row without a locked price (legacy, or opened free) uses its plan's catalog price
+        long current = s.lockedPricePesewas() != null ? s.lockedPricePesewas() : price(s.planId());
+        return current <= 0 && price(targetPlanId) > 0;
     }
 
     /** Locks the store on the paid plan (one audited transition) and queues the e-mail when the member can pay now. */
     @Transactional(propagation = Propagation.MANDATORY)
     public SubscriptionStateService.Applied lock(long tenantId, long targetPlanId, Instant now, BillingActor actor) {
+        // review M2: a member charge in flight (subscribe) would settle onto its own plan and silently undo the move: refuse it,
+        // nothing written, no mail (409 PAYMENT_PENDING; PAYMENT_UNDER_REVIEW when that payment is flagged)
+        Optional<Long> inFlight = payments.inFlightId(tenantId);
+        if (inFlight.isPresent()) {
+            throw BillingErrors.paymentPending(inFlight.get(), payments);
+        }
         BillingSettingsData cfg = settings.current();
         long price = price(targetPlanId);
         String environment = cfg.billingEnabled() ? cfg.activeEnvironment().name() : null;
