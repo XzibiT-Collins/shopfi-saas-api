@@ -179,7 +179,13 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
         // a complimentary free store: never locked by a move
         putFree(tenantId);
         exec("UPDATE master.tenant_subscriptions SET complimentary = TRUE WHERE tenant_id = ?", tenantId);
-        move("{\"planId\":" + PAID + "}");
+        // unchanged from before PLAN-08f: the bridge refuses a complimentary row (end the grant first), nothing is written
+        var comp = move("{\"planId\":" + PAID + "}");
+        assertThat(comp.getStatus()).as(comp.getContentAsString()).isEqualTo(409);
+        assertThat(body(comp).at("/data/code").asText()).isEqualTo("ACTION_NOT_ALLOWED");
+        assertThat(subscriptionField("plan_id")).isEqualTo(String.valueOf(FREE));
+        assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ? AND event = 'PAID_PLAN_ASSIGNED'", tenantId))
+                .isZero();
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
         assertThat(subscriptionField("access_state")).isEqualTo("FULL");
         assertThat(subscriptionField("complimentary")).isEqualTo("true");
