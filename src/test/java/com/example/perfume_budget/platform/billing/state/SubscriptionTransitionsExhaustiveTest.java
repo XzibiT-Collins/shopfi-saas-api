@@ -513,7 +513,11 @@ class SubscriptionTransitionsExhaustiveTest {
                 || t == BillingEventType.FIRST_PAYMENT_SUCCEEDED) && e.planId() != null; // E13 takes the plan of the new subscription (BILL-04, 7.5)
         assertThat(r.planId()).as(ctx + " planId (only E14 moves it)").isEqualTo(e14 ? e.planId() : s.planId());
         assertThat(r.interval()).as(ctx + " interval").isEqualTo(e14 && e.interval() != null ? e.interval() : s.interval());
-        assertThat(r.lockedPricePesewas()).as(ctx + " locked price").isEqualTo(e14 && e.lockedPricePesewas() != null ? e.lockedPricePesewas() : s.lockedPricePesewas());
+        // PLAN-08f review Q-4: a MANUAL, non-complimentary row left TRIALING or ended carries no frozen price (it follows the catalog)
+        boolean followsCatalog = r.mode() == BillingMode.MANUAL && !r.complimentary()
+                && (r.lifecycle() == LifecycleStatus.TRIALING || r.lifecycle() == LifecycleStatus.CANCELED || r.lifecycle() == LifecycleStatus.EXPIRED);
+        assertThat(r.lockedPricePesewas()).as(ctx + " locked price").isEqualTo(followsCatalog ? null
+                : e14 && e.lockedPricePesewas() != null ? e.lockedPricePesewas() : s.lockedPricePesewas());
         assertThat(r.environment()).isEqualTo(s.environment());
         assertThat(r.authorizationReference()).isEqualTo(s.authorizationReference());
         assertThat(r.changeSequence()).isEqualTo(s.changeSequence());

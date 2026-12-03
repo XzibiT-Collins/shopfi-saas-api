@@ -66,7 +66,7 @@ public class SubscriptionStateService {
     @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
     public Applied submit(long tenantId, BillingEvent event, BillingActor actor, String reference, String reason) {
         SubState before = lockOrCreateManual(tenantId);
-        SubState next = SubscriptionTransitions.apply(before, event);
+        SubState next = applyEvent(before, event);
         List<String> broken = StateInvariants.violations(next);
         if (!broken.isEmpty()) {
             throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
@@ -78,7 +78,7 @@ public class SubscriptionStateService {
     @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
     public Applied submitAs(long tenantId, BillingEvent event, BillingActor actor, String reference, String reason, String auditAction) {
         SubState before = lockOrCreateManual(tenantId);
-        SubState next = SubscriptionTransitions.apply(before, event);
+        SubState next = applyEvent(before, event);
         List<String> broken = StateInvariants.violations(next);
         if (!broken.isEmpty()) {
             throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
@@ -97,7 +97,7 @@ public class SubscriptionStateService {
         if (before.version() != expectedVersion) {
             throw com.example.perfume_budget.platform.billing.BillingErrors.subscriptionVersionConflict(expectedVersion, before.version());
         }
-        SubState next = SubscriptionTransitions.apply(before, event);
+        SubState next = applyEvent(before, event);
         List<String> broken = StateInvariants.violations(next);
         if (!broken.isEmpty()) {
             throw new IllegalStateException("transition " + event.type() + " would break invariant " + broken);
@@ -293,18 +293,33 @@ public class SubscriptionStateService {
      * PLAN-08f (review Q-1 / Q-2, billing.md 7.13.7): the locked price of a MANUAL row after a bridge change. An ACTIVE row pays what
      * its row says: a plan move writes the target plan's current catalog price for the row's interval (a paid store moved to free
      * then pays 0), and an activation of a row without one writes its plan's price. Any other MANUAL row (a trial, a NO_CARD grace, an
-     * ended row) gets no price notice, so it has no frozen price: a plan move clears it and it follows the catalog until its first
-     * paid period (the NO_CARD charge and E19 then charge the catalog price of that moment). A complimentary row never gets here
+     * ended row) gets no price notice, so it has no frozen price: a plan move clears it, a trial or an ended row never keeps one
+     * (review Q-4, SubscriptionTransitions.followsCatalog: a bridge cancel and a trial revival included), and it follows the catalog until its first paid period (the NO_CARD charge and E19 then charge the catalog price of that moment). A complimentary row never gets here
      * (the bridge refuses it, and every bridge transition clears the flag).
      */
     private Long manualPrice(SubState s, boolean planMoved) {
         if (s.lifecycle() != LifecycleStatus.ACTIVE) {
+            // review Q-4: a trial or an ended MANUAL row reaches here without a price already (SubscriptionTransitions.apply clears it)
             return planMoved ? null : s.lockedPricePesewas();
         }
         if (planMoved || s.lockedPricePesewas() == null) {
             return catalogPrice(s.planId(), s.interval());
         }
         return s.lockedPricePesewas();
+    }
+
+    /**
+     * The table transition of {@code event}, plus the one rule that needs the catalog (PLAN-08f review Q-5, billing.md 7.13.7): the
+     * console ACTIVATE of a MANUAL row without a price (a trial, an ended row) writes its plan's current catalog price for the row's
+     * interval, as the bridge activation does, so an ACTIVE MANUAL row always says what it pays (a free trial activated pays 0).
+     */
+    private SubState applyEvent(SubState before, BillingEvent event) {
+        SubState next = SubscriptionTransitions.apply(before, event);
+        if (event.type() == BillingEventType.ADMIN_ACTIVATED && next.mode() == BillingMode.MANUAL && !next.complimentary()
+                && next.lockedPricePesewas() == null) {
+            next = next.withPlan(next.planId(), next.interval(), catalogPrice(next.planId(), next.interval()));
+        }
+        return next;
     }
 
     /**

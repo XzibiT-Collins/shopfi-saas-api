@@ -438,15 +438,21 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
      * current price as its locked price, so no new MANUAL row is written without one.
      */
     @Test
-    void aLegacyTenantMaterialisedByTheBridge_getsItsPlansPrice() throws Exception {
+    void aMaterialisedActiveLegacyRow_getsItsPlansPrice_andABridgeCancelClearsIt() throws Exception {
         exec("DELETE FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId);
         exec("UPDATE master.tenants SET plan_id = ?, subscription_status = 'ACTIVE', access_state = 'FULL', billing_managed = FALSE, "
                 + "trial_ends_at = NULL WHERE id = ?", PAID, tenantId);
         entitlementCache.evictTenant(tenantId);
-        MockHttpServletResponse r = move("{\"subscriptionStatus\":\"CANCELED\"}");
+        // the first change of a row-less tenant materialises its row (a console RESTRICT, version 0 of the legacy projection)
+        MockHttpServletResponse r = asAdmin(post("/api/v1/platform/billing/subscriptions/" + slug + "/actions").header("Idempotency-Key", idem())
+                .contentType("application/json"), "{\"action\":\"RESTRICT\",\"reason\":\"Restricted by the platform for the test\",\"expectedVersion\":0}");
         assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
         assertThat(subscriptionField("billing_mode")).isEqualTo("MANUAL");
-        assertThat(subscriptionField("locked_price_pesewas")).isEqualTo(String.valueOf(paidPrice));
+        assertThat(row()).startsWith("ACTIVE/READ_ONLY/MANUAL/plan=" + PAID + "/price=" + paidPrice + "/");
+        // review Q-4: cancelled, the ended MANUAL row keeps no frozen price
+        r = move("{\"subscriptionStatus\":\"CANCELED\"}");
+        assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);
+        assertThat(row()).startsWith("CANCELED/READ_ONLY/MANUAL/plan=" + PAID + "/price=null/");
     }
 
     /** Review Q-1: V62 backfills MANUAL non-complimentary rows without a locked price with their plan's catalog price, nothing else. */
@@ -822,5 +828,178 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
         assertThat(row()).startsWith("ACTIVE/FULL/MANUAL/plan=" + OTHER + "/price=" + otherPrice + "/");
         assertThat(assigned()).isZero();
         assertThat(firstPaymentMails()).isZero();
+    }
+
+    // ------------------------------------------------------------------------------------------------ review Q-4 / Q-5 (delta 3)
+
+    /** The trial of the MANUAL row ends without a card: E20 (as the trial-end job submits it), NO_CARD grace of 6 days. */
+    void endTrialWithoutCard() {
+        String ended = now.minus(java.time.Duration.ofDays(1)).toString();
+        exec("UPDATE master.tenant_subscriptions SET trial_ends_at = ?::timestamptz WHERE tenant_id = ?", ended, tenantId);
+        exec("UPDATE master.tenants SET trial_ends_at = ?::timestamptz WHERE id = ?", ended, tenantId);
+        stateService.submit(tenantId, com.example.perfume_budget.platform.billing.state.BillingEvent.of(
+                com.example.perfume_budget.platform.billing.state.BillingEventType.TRIAL_NO_CARD_REACHED, now)
+                .withGraceEndsAt(now.plus(java.time.Duration.ofDays(6))), com.example.perfume_budget.platform.billing.audit.BillingActor.SYSTEM,
+                null, "trial ended without a card");
+    }
+
+    String charges() {
+        return string("SELECT coalesce(string_agg(purpose || ':' || status || ':' || amount_pesewas || ':' || plan_price_pesewas, ','), 'none') "
+                + "FROM master.billing_payments WHERE tenant_id = ? AND purpose <> 'CARD_VERIFY'", tenantId);
+    }
+
+    /**
+     * Probes d9 / d9c set-up, every step a real path: a provisioned MANUAL trial on PAID, opened by the bridge (ACTIVE, the catalog
+     * price written), cancelled by the bridge (an ended MANUAL row: no frozen price), the catalog cut without any notice, then the
+     * bridge revives the trial (trialEndsAt): the revived trial follows the catalog, so it carries no price.
+     */
+    long reviveACancelledManualTrialAfterACut() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 14 WHERE id = ?", PAID);
+        openOn(tenantId, PAID);
+        assertThat(move("{\"subscriptionStatus\":\"ACTIVE\"}").getStatus()).isEqualTo(200);
+        assertThat(row()).startsWith("ACTIVE/FULL/MANUAL/plan=" + PAID + "/price=" + paidPrice + "/");
+        assertThat(move("{\"subscriptionStatus\":\"CANCELED\"}").getStatus()).isEqualTo(200);
+        assertThat(row()).as("an ended MANUAL row has no frozen price").startsWith("CANCELED/READ_ONLY/MANUAL/plan=" + PAID + "/price=null/");
+        long cut = paidPrice - 10000;
+        exec("UPDATE master.plans SET monthly_price_pesewas = ? WHERE id = ?", cut, PAID);
+        assertThat(move("{\"trialEndsAt\":\"2027-06-01T10:00:00Z\"}").getStatus()).isEqualTo(200);
+        assertThat(row()).as("the revived MANUAL trial follows the catalog").startsWith("TRIALING/FULL/MANUAL/plan=" + PAID + "/price=null/");
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ? AND kind = 'PRICE_CHANGE_NOTICE'", tenantId)).isZero();
+        return cut;
+    }
+
+    /** Review Q-4 (probe d9): the revived trial ends without a card; a card added in the NO_CARD grace is charged the CUT price. */
+    @Test
+    void aBridgeRevivedManualTrial_hasNoFrozenPrice_aCardInTheNoCardGraceIsChargedTheCatalogPriceAfterACut() throws Exception {
+        long cut = reviveACancelledManualTrialAfterACut();
+        endTrialWithoutCard();
+        assertThat(row()).startsWith("PAST_DUE/GRACE/MANUAL/plan=" + PAID + "/price=null/");
+        addCard();
+        assertThat(charges()).isEqualTo("TRIAL_CONVERSION:SUCCESS:" + cut + ":" + cut);
+        assertThat(row()).startsWith("ACTIVE/FULL/PAYSTACK/plan=" + PAID + "/price=" + cut + "/");
+    }
+
+    /** Review Q-4 (probe d9c): the same revived trial adding its card BEFORE the trial ends (E19) locks the same cut price. */
+    @Test
+    void aBridgeRevivedManualTrial_cardAddedBeforeTheTrialEnds_locksTheCatalogPriceAfterACut() throws Exception {
+        long cut = reviveACancelledManualTrialAfterACut();
+        addCard();
+        assertThat(row()).startsWith("TRIALING/FULL/PAYSTACK/plan=" + PAID + "/price=" + cut + "/");
+    }
+
+    /**
+     * Review Q-4 (probe d9z): a FREE trial opened by the bridge pays 0, is cancelled, its plan is priced later, and the bridge revives
+     * the trial: the revived trial has no price (not the old 0), so after its NO_CARD end a card added in the grace is charged the
+     * plan's catalog price and the store pays its way out of the grace.
+     */
+    @Test
+    void aFreeTrialActivatedCancelledThenRevivedAfterThePlanWasPriced_isChargedTheCatalogPriceInTheNoCardGrace() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 14 WHERE id = ?", FREE);
+        openOn(tenantId, FREE);
+        assertThat(move("{\"subscriptionStatus\":\"ACTIVE\"}").getStatus()).isEqualTo(200);
+        assertThat(row()).startsWith("ACTIVE/FULL/MANUAL/plan=" + FREE + "/price=0/");
+        assertThat(move("{\"subscriptionStatus\":\"CANCELED\"}").getStatus()).isEqualTo(200);
+        assertThat(row()).startsWith("CANCELED/READ_ONLY/MANUAL/plan=" + FREE + "/price=null/");
+        exec("UPDATE master.plans SET monthly_price_pesewas = 5000 WHERE id = ?", FREE);
+        assertThat(move("{\"trialEndsAt\":\"2027-06-01T10:00:00Z\"}").getStatus()).isEqualTo(200);
+        assertThat(row()).startsWith("TRIALING/FULL/MANUAL/plan=" + FREE + "/price=null/");
+        endTrialWithoutCard();
+        assertThat(row()).startsWith("PAST_DUE/GRACE/MANUAL/plan=" + FREE + "/price=null/");
+        addCard();
+        assertThat(charges()).isEqualTo("TRIAL_CONVERSION:SUCCESS:5000:5000");
+        assertThat(row()).startsWith("ACTIVE/FULL/PAYSTACK/plan=" + FREE + "/price=5000/");
+        assertThat(subscriptionField("past_due_reason")).isNull();
+    }
+
+    /**
+     * Review Q-5 (probe d10): the console ACTIVATE of a free MANUAL trial writes its plan's catalog price (0) on the ACTIVE row, as the
+     * bridge activation does; its plan priced later does not make it a paying store, so a bridge move onto a paid plan locks it.
+     */
+    @Test
+    void aFreeManualTrial_activatedByTheConsole_paysZero_andAPaidMoveLaterLocks() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 14 WHERE id = ?", FREE);
+        openOn(tenantId, FREE);
+        assertThat(row()).startsWith("TRIALING/FULL/MANUAL/plan=" + FREE + "/price=null/");
+        MockHttpServletResponse act = asAdmin(post("/api/v1/platform/billing/subscriptions/" + slug + "/actions").header("Idempotency-Key", idem())
+                .contentType("application/json"), "{\"action\":\"ACTIVATE\",\"reason\":\"Opened by the platform for the test\",\"expectedVersion\":"
+                + subVersion() + "}");
+        assertThat(act.getStatus()).as(act.getContentAsString()).isEqualTo(200);
+        assertThat(row()).startsWith("ACTIVE/FULL/MANUAL/plan=" + FREE + "/price=0/");
+        exec("UPDATE master.plans SET monthly_price_pesewas = 5000 WHERE id = ?", FREE);
+        assertThat(move("{\"planId\":" + PAID + "}").getStatus()).isEqualTo(200);
+        entitlementCache.evictTenant(tenantId);
+        assertLockedOn("PAYSTACK", "TEST");
+    }
+
+    /** Review Q-5: the console ACTIVATE of an ANNUAL MANUAL trial on a paid plan writes the plan's discounted annual catalog price. */
+    @Test
+    void aPaidAnnualManualTrial_activatedByTheConsole_paysItsPlansAnnualCatalogPrice() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 14 WHERE id = ?", PAID);
+        openOn(tenantId, PAID);
+        exec("UPDATE master.tenant_subscriptions SET billing_interval = 'ANNUAL' WHERE tenant_id = ?", tenantId);
+        long annual = com.example.perfume_budget.platform.plan.PlanPricing.derive(paidPrice,
+                (int) scalar("SELECT annual_discount_percent FROM master.plans WHERE id = ?", PAID)).annualPricePesewas();
+        MockHttpServletResponse act = asAdmin(post("/api/v1/platform/billing/subscriptions/" + slug + "/actions").header("Idempotency-Key", idem())
+                .contentType("application/json"), "{\"action\":\"ACTIVATE\",\"reason\":\"Opened by the platform for the test\",\"expectedVersion\":"
+                + subVersion() + "}");
+        assertThat(act.getStatus()).as(act.getContentAsString()).isEqualTo(200);
+        assertThat(row()).startsWith("ACTIVE/FULL/MANUAL/plan=" + PAID + "/price=" + annual + "/");
+    }
+
+    MockHttpServletResponse console(String action, String extra) throws Exception {
+        return asAdmin(post("/api/v1/platform/billing/subscriptions/" + slug + "/actions").header("Idempotency-Key", idem())
+                .contentType("application/json"), "{\"action\":\"" + action + "\",\"reason\":\"Changed by the platform for the test\","
+                + extra + "\"expectedVersion\":" + subVersion() + "}");
+    }
+
+    /**
+     * Review Q-4 (every path, not only the bridge): the console CHANGE_PLAN of a MANUAL trial leaves it TRIALING with no frozen price,
+     * and the console CANCEL_NOW of an ACTIVE MANUAL row at a price leaves an ended row with none.
+     */
+    @Test
+    void theConsoleChangePlanOfAManualTrial_andTheCancelOfAManualRow_leaveNoFrozenPrice() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 14 WHERE id = ?", PAID);
+        openOn(tenantId, PAID);
+        MockHttpServletResponse change = console("CHANGE_PLAN", "\"planId\":" + OTHER + ",");
+        assertThat(change.getStatus()).as(change.getContentAsString()).isEqualTo(200);
+        assertThat(row()).startsWith("TRIALING/FULL/MANUAL/plan=" + OTHER + "/price=null/");
+        putPaidManual(PAID);
+        assertThat(row()).startsWith("ACTIVE/FULL/MANUAL/plan=" + PAID + "/price=" + paidPrice + "/");
+        MockHttpServletResponse cancel = console("CANCEL_NOW", "");
+        assertThat(cancel.getStatus()).as(cancel.getContentAsString()).isEqualTo(200);
+        assertThat(row()).startsWith("CANCELED/READ_ONLY/MANUAL/plan=" + PAID + "/price=null/");
+    }
+
+    /**
+     * The NO_CARD grace after a complimentary term keeps the grant's price (7.9, 8.7: it is charged that price), and a bridge plan
+     * move of that MANUAL grace clears it (review Q-2, mutant Y2): it then follows the new plan's catalog.
+     */
+    @Test
+    void aNoCardGraceAfterAComplimentaryTerm_keepsTheGrantsPrice_untilABridgePlanMoveClearsIt() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 14 WHERE id = ?", PAID);
+        openOn(tenantId, PAID);
+        com.example.perfume_budget.platform.billing.audit.BillingActor sys = com.example.perfume_budget.platform.billing.audit.BillingActor.SYSTEM;
+        stateService.submit(tenantId, com.example.perfume_budget.platform.billing.state.BillingEvent.of(
+                com.example.perfume_budget.platform.billing.state.BillingEventType.COMPLIMENTARY_GRANTED, now)
+                .withPlan(PAID, com.example.perfume_budget.platform.billing.state.BillingInterval.MONTHLY).withLockedPrice(paidPrice), sys, null, "grant");
+        stateService.submit(tenantId, com.example.perfume_budget.platform.billing.state.BillingEvent.of(
+                com.example.perfume_budget.platform.billing.state.BillingEventType.COMPLIMENTARY_ENDED, now).withHasCard(false)
+                .withGraceEndsAt(now.plus(java.time.Duration.ofDays(6))), sys, null, "grant ended");
+        assertThat(row()).startsWith("PAST_DUE/GRACE/MANUAL/plan=" + PAID + "/price=" + paidPrice + "/");
+        assertThat(move("{\"planId\":" + OTHER + "}").getStatus()).isEqualTo(200);
+        assertThat(row()).startsWith("PAST_DUE/GRACE/MANUAL/plan=" + OTHER + "/price=null/");
+        assertThat(assigned()).isZero();
+    }
+
+    /** Review Q-5: the console ACTIVATE of a row that has a price (a store awaiting activation, E21) keeps it after a catalog cut. */
+    @Test
+    void theConsoleActivateOfAStoreAwaitingActivation_keepsThePriceLockedAtSignup() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0 WHERE id = ?", PAID);
+        openOn(tenantId, PAID);
+        assertThat(row()).startsWith("AWAITING_PAYMENT/LOCKED/MANUAL/plan=" + PAID + "/price=" + paidPrice + "/");
+        exec("UPDATE master.plans SET monthly_price_pesewas = ? WHERE id = ?", paidPrice - 10000, PAID);
+        MockHttpServletResponse act = console("ACTIVATE", "");
+        assertThat(act.getStatus()).as(act.getContentAsString()).isEqualTo(200);
+        assertThat(row()).startsWith("ACTIVE/FULL/MANUAL/plan=" + PAID + "/price=" + paidPrice + "/");
     }
 }

@@ -50,7 +50,20 @@ public final class SubscriptionTransitions {
         } else if (t == BillingEventType.GRACE_EXPIRED) {
             schedule = List.of();
         }
-        return r.withExtras(anchor, started, schedule);
+        r = r.withExtras(anchor, started, schedule);
+        return followsCatalog(r) && r.lockedPricePesewas() != null ? r.withPlan(r.planId(), r.interval(), null) : r;
+    }
+
+    /**
+     * PLAN-08f review Q-4 (owner rule: a price change takes effect only from the next renewal after a notice; billing.md 6.1, 7.13.7):
+     * a MANUAL, non-complimentary row that is TRIALING or ended gets no price notice (6.4 notifies PAYSTACK rows only), so it carries NO
+     * frozen price: it follows the catalog until its first paid period. Every transition that leaves such a row there clears its locked
+     * price (a bridge trial revival of a cancelled store, a cancel, a term end, a console plan change of a trial). Only an ACTIVE MANUAL
+     * row (and one AWAITING_PAYMENT, or the NO_CARD grace after a complimentary term, 7.9) has its own locked price.
+     */
+    public static boolean followsCatalog(SubState s) {
+        return s.mode() == BillingMode.MANUAL && !s.complimentary()
+                && (s.lifecycle() == LifecycleStatus.TRIALING || s.lifecycle().ended());
     }
 
     private static SubState applyRaw(SubState from, BillingEvent e) {
