@@ -193,7 +193,7 @@ audit log. A trial cannot be set before it has started: `trialEndsAt` on a tenan
 target plan's catalog price as its locked price; a legacy tenant without a subscription row is decided the same way) onto a PAID plan locks it until the owner pays (PLAN-08f, [billing.md](billing.md) 7.13.7): the answer shows `subscriptionStatus` `PAST_DUE`, `billingStatus`
 `AWAITING_PAYMENT` and `accessState` `LOCKED`, so the store is listed under "Awaiting first payment". The console warns
 before such a move ("The store will be locked until the owner pays") when the store pays 0 (billing subscription detail
-`lockedPricesPesewas.MONTHLY` 0: an `ACTIVE` `MANUAL` subscription always has its own locked price, and a tenant without a row shows its plan's catalog price, the price its row is created with) and the target plan's
+`lockedPricesPesewas[interval]` 0 for the subscription's own `interval`: an `ACTIVE` `MANUAL` subscription always has its own locked price, written when it is created, opened (the bridge or the console `ACTIVATE`) or moved, and a tenant without a row shows its plan's catalog price, the price its row is created with) and the target plan's
 `monthlyPricePesewas` is above 0; no extra field is needed. While the member has a charge in flight the move answers
 `409 {"data": {"code": "PAYMENT_PENDING", "paymentId": ...}}` (nothing written; retry later). Only this endpoint locks: the billing
 console's `CHANGE_PLAN` without a charge that moves a free store onto a paid plan keeps full access and charges nothing, a
