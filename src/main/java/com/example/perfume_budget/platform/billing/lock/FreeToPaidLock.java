@@ -71,16 +71,14 @@ public class FreeToPaidLock {
     public boolean applies(long tenantId, long targetPlanId) {
         // review S-1: lock the subscription row FIRST (a member subscribe locks it before its own checks), so the decision here and
         // the in-flight check in lock() see every charge committed before us, and a later subscribe sees the locked store
-        Optional<SubState> sub = state.lockRow(tenantId);
-        if (sub.isEmpty()) {
-            return false;
-        }
-        SubState s = sub.get();
+        // review Q-3 / S-3: a legacy tenant without a row gets it here, locked as it is created, and is decided exactly like the row case
+        SubState s = state.lockOrCreateRow(tenantId);
         if (s.lifecycle() != LifecycleStatus.ACTIVE || s.mode() != BillingMode.MANUAL || s.complimentary() || s.planId() == targetPlanId) {
             return false;
         }
-        // review M1 / Q-1: "free" is what the store pays: the row's locked price, authoritative on MANUAL rows (the free store writes
-        // 0, every bridge plan move writes the target's catalog price, V62 backfilled the rest); only a row without one uses the catalog
+        // review M1 / Q-1: "free" is what the store pays: the row's locked price, authoritative on ACTIVE MANUAL rows (the free store
+        // writes 0, a materialised ACTIVE row and every bridge plan move write the catalog price, V62 backfilled the rest); only a row
+        // without one uses the catalog
         long current = s.lockedPricePesewas() != null ? s.lockedPricePesewas() : price(s.planId());
         return current <= 0 && price(targetPlanId) > 0;
     }

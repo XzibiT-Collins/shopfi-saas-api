@@ -179,10 +179,12 @@ public class SubscriptionStateService {
         if (type != null) {
             cur = SubscriptionTransitions.apply(before, BillingEvent.of(type, now).withTrialEndsAt(trialEndsAt));
         }
-        if (planId != cur.planId()) {
-            // PLAN-08f (review Q-1): the locked price of a MANUAL row is authoritative ("what the store pays"): a bridge plan move
-            // writes the target plan's current catalog price for the row's interval (a paid store moved to free then pays 0)
-            cur = cur.withPlan(planId, cur.interval(), cur.mode() == BillingMode.MANUAL ? catalogPrice(planId, cur.interval()) : cur.lockedPricePesewas());
+        boolean planMoved = planId != cur.planId();
+        if (planMoved) {
+            cur = cur.withPlan(planId, cur.interval(), cur.lockedPricePesewas());
+        }
+        if (cur.mode() == BillingMode.MANUAL) {
+            cur = cur.withPlan(planId, cur.interval(), manualPrice(cur, planMoved));
         }
         if (trialEndsAt != null && type != BillingEventType.BRIDGE_TRIAL_SET && !Objects.equals(trialEndsAt, cur.trialEndsAt())) {
             cur = cur.withDates(cur.periodStart(), cur.periodEnd(), trialEndsAt, cur.graceEndsAt(), cur.nextBillingAt());
@@ -288,6 +290,23 @@ public class SubscriptionStateService {
     }
 
     /**
+     * PLAN-08f (review Q-1 / Q-2, billing.md 7.13.7): the locked price of a MANUAL row after a bridge change. An ACTIVE row pays what
+     * its row says: a plan move writes the target plan's current catalog price for the row's interval (a paid store moved to free
+     * then pays 0), and an activation of a row without one writes its plan's price. Any other MANUAL row (a trial, a NO_CARD grace, an
+     * ended row) gets no price notice, so it has no frozen price: a plan move clears it and it follows the catalog until its first
+     * paid period (the NO_CARD charge and E19 then charge the catalog price of that moment). Complimentary rows keep theirs.
+     */
+    private Long manualPrice(SubState s, boolean planMoved) {
+        if (s.lifecycle() != LifecycleStatus.ACTIVE) {
+            return planMoved ? null : s.lockedPricePesewas();
+        }
+        if (planMoved || (s.lockedPricePesewas() == null && !s.complimentary())) {
+            return catalogPrice(s.planId(), s.interval());
+        }
+        return s.lockedPricePesewas();
+    }
+
+    /**
      * The plan's current catalog price for an interval (PLAN-08f review Q-1: written as the locked price of MANUAL rows). The annual
      * price is derived by the one server function (plans.md, owner O5).
      */
@@ -309,6 +328,16 @@ public class SubscriptionStateService {
     @Transactional(propagation = Propagation.MANDATORY)
     public java.util.Optional<SubState> lockRow(long tenantId) {
         return repository.lock(tenantId);
+    }
+
+    /**
+     * PLAN-08f (review Q-3 / S-3): the subscription row locked FOR UPDATE in the caller's transaction, created first for a legacy
+     * tenant that has none (as every bridge change creates it), so the free-to-paid decision is taken on the same row, under the same
+     * lock, whether or not an earlier change materialised it. Same lock order as {@link #applyBridge}.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public SubState lockOrCreateRow(long tenantId) {
+        return lockOrCreateManual(tenantId);
     }
 
     /** PLAN-08d: the MANUAL row of a free store, opened at once (the bridge activation, by SYSTEM): ACTIVE / NONE / FULL, no dates. */
@@ -369,7 +398,9 @@ public class SubscriptionStateService {
         SubState s = new SubState(tenantId, ((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY, l, false, false, null,
                 PaymentStatus.NONE, l == LifecycleStatus.CANCELED ? AccessState.READ_ONLY : AccessState.FULL, BillingMode.MANUAL, false,
                 null, null, null, null, trial == null ? null : ((java.sql.Timestamp) trial).toInstant(),
-                catalogPrice(((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY), null, null, null, 0,
+                // review Q-1 / Q-2: an ACTIVE row says what it pays; a trial or an ended row has no frozen price (it follows the catalog)
+                l == LifecycleStatus.ACTIVE ? catalogPrice(((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY) : null,
+                null, null, null, 0,
                 null, null, null, null, null, java.util.List.of(), 0);
         repository.insert(s);
         return s;
