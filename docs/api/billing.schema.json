@@ -5267,7 +5267,9 @@
       ],
       "properties": {
         "status": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "description": "never null; \"unknown\" when the side has an amount but no status (PLAN-08e, billing.md 13)"
         },
         "amountPesewas": {
           "oneOf": [

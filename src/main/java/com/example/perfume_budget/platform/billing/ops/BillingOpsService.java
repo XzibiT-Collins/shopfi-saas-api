@@ -212,6 +212,9 @@ public class BillingOpsService {
         return m;
     }
 
+    /** The side's status when the provider (or our row) gave an amount but no status (PLAN-08e). */
+    static final String UNKNOWN_STATUS = "unknown";
+
     private static Map<String, Object> side(String status, java.sql.ResultSet rs, String amountCol) throws java.sql.SQLException {
         long amount = rs.getLong(amountCol);
         boolean none = rs.wasNull();
@@ -219,7 +222,7 @@ public class BillingOpsService {
             return null;
         }
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("status", status);
+        m.put("status", status == null ? UNKNOWN_STATUS : status); // PLAN-08e: never null (billing.md 13, FindingSide.status is a string)
         m.put("amountPesewas", none ? null : amount);
         return m;
     }

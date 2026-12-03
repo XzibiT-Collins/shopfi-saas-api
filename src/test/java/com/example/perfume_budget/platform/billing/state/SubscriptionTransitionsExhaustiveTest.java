@@ -168,7 +168,8 @@ class SubscriptionTransitionsExhaustiveTest {
     void theContractTableIsParsed_everyEventHasARow() throws Exception {
         Map<BillingEventType, DocRow> doc = docTable();
         for (BillingEventType t : BillingEventType.values()) {
-            if (t.tableId().equals("BRIDGE") || t.tableId().equals("BILL03") || t.tableId().equals("BILL06") || t == BillingEventType.TRIAL_STARTED) {
+            if (t.tableId().equals("BRIDGE") || t.tableId().equals("BILL03") || t.tableId().equals("BILL06") || t.tableId().equals("PLAN08F")
+                    || t == BillingEventType.TRIAL_STARTED) {
                 continue; // BILL03 events are not rows of the contract table: SelfServiceTransitionsTest owns them
             }
             assertThat(doc).as("row of " + t).containsKey(t);
@@ -197,8 +198,8 @@ class SubscriptionTransitionsExhaustiveTest {
         long illegalPairs = 0;
         for (BillingEventType t : BillingEventType.values()) {
             if (t == BillingEventType.TRIAL_STARTED || t == BillingEventType.AWAITING_PAYMENT_STARTED || t.tableId().equals("BILL03")
-                    || t.tableId().equals("BILL06")) {
-                continue; // the BILL-06 event is covered by AdminTransitionsTest; E1 and E21 only create a row (tests below)
+                    || t.tableId().equals("BILL06") || t.tableId().equals("PLAN08F")) {
+                continue; // BILL-06: AdminTransitionsTest; PLAN-08f: PaidPlanAssignedTransitionTest; E1 and E21 only create a row (tests below)
             }
             for (SubState s : states) {
                 for (BillingEvent e : variants(t)) {
@@ -400,11 +401,12 @@ class SubscriptionTransitionsExhaustiveTest {
             case FIRST_PAYMENT_SUCCEEDED -> {
                 assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
                 assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
-                assertThat(r.access()).as("E24: full access at once").isEqualTo(AccessState.FULL);
+                // PLAN-08f review S-M1: full access at once, unless an admin restriction (kept by PAID_PLAN_ASSIGNED) applies
+                assertThat(r.access()).as("E24: full access at once (unless E15 applies)").isEqualTo(fullOrRestricted);
                 assertThat(r.mode()).isEqualTo(BillingMode.PAYSTACK);
                 assertThat(r.cancelAtPeriodEnd()).isFalse();
                 assertThat(r.complimentary()).isFalse();
-                assertThat(r.manualRestriction()).isFalse();
+                assertThat(r.manualRestriction()).isEqualTo(s.manualRestriction());
             }
             default -> throw new AssertionError("no oracle for " + t);
         }
@@ -511,7 +513,11 @@ class SubscriptionTransitionsExhaustiveTest {
                 || t == BillingEventType.FIRST_PAYMENT_SUCCEEDED) && e.planId() != null; // E13 takes the plan of the new subscription (BILL-04, 7.5)
         assertThat(r.planId()).as(ctx + " planId (only E14 moves it)").isEqualTo(e14 ? e.planId() : s.planId());
         assertThat(r.interval()).as(ctx + " interval").isEqualTo(e14 && e.interval() != null ? e.interval() : s.interval());
-        assertThat(r.lockedPricePesewas()).as(ctx + " locked price").isEqualTo(e14 && e.lockedPricePesewas() != null ? e.lockedPricePesewas() : s.lockedPricePesewas());
+        // PLAN-08f review Q-4: a MANUAL, non-complimentary row left TRIALING or ended carries no frozen price (it follows the catalog)
+        boolean followsCatalog = r.mode() == BillingMode.MANUAL && !r.complimentary()
+                && (r.lifecycle() == LifecycleStatus.TRIALING || r.lifecycle() == LifecycleStatus.CANCELED || r.lifecycle() == LifecycleStatus.EXPIRED);
+        assertThat(r.lockedPricePesewas()).as(ctx + " locked price").isEqualTo(followsCatalog ? null
+                : e14 && e.lockedPricePesewas() != null ? e.lockedPricePesewas() : s.lockedPricePesewas());
         assertThat(r.environment()).isEqualTo(s.environment());
         assertThat(r.authorizationReference()).isEqualTo(s.authorizationReference());
         assertThat(r.changeSequence()).isEqualTo(s.changeSequence());
@@ -536,8 +542,8 @@ class SubscriptionTransitionsExhaustiveTest {
     /** The covered transitions: every contract row has an entry here and a date branch in {@link #assertDates}. */
     private static final java.util.Set<String> COVERED_IDS = java.util.Set.of("E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11",
             "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23", "E24");
-    /** SHA-256 of the 24 contract rows (E1..E24; PLAN-07a added E21..E24 and AWAITING_PAYMENT to E11 and E16; PLAN-08c: E21 also MANUAL, E22 PAYSTACK only) the oracle was written against: a change of the table changes this and fails the test. */
-    private static final String CONTRACT_TABLE_DIGEST = "e6adde7fa08fb7593f99576588fdd17777f80e6b2cfae00ab1967fd397077e41";
+    /** SHA-256 of the 24 contract rows (E1..E24; PLAN-07a added E21..E24 and AWAITING_PAYMENT to E11 and E16; PLAN-08c: E21 also MANUAL, E22 PAYSTACK only; PLAN-08f review S-M1: E24 keeps an admin restriction) the oracle was written against: a change of the table changes this and fails the test. */
+    private static final String CONTRACT_TABLE_DIGEST = "460715ce7d76fcd68e4bccc4137bf9a059c31cac32848e1fd3ebccae5184c127";
 
     @Test
     void theOracleCoversTheContractTable_aNewOrChangedTransitionFailsHere() throws Exception {

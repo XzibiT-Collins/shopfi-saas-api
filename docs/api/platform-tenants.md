@@ -188,7 +188,16 @@ documented in [plans.md](plans.md) section 11. It writes a tenant audit row with
 audit log. A trial cannot be set before it has started: `trialEndsAt` on a tenant whose `trialEndsAt` is still `null`
 (not provisioned yet) is `400 {"data": {"code": "TRIAL_NOT_STARTED"}}`. Before provisioning (`PENDING`, `PROVISIONING` or
 `FAILED`, no subscription yet) only the plan can change: it is recorded on the tenant without creating a subscription, and
-`subscriptionStatus` is `400 {"data": {"code": "SUBSCRIPTION_NOT_STARTED"}}` (PLAN-08d). The list has no plan filter yet.
+`subscriptionStatus` is `400 {"data": {"code": "SUBSCRIPTION_NOT_STARTED"}}` (PLAN-08d). Moving a provisioned FREE store
+(billing `ACTIVE`, `billingMode MANUAL`, not complimentary, paying 0: the subscription's locked price is 0; every plan move that leaves a `MANUAL` subscription `ACTIVE` writes the
+target plan's catalog price as its locked price; a legacy tenant without a subscription row is decided the same way) onto a PAID plan locks it until the owner pays (PLAN-08f, [billing.md](billing.md) 7.13.7): the answer shows `subscriptionStatus` `PAST_DUE`, `billingStatus`
+`AWAITING_PAYMENT` and `accessState` `LOCKED`, so the store is listed under "Awaiting first payment". The console warns
+before such a move ("The store will be locked until the owner pays") when the store pays 0 (billing subscription detail
+`lockedPricesPesewas[interval]` 0 for the subscription's own `interval`: an `ACTIVE` `MANUAL` subscription always has its own locked price, written when it is created, opened (the bridge or the console `ACTIVATE`) or moved, and a tenant without a row shows its plan's catalog price, the price its row is created with) and the target plan's
+`monthlyPricePesewas` is above 0; no extra field is needed. While the member has a charge in flight the move answers
+`409 {"data": {"code": "PAYMENT_PENDING", "paymentId": ...}}` (nothing written; retry later). Only this endpoint locks: the billing
+console's `CHANGE_PLAN` without a charge that moves a free store onto a paid plan keeps full access and charges nothing, a
+deliberate, audited super-admin override (owner decision 2026-12-03, [billing.md](billing.md) 7.13.7); the console warns before it. The list has no plan filter yet.
 
 ## Billing fields (BILL-00)
 

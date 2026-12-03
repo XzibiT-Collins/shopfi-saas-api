@@ -42,6 +42,8 @@ public class BillingMailService {
         variables.forEach((k, v) -> clean.put(k, stripControl(v)));
         String subject = "true".equals(clean.get("underReview")) && kind.equals("PAYMENT_FAILED")
                 ? subject("PAYMENT_UNDER_REVIEW", clean.get("shopName"), null, null)
+                : "FIRST_PAYMENT_REQUIRED".equals(kind) && "PLAN_CHANGED_TO_PAID".equals(clean.get("reason"))
+                ? subject("FIRST_PAYMENT_REQUIRED_PLAN_CHANGED", clean.get("shopName"), null, null) // PLAN-08f: the store already existed
                 : subject(kind, clean.get("shopName"), clean.get("documentType"), clean.get("invoiceNumber"));
         Context ctx = new Context();
         ctx.setVariable("subject", subject);
@@ -69,6 +71,7 @@ public class BillingMailService {
             case "TRIAL_ENDS_TODAY" -> "Your free trial ends today";
             case "TRIAL_ENDED" -> "Your free trial has ended";
             case "FIRST_PAYMENT_REQUIRED" -> "Complete your payment to open your store";
+            case "FIRST_PAYMENT_REQUIRED_PLAN_CHANGED" -> "Your store moved to a paid plan: complete your payment to reopen it";
             case "TRIAL_NOT_GRANTED" -> "Your subscription has started"; // rows queued before PLAN-07a still drain with their subject
             case "GRACE_STARTED" -> "Action needed: add a payment card";
             case "UPGRADE_APPLIED" -> "Your plan was upgraded";
@@ -90,7 +93,7 @@ public class BillingMailService {
 
     /**
      * PLAN-07a review L5: the sentence that says WHY, for the kinds whose cause is a variable. FIRST_PAYMENT_REQUIRED (16.2): the
-     * {@code reason} TRIAL_ALREADY_USED or NO_TRIAL_ON_PLAN. Null for every other kind (the template then shows nothing).
+     * {@code reason} TRIAL_ALREADY_USED or NO_TRIAL_ON_PLAN, or (PLAN-08f) PLAN_CHANGED_TO_PAID. Null for every other kind (the template then shows nothing).
      */
     static String explanation(String kind, Map<String, String> vars) {
         if (!"FIRST_PAYMENT_REQUIRED".equals(kind)) {
@@ -101,6 +104,8 @@ public class BillingMailService {
                     + "payment. Your store has been created and is waiting for you: sign in and complete your payment to open it.";
             case "NO_TRIAL_ON_PLAN" -> "Your plan does not include a free trial, so your store opens after its first payment. Your store has "
                     + "been created and is waiting for you: sign in and complete your payment to open it.";
+            case "PLAN_CHANGED_TO_PAID" -> "Your store has been moved from a free plan to a paid plan, so it is locked until its first payment "
+                    + "on the new plan. Your data is safe: sign in and complete your payment to reopen your store.";
             default -> "Your store has been created and opens after its first payment: sign in and complete your payment to open it.";
         };
     }

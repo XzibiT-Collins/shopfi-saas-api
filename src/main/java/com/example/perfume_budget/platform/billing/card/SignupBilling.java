@@ -197,6 +197,13 @@ public class SignupBilling {
         if (state.find(tenantId).isPresent()) {
             return true; // reprovisioned: the subscription exists, the trial is never reset
         }
+        if (freeWithoutTrial(plan(tenantId))) {
+            // PLAN-08e L1: a card on file but the plan became free without a trial before provisioning (moved by the platform admin,
+            // or its price edited to 0): the same free store as without the card step (7.13.1), MANUAL with no dates, never a PAYSTACK
+            // row with a period that the renewal job would pick up
+            state.startTrialIfUnset(tenantId);
+            return true;
+        }
         CardSetupRepository.Setup s = setup.get();
         BillingEnvironment env = s.environment();
         Map<String, Object> t = jdbc.queryForMap("SELECT plan_id, owner_email, display_name FROM master.tenants WHERE id = ?", tenantId);

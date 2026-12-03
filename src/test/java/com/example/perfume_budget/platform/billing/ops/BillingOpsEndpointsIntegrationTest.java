@@ -117,6 +117,13 @@ class BillingOpsEndpointsIntegrationTest extends AbstractLedgerIntegrationTest {
         assertThat(f.get("local").isNull()).isTrue();
         assertThat(f.get("remote").get("amountPesewas").asLong()).isEqualTo(14900);
         long id = f.get("id").asLong();
+        // PLAN-08e (review of PR #90): a side with an amount but no status says "unknown", never a null status (FindingSide.status)
+        exec("UPDATE master.billing_reconciliation_findings SET remote_status = NULL WHERE id = ?", id);
+        JsonNode remote = body(asAdmin(get(BASE + "/reconciliation/findings?status=OPEN"), null)).at("/data/items/0/remote");
+        assertThat(remote.get("status").isTextual()).as(remote.toString()).isTrue();
+        assertThat(remote.get("status").asText()).isEqualTo("unknown");
+        assertThat(remote.get("amountPesewas").asLong()).isEqualTo(14900);
+        exec("UPDATE master.billing_reconciliation_findings SET remote_status = 'success' WHERE id = ?", id);
         String url = BASE + "/reconciliation/findings/" + id + "/resolve";
         assertThat(asAdmin(post(url), "{\"reason\":\"ok\"}").getStatus()).as("too short").isEqualTo(400);
         assertThat(asAdmin(post(url), "{\"reason\":\"" + "x".repeat(501) + "\"}").getStatus()).isEqualTo(400);

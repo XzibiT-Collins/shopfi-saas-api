@@ -104,6 +104,9 @@ public class PlatformTenantService {
     private final java.time.Clock clock;
     /** BILL-01b: the single writer of the subscription projection (the PLAN-01 bridge is routed through it). */
     private final com.example.perfume_budget.platform.billing.state.SubscriptionStateService stateService;
+    /** PLAN-08f: a free store moved onto a paid plan is locked until its first payment (null in unit tests without billing). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.perfume_budget.platform.billing.lock.FreeToPaidLock freeToPaidLock;
 
     public PlatformTenantService(TenantRepository tenantRepository, TenantSignupRepository signupRepository,
                                  TenantAuditLogRepository auditRepository,
@@ -698,8 +701,22 @@ public class PlatformTenantService {
                 return summary(t); // nothing changes: nothing written
             }
             try {
-                stateService.applyBridge(t.getId(), after.getId(), status, trialEnd, clock.instant(),
-                        com.example.perfume_budget.platform.billing.audit.BillingActor.admin(actor), "PLAN-01 manual bridge");
+                if (freeToPaidLock != null && status != SubscriptionStatus.CANCELED && !after.getId().equals(before.getId())
+                        && freeToPaidLock.applies(t.getId(), after.getId())) {
+                    // PLAN-08f (owner decision 2026-12-03): a free store moved onto a paid plan is locked until the owner pays
+                    var locked = freeToPaidLock.lock(t.getId(), after.getId(), clock.instant(),
+                            com.example.perfume_budget.platform.billing.audit.BillingActor.admin(actor));
+                    for (int i = changes.size() - 1; i >= 0; i--) { // the status the store really gets, recorded once
+                        if ("subscriptionStatus".equals(changes.get(i).path("field").asText())) {
+                            changes.remove(i);
+                        }
+                    }
+                    changes.add(planChange("subscriptionStatus", t.getSubscriptionStatus().name(), SubscriptionStatus.PAST_DUE.name()));
+                    changes.add(planChange("accessState", locked.before().access().name(), locked.after().access().name()));
+                } else {
+                    stateService.applyBridge(t.getId(), after.getId(), status, trialEnd, clock.instant(),
+                            com.example.perfume_budget.platform.billing.audit.BillingActor.admin(actor), "PLAN-01 manual bridge");
+                }
             } catch (com.example.perfume_budget.platform.billing.state.IllegalBillingTransitionException ex) {
                 throw com.example.perfume_budget.platform.billing.BillingErrors.actionNotAllowed("CHANGE_PLAN",
                         ex.lifecycleStatus() == null ? null : ex.lifecycleStatus().name(),

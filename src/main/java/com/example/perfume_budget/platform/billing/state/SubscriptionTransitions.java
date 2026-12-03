@@ -50,7 +50,20 @@ public final class SubscriptionTransitions {
         } else if (t == BillingEventType.GRACE_EXPIRED) {
             schedule = List.of();
         }
-        return r.withExtras(anchor, started, schedule);
+        r = r.withExtras(anchor, started, schedule);
+        return followsCatalog(r) && r.lockedPricePesewas() != null ? r.withPlan(r.planId(), r.interval(), null) : r;
+    }
+
+    /**
+     * PLAN-08f review Q-4 (owner rule: a price change takes effect only from the next renewal after a notice; billing.md 6.1, 7.13.7):
+     * a MANUAL, non-complimentary row that is TRIALING or ended gets no price notice (6.4 notifies PAYSTACK rows only), so it carries NO
+     * frozen price: it follows the catalog until its first paid period. Every transition that leaves such a row there clears its locked
+     * price (a bridge trial revival of a cancelled store, a cancel, a term end, a console plan change of a trial). Only an ACTIVE MANUAL
+     * row (and one AWAITING_PAYMENT, or the NO_CARD grace after a complimentary term, 7.9) has its own locked price.
+     */
+    public static boolean followsCatalog(SubState s) {
+        return s.mode() == BillingMode.MANUAL && !s.complimentary()
+                && (s.lifecycle() == LifecycleStatus.TRIALING || s.lifecycle().ended());
     }
 
     private static SubState applyRaw(SubState from, BillingEvent e) {
@@ -223,6 +236,17 @@ public final class SubscriptionTransitions {
                         .withDates(from.periodStart(), null, from.trialEndsAt(), null, e.nextBillingAt());
             case AWAITING_PAYMENT_STARTED: // E21: only as the first state of a new row (awaitingPaymentStarted)
                 throw illegal(t, from);
+            case PAID_PLAN_ASSIGNED: { // PLAN-08f (7.13.7): a free store moved onto a paid plan is locked until its first payment
+                require(l == LifecycleStatus.ACTIVE && from.mode() == BillingMode.MANUAL && e.planId() != null
+                        && e.lockedPricePesewas() != null && e.lockedPricePesewas() > 0, t, from);
+                // review S-M1: an admin restriction survives the lock (and the first payment, E24) until an admin lifts it
+                SubState r = from.with(LifecycleStatus.AWAITING_PAYMENT, PaymentStatus.NONE, AccessState.LOCKED)
+                        .withFlags(false, false, from.manualRestriction(), e.environment() != null ? BillingMode.PAYSTACK : BillingMode.MANUAL)
+                        .withoutPendingChange().withReason(null).withComplimentaryUntil(null)
+                        .withDates(null, null, null, null, null)
+                        .withPlan(e.planId(), BillingInterval.MONTHLY, e.lockedPricePesewas());
+                return r.withEnvironment(e.environment());
+            }
             case FIRST_PAYMENT_STARTED: // E22: the member's first-payment charge is about to be sent (never by a job)
                 require(l == LifecycleStatus.AWAITING_PAYMENT && from.payment() != PaymentStatus.PENDING && from.mode() == BillingMode.PAYSTACK, t, from);
                 return from.with(l, PaymentStatus.PENDING, AccessState.LOCKED);
@@ -231,8 +255,10 @@ public final class SubscriptionTransitions {
                 return from.with(l, PaymentStatus.FAILED, AccessState.LOCKED);
             case FIRST_PAYMENT_SUCCEEDED: { // E24: a VERIFIED first payment (also a late success after E23): the store opens
                 require(l == LifecycleStatus.AWAITING_PAYMENT, t, from);
-                SubState r = from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL)
-                        .withFlags(false, false, false, BillingMode.PAYSTACK).withoutPendingChange().withReason(null)
+                // PLAN-08f review S-M1: a store restricted by an admin (kept by PAID_PLAN_ASSIGNED) opens READ_ONLY until RESTORE
+                SubState r = from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT,
+                                from.manualRestriction() ? AccessState.READ_ONLY : AccessState.FULL)
+                        .withFlags(false, false, from.manualRestriction(), BillingMode.PAYSTACK).withoutPendingChange().withReason(null)
                         .withComplimentaryUntil(null)
                         .withDates(e.periodStart(), e.periodEnd(), from.trialEndsAt(), null, e.nextBillingAt());
                 if (e.planId() != null) { // the plan, interval and price the charge snapshotted (never the live catalog)

@@ -28,7 +28,14 @@ public enum BillingEventType {
      * first payment is sent (E22, payment PENDING), declined (E23, payment FAILED, still LOCKED: no grace) or verified (E24: ACTIVE,
      * FULL, the paid period starts at the payment attempt).
      */
-    AWAITING_PAYMENT_STARTED("E21"), FIRST_PAYMENT_STARTED("E22"), FIRST_PAYMENT_FAILED("E23"), FIRST_PAYMENT_SUCCEEDED("E24");
+    AWAITING_PAYMENT_STARTED("E21"), FIRST_PAYMENT_STARTED("E22"), FIRST_PAYMENT_FAILED("E23"), FIRST_PAYMENT_SUCCEEDED("E24"),
+    /**
+     * PLAN-08f (owner decision 2026-12-03, billing.md 7.13.7; not a row of the E1..E24 table): the platform admin moves a FREE store
+     * (ACTIVE / FULL / MANUAL, not complimentary) onto a PAID plan through the PLAN-01 bridge: it goes AWAITING_PAYMENT / NONE / LOCKED
+     * on the new plan at the price locked at the move, with no dates, PAYSTACK in the active environment while billing is on (the
+     * member pays with first-payment) and MANUAL while it is off (awaiting activation).
+     */
+    PAID_PLAN_ASSIGNED("PLAN08F");
 
     private final String tableId;
 
