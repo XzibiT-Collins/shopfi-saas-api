@@ -79,6 +79,9 @@ class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
     void aDefaultPlanWithoutATrial_paysFirst_theCardStepSaysSo_reasonNoTrialOnPlan() throws Exception {
         exec("UPDATE master.plans SET trial_days = 0 WHERE is_default_for_signup");
         publicPlanCache.evict();
+        // PLAN-08e L3 (Q10): a PAID default plan without a trial still has the card step, so the pricing page says a card is required
+        assertThat(body(call(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(PUBLIC))).at("/data/cardRequired").asBoolean())
+                .as("a paid no-trial default plan: card required").isTrue();
         Signup s = newSignup();
         JsonNode v = signupAndVerify(s);
         assertThat(v.at("/cardSetup/trialEligible").asBoolean()).as("the owner is eligible; the plan has no trial").isTrue();
@@ -230,6 +233,53 @@ class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(string("SELECT payload->>'reason' FROM master.billing_outbox WHERE kind = 'FIRST_PAYMENT_REQUIRED' AND tenant_id = ?", u))
                 .isEqualTo("NO_TRIAL_ON_PLAN");
         assertThat(scalar("SELECT count(*) FROM master.billing_trial_marks")).as("no trial started").isZero();
+    }
+
+    /** PLAN-08e L3 (Q11, PLAN-08d AC2): a free plan WITH a trial keeps the card step and today's trial (E1). */
+    @Test
+    void aFreePlanWithATrial_keepsTheCardStep_andItsTrial() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 14, monthly_price_pesewas = 0 WHERE is_default_for_signup");
+        publicPlanCache.evict();
+        assertThat(body(call(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(PUBLIC))).at("/data/cardRequired").asBoolean())
+                .as("a free plan with a trial still asks for a card").isTrue();
+        Signup s = newSignup();
+        JsonNode v = signupAndVerify(s);
+        assertThat(v.get("cardSetupToken").asText()).as("the card step applies").startsWith("cst_");
+        assertThat(v.at("/cardSetup/trialDays").asInt()).isEqualTo(14);
+        String token = v.get("cardSetupToken").asText();
+        body(callback(checkout(s, token, FakeCard.SUCCESS), token));
+        awaitActive(s.slug());
+        long t = tenantIdOf(s.slug());
+        assertThat(sub(t, "lifecycle_status")).isEqualTo("TRIALING");
+        assertThat(sub(t, "billing_mode")).isEqualTo("PAYSTACK");
+        assertThat(sub(t, "trial_ends_at")).isNotNull();
+    }
+
+    /**
+     * PLAN-08e L1 (review of PR #90): the card step done on a paid plan, then the platform admin moves the signup to a free plan without
+     * a trial before provisioning: the store is the free store of 7.13.1 (MANUAL, no period, no billing date), never a PAYSTACK row with
+     * a period that the renewal job picks up every month.
+     */
+    @Test
+    void cardStepDone_thenMovedToAFreePlanBeforeProvisioning_isTheFreeStore_neverPickedUpByTheRenewalJob() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0, monthly_price_pesewas = 0 WHERE id = 3");
+        Signup s = newSignup();
+        JsonNode v = signupAndVerify(s);
+        String token = v.get("cardSetupToken").asText();
+        long t = tenantIdOf(s.slug());
+        String reference = checkout(s, token, FakeCard.SUCCESS);
+        assertThat(changePlan(s.slug(), "{\"planId\":3}").getStatus()).isEqualTo(200);
+        body(callback(reference, token));
+        awaitActive(s.slug());
+        assertFreeStore(t);
+        assertThat(sub(t, "plan_id")).isEqualTo("3");
+        long transitions = scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", t);
+        round.runOnce(billingClock.now().plus(java.time.Duration.ofDays(40)));
+        round.runOnce(billingClock.now().plus(java.time.Duration.ofDays(75)));
+        assertFreeStore(t);
+        assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", t))
+                .as("no renewal ever selects it").isEqualTo(transitions);
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND purpose <> 'CARD_VERIFY'", t)).isZero();
     }
 
     private MockHttpServletResponse changePlan(String slug, String json) throws Exception {

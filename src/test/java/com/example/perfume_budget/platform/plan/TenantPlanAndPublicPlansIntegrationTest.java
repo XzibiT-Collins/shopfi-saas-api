@@ -192,7 +192,8 @@ class TenantPlanAndPublicPlansIntegrationTest extends AbstractPlansIntegrationTe
         assertThat(auditRows()).isEqualTo(audit);
         // PLAN-08d (D-L1): before provisioning only the plan can change; it is recorded on the tenant, no subscription row is
         // created (provisioning then applies the normal rule), and a status is refused like a trial end
-        for (TenantStatus pre : List.of(TenantStatus.PENDING, TenantStatus.FAILED)) {
+        // PLAN-08e L3 (Q03): PROVISIONING (the saga is running) is not provisioned yet either
+        for (TenantStatus pre : List.of(TenantStatus.PENDING, TenantStatus.PROVISIONING, TenantStatus.FAILED)) {
             Tenant n = fresh("tp-null", pre);
             long before = auditRows();
             long tenantAudit = tenantAuditRows("tp-null", "CHANGE_PLAN");
@@ -239,6 +240,21 @@ class TenantPlanAndPublicPlansIntegrationTest extends AbstractPlansIntegrationTe
         assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", id)).as("E21 only").isEqualTo(1);
     }
 
+    /**
+     * PLAN-08e L3 (Q02): the free boundary is a price of 0. A 1-pesewa plan without a trial is a PAID plan: it is created LOCKED
+     * awaiting its first payment (billing off: awaiting activation), never the free store.
+     */
+    @Test
+    void aOnePesewaPlanWithoutATrial_isPaid_lockedAtProvisioning() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0, monthly_price_pesewas = 1 WHERE id = 1");
+        String slug = "tp-onep" + SEQ.incrementAndGet();
+        provisioning.provision(new ProvisioningRequest(slug, "One", "owner@" + slug + ".test", "Owner", "$2a$10$" + "a".repeat(53)));
+        long id = scalar("SELECT id FROM master.tenants WHERE slug = ?", slug);
+        assertThat(string("SELECT lifecycle_status FROM master.tenant_subscriptions WHERE tenant_id = ?", id)).isEqualTo("AWAITING_PAYMENT");
+        assertThat(scalar("SELECT locked_price_pesewas FROM master.tenant_subscriptions WHERE tenant_id = ?", id)).isEqualTo(1);
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", id)).isEqualTo("LOCKED");
+    }
+
     /** PLAN-08d AC1: a free plan without a trial opens ACTIVE / FULL at provisioning; a reprovision leaves it as it is. */
     @Test
     void aFreePlanWithoutATrial_opensActiveAtProvisioning_andAReprovisionKeepsIt() throws Exception {
@@ -248,6 +264,18 @@ class TenantPlanAndPublicPlansIntegrationTest extends AbstractPlansIntegrationTe
         for (int round = 0; round < 2; round++) {
             if (round == 1) {
                 exec("UPDATE master.tenants SET status = 'FAILED' WHERE slug = ?", slug);
+                // PLAN-08e L3 (Q04): a FAILED store that already has its subscription row is NOT "before provisioning": the plan
+                // action goes through the bridge (a status is accepted), never the plan-only path
+                long id = scalar("SELECT id FROM master.tenants WHERE slug = ?", slug);
+                MockHttpServletResponse bridged = change(slug, "{\"subscriptionStatus\":\"ACTIVE\",\"planId\":1}");
+                assertThat(bridged.getStatus()).as(bridged.getContentAsString()).isEqualTo(200);
+                exec("UPDATE master.plans SET trial_days = 0, monthly_price_pesewas = 0 WHERE id = 2");
+                MockHttpServletResponse moved = change(slug, "{\"planId\":2,\"subscriptionStatus\":\"ACTIVE\"}");
+                assertThat(moved.getStatus()).as(moved.getContentAsString()).isEqualTo(200);
+                assertThat(scalar("SELECT plan_id FROM master.tenant_subscriptions WHERE tenant_id = ?", id))
+                        .as("the bridge moved the plan on the row").isEqualTo(2);
+                exec("UPDATE master.tenant_subscriptions SET plan_id = 1 WHERE tenant_id = ?", id);
+                exec("UPDATE master.tenants SET plan_id = 1 WHERE id = ?", id);
                 exec("DROP SCHEMA IF EXISTS " + "tenant_" + slug.replace('-', '_') + " CASCADE");
             }
             provisioning.provision(req);
@@ -258,7 +286,8 @@ class TenantPlanAndPublicPlansIntegrationTest extends AbstractPlansIntegrationTe
             assertThat(string("SELECT subscription_status FROM master.tenants WHERE id = ?", id)).isEqualTo("ACTIVE");
             assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", id)).isEqualTo("FULL");
             assertThat(trialEnd(slug)).as("no trial clock: never read-only").isNull();
-            assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", id)).isEqualTo(1);
+            // round 1: the Q04 bridge plan move added one transition; the reprovision itself adds none
+            assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", id)).isEqualTo(round == 0 ? 1 : 2);
         }
     }
 
