@@ -5358,7 +5358,15 @@
           "$ref": "#/$defs/Timestamp"
         },
         "runId": {
-          "type": "integer"
+          "description": "Set only for a finding raised by a reconciliation run: the id of that run. null when the finding was not raised by a reconciliation run but by live processing (a webhook, a charge, a renewal, a card hold or a plan change; BILL-10).",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer"
+            }
+          ]
         },
         "resolvedAt": {
           "oneOf": [

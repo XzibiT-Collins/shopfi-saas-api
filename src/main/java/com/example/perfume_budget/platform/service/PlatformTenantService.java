@@ -656,6 +656,9 @@ public class PlatformTenantService {
                     throw PlanErrors.inactive();
                 }
             }
+            if (notProvisioned(t)) {
+                return changePlanBeforeProvisioning(t, before, after, req, actor);
+            }
             SubscriptionStatus status = t.getSubscriptionStatus();
             Instant trialEnd = t.getTrialEndsAt();
             if (req.trialEndsAt() != null) {
@@ -711,6 +714,41 @@ public class PlatformTenantService {
             log.info("Platform admin {} changed the plan/subscription of tenant {}", actor.id(), t.getSlug());
             return summary(tenantRepository.findById(t.getId()).orElseThrow(PlatformTenantService::notFound));
         });
+    }
+
+    /** Not provisioned yet (signup pending, being provisioned, or failed) and no subscription row (PLAN-08d, review D-L1). */
+    private boolean notProvisioned(Tenant t) {
+        return (t.getStatus() == TenantStatus.PENDING || t.getStatus() == TenantStatus.PROVISIONING || t.getStatus() == TenantStatus.FAILED)
+                && stateService.find(t.getId()).isEmpty();
+    }
+
+    /**
+     * PLAN-08d (review D-L1, plans.md 11): before provisioning only the plan changes. It is recorded on the tenant without a
+     * subscription row or a bridge, so provisioning applies the normal rule for the new plan in every billing mode (a paid plan
+     * without a trial is created LOCKED, never a read-only 0-day MANUAL trial, and the card-step provisioning finds no bridged
+     * row). A trial end or a status is refused: both start with provisioning.
+     */
+    private PlatformTenantSummary changePlanBeforeProvisioning(Tenant t, Plan before, Plan after, TenantPlanUpdateRequest req,
+                                                               PlatformPrincipal actor) {
+        if (req.trialEndsAt() != null) {
+            throw PlanErrors.trialNotStarted();
+        }
+        if (req.subscriptionStatus() != null) {
+            throw PlanErrors.subscriptionNotStarted();
+        }
+        if (after.getId().equals(before.getId())) {
+            return summary(t); // nothing changes: nothing written
+        }
+        stateService.recordPlanBeforeProvisioning(t.getId(), after.getId());
+        com.fasterxml.jackson.databind.node.ArrayNode changes = PLAN_JSON.createArrayNode();
+        changes.add(planChange("planCode", before.getCode(), after.getCode()));
+        planAuditRepository.saveAndFlush(PlanAuditLog.builder()
+                .actorAdminId(actor.id()).actorEmail(actor.email()).action(PlanAuditAction.TENANT_PLAN_UPDATE)
+                .planId(after.getId()).planCode(after.getCode())
+                .tenantId(t.getId()).tenantSlug(t.getSlug()).changes(changes).build());
+        audit(actor, t, TenantAction.CHANGE_PLAN, TenantAuditPhase.OUTCOME, t.getStatus(), t.getStatus());
+        log.info("Platform admin {} changed the plan of tenant {} before provisioning", actor.id(), t.getSlug());
+        return summary(tenantRepository.findById(t.getId()).orElseThrow(PlatformTenantService::notFound));
     }
 
     private static final com.fasterxml.jackson.databind.ObjectMapper PLAN_JSON = new com.fasterxml.jackson.databind.ObjectMapper();

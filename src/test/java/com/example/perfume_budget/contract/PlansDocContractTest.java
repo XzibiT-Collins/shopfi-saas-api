@@ -160,6 +160,12 @@ class PlansDocContractTest extends AbstractPlansIntegrationTest {
         assertMatches("tenant-trial-not-started-error", asAdmin(put("/api/v1/platform/tenants/acme/plan"),
                 req("tenant-trial-extend-request")), false);
         exec("UPDATE master.tenants SET trial_ends_at = now() + interval '5 days' WHERE id = ?", acme.getId());
+        // PLAN-08d (D-L1): a tenant not provisioned yet takes a plan only; its status is refused as documented
+        tenantRepository.findBySlug("pending-doc").ifPresent(p -> exec("DELETE FROM master.tenants WHERE id = ?", p.getId()));
+        tenantRepository.saveAndFlush(Tenant.builder().slug("pending-doc").displayName("Pending doc").schemaName("tenant_pending_doc")
+                .status(TenantStatus.PENDING).planId(TestPlans.STARTER_ID).ownerEmail("owner@pending-doc.test").build());
+        assertMatches("tenant-subscription-not-started-error", asAdmin(put("/api/v1/platform/tenants/pending-doc/plan"),
+                req("tenant-status-request")), false);
         MockHttpServletResponse change = asAdmin(put("/api/v1/platform/tenants/acme/plan"), req("tenant-plan-change-request"));
         assertThat(change.getStatus()).as(change.getContentAsString()).isEqualTo(200);
         JsonNode liveTenant = JSON.readTree(change.getContentAsString());

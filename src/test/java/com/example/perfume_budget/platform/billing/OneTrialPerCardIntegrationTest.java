@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -96,23 +97,144 @@ class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(scalar("SELECT count(*) FROM master.billing_trial_marks")).as("no trial: no mark").isZero();
     }
 
-    /** PLAN-07a: a free plan (price 0) without a trial has nothing to pay: it opens at once (E21 then E24), no notice. */
+    /**
+     * PLAN-08d AC1 (owner decision 2026-12-02): a FREE plan (price 0) without a trial has nothing to pay, so the card step does
+     * not apply (no card, no hold, no payment wording): the store opens ACTIVE with full access, a MANUAL row with no period, no
+     * billing date and no trial clock, so neither the trial-end nor the renewal job ever selects it; no e-mail, no payment.
+     */
     @Test
-    void aFreeDefaultPlanWithoutATrial_opensAtOnce_nothingToPay_noNotice() throws Exception {
+    void aFreeDefaultPlanWithoutATrial_hasNoCardStep_opensActiveWithFullAccess_neverPickedUpByTheJobs() throws Exception {
+        assertThat(body(call(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(PUBLIC))).at("/data/cardRequired").asBoolean())
+                .as("a paid default plan: the card step applies").isTrue();
         exec("UPDATE master.plans SET trial_days = 0, monthly_price_pesewas = 0 WHERE is_default_for_signup");
         publicPlanCache.evict();
+        assertThat(body(call(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(PUBLIC))).at("/data").has("cardRequired"))
+                .as("a free default plan without a trial: no card claim on the pricing page").isFalse();
         Signup s = newSignup();
         JsonNode v = signupAndVerify(s);
-        assertThat(v.at("/cardSetup/firstPaymentRequired").asBoolean()).as("nothing to pay").isFalse();
-        String token = v.get("cardSetupToken").asText();
-        JsonNode cb = body(callback(checkout(s, token, FakeCard.SUCCESS), token)).get("data");
-        assertThat(cb.get("firstPaymentRequired").asBoolean()).isFalse();
+        assertThat(v.has("cardSetupToken")).as("nothing to pay: no card step").isFalse();
+        assertThat(v.has("cardSetup")).isFalse();
         awaitActive(s.slug());
         long t = tenantIdOf(s.slug());
-        assertThat(sub(t, "lifecycle_status")).isEqualTo("ACTIVE");
+        assertFreeStore(t);
+        assertThat(scalar("SELECT count(*) FROM master.billing_card_setups WHERE tenant_id = ?", t)).isZero();
+        long transitions = scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", t);
+        round.runOnce(billingClock.now().plus(java.time.Duration.ofDays(40)));
+        round.runOnce(billingClock.now().plus(java.time.Duration.ofDays(400)));
+        assertFreeStore(t);
+        assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", t))
+                .as("no job ever touches it").isEqualTo(transitions);
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ?", t)).as("no charge, no hold").isZero();
+    }
+
+    /** PLAN-08d AC1: the same free store whatever the billing mode (billing off, keys not verified). */
+    @Test
+    void aFreePlanWithoutATrial_opensActiveWithFullAccess_inEveryBillingMode() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0, monthly_price_pesewas = 0 WHERE is_default_for_signup");
+        publicPlanCache.evict();
+        setting("billingEnabled", false);
+        Signup off = newSignup();
+        assertThat(signupAndVerify(off).has("cardSetupToken")).isFalse();
+        awaitActive(off.slug());
+        setting("billingEnabled", true);
+        assertThat(putCredentials("test", TEST_PK, TEST_SK).getStatus()).isEqualTo(200); // UNVERIFIED: the step does not apply
+        Signup unverified = newSignup();
+        assertThat(signupAndVerify(unverified).has("cardSetupToken")).isFalse();
+        awaitActive(unverified.slug());
+        for (Signup s : java.util.List.of(off, unverified)) {
+            assertFreeStore(tenantIdOf(s.slug()));
+        }
+        assertThat(verifyCredentials("test").getStatus()).isEqualTo(200);
+        round.runOnce(billingClock.now().plus(java.time.Duration.ofDays(400)));
+        for (Signup s : java.util.List.of(off, unverified)) {
+            assertFreeStore(tenantIdOf(s.slug()));
+        }
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments")).isZero();
+    }
+
+    /** A free store (PLAN-08d): ACTIVE, FULL, MANUAL, never locked or read-only, no dates any job selects, no e-mail. */
+    private void assertFreeStore(long t) {
+        assertThat(sub(t, "lifecycle_status")).as("tenant " + t).isEqualTo("ACTIVE");
         assertThat(sub(t, "access_state")).isEqualTo("FULL");
-        assertThat(sub(t, "next_billing_at")).isNotNull();
-        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE kind = 'FIRST_PAYMENT_REQUIRED' AND tenant_id = ?", t)).isZero();
+        assertThat(sub(t, "billing_mode")).isEqualTo("MANUAL");
+        assertThat(sub(t, "payment_status")).isEqualTo("NONE");
+        assertThat(sub(t, "complimentary")).isEqualTo("false");
+        assertThat(sub(t, "trial_ends_at")).isNull();
+        assertThat(sub(t, "period_end")).isNull();
+        assertThat(sub(t, "next_billing_at")).isNull();
+        assertThat(string("SELECT subscription_status FROM master.tenants WHERE id = ?", t)).isEqualTo("ACTIVE");
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", t)).isEqualTo("FULL");
+        assertThat(string("SELECT trial_ends_at::text FROM master.tenants WHERE id = ?", t)).isNull();
+        assertThat(readOnly(t)).as("never read-only").isFalse();
+        assertThat(scalar("SELECT count(*) FROM master.billing_outbox WHERE tenant_id = ?", t)).as("no e-mail").isZero();
+    }
+
+    /** The entitlement read-only rule (plans.md 13 / TenantPlanState) on the tenant's projection, now and a year later. */
+    private boolean readOnly(long t) {
+        String trial = string("SELECT to_char(trial_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM master.tenants WHERE id = ?", t);
+        var state = new com.example.perfume_budget.entitlement.TenantPlanState(t, 0,
+                com.example.perfume_budget.platform.enums.SubscriptionStatus.valueOf(string("SELECT subscription_status FROM master.tenants WHERE id = ?", t)),
+                trial == null ? null : java.time.Instant.parse(trial),
+                com.example.perfume_budget.entitlement.AccessState.valueOf(string("SELECT access_state FROM master.tenants WHERE id = ?", t)),
+                Boolean.parseBoolean(string("SELECT billing_managed::text FROM master.tenants WHERE id = ?", t)));
+        java.time.Instant now = java.time.Instant.now();
+        return state.readOnlyAt(now) || state.readOnlyAt(now.plus(java.time.Duration.ofDays(365)));
+    }
+
+    /**
+     * PLAN-08d AC5 (review D-L1): a platform admin moves a signup that is not provisioned yet onto a paid plan without a trial.
+     * Before provisioning the change records the plan only (no subscription row, no bridge), so provisioning applies the normal
+     * rule in both billing modes: billing off ends LOCKED awaiting activation (never a read-only 0-day MANUAL trial), billing on
+     * ends LOCKED awaiting the first payment (provisioning no longer finds a bridged MANUAL row).
+     */
+    @Test
+    void dL1_aPlanChangeBeforeProvisioning_toAPaidPlanWithoutATrial_endsLocked_inBothBillingModes() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0 WHERE id = 3");
+        long price = scalar("SELECT monthly_price_pesewas FROM master.plans WHERE id = 3");
+        assertThat(price).isPositive();
+        // billing off: signed up, not verified yet (PENDING)
+        setting("billingEnabled", false);
+        Signup off = newSignup();
+        String otp = signup(off);
+        long t = tenantIdOf(off.slug());
+        assertThat(changePlan(off.slug(), "{\"subscriptionStatus\":\"ACTIVE\"}").getStatus()).as("no status before provisioning").isEqualTo(400);
+        MockHttpServletResponse moved = changePlan(off.slug(), "{\"planId\":3}");
+        assertThat(moved.getStatus()).as(moved.getContentAsString()).isEqualTo(200);
+        assertThat(scalar("SELECT plan_id FROM master.tenants WHERE id = ?", t)).isEqualTo(3);
+        assertThat(scalar("SELECT count(*) FROM master.tenant_subscriptions WHERE tenant_id = ?", t)).as("the plan only, no row").isZero();
+        assertThat(verifyOtp(off, otp).getStatus()).isEqualTo(202);
+        awaitActive(off.slug());
+        assertThat(sub(t, "lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
+        assertThat(sub(t, "access_state")).isEqualTo("LOCKED");
+        assertThat(sub(t, "billing_mode")).isEqualTo("MANUAL");
+        assertThat(sub(t, "plan_id")).isEqualTo("3");
+        assertThat(sub(t, "locked_price_pesewas")).isEqualTo(String.valueOf(price));
+        assertThat(sub(t, "trial_ends_at")).isNull();
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", t)).isEqualTo("LOCKED");
+        assertThat(readOnly(t)).as("locked, never read-only").isFalse();
+        // billing on: the card step is open (the default plan's trial was offered), then the plan changes
+        setting("billingEnabled", true);
+        Signup on = newSignup();
+        JsonNode v = signupAndVerify(on);
+        String token = v.get("cardSetupToken").asText();
+        long u = tenantIdOf(on.slug());
+        assertThat(changePlan(on.slug(), "{\"planId\":3}").getStatus()).isEqualTo(200);
+        assertThat(scalar("SELECT count(*) FROM master.tenant_subscriptions WHERE tenant_id = ?", u)).isZero();
+        body(callback(checkout(on, token, FakeCard.SUCCESS), token));
+        awaitActive(on.slug());
+        assertThat(sub(u, "lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
+        assertThat(sub(u, "access_state")).isEqualTo("LOCKED");
+        assertThat(sub(u, "billing_mode")).isEqualTo("PAYSTACK");
+        assertThat(sub(u, "plan_id")).isEqualTo("3");
+        assertThat(sub(u, "trial_ends_at")).isNull();
+        assertThat(string("SELECT payload->>'reason' FROM master.billing_outbox WHERE kind = 'FIRST_PAYMENT_REQUIRED' AND tenant_id = ?", u))
+                .isEqualTo("NO_TRIAL_ON_PLAN");
+        assertThat(scalar("SELECT count(*) FROM master.billing_trial_marks")).as("no trial started").isZero();
+    }
+
+    private MockHttpServletResponse changePlan(String slug, String json) throws Exception {
+        return asAdmin(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/platform/tenants/" + slug + "/plan")
+                .contentType("application/json"), json);
     }
 
     /**
@@ -155,7 +277,7 @@ class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(sub(tenantIdOf(off.slug()), "lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
     }
 
-    /** PLAN-08c: a plan WITH a trial, or a free plan, keeps the pre-billing trial rule without the card step (nothing is unpaid). */
+    /** PLAN-08c: a plan WITH a trial keeps the pre-billing trial rule without the card step; PLAN-08d: a free plan opens ACTIVE. */
     @Test
     void withoutTheCardStep_aPlanWithATrial_keepsThePreBillingTrialRule() throws Exception {
         setting("billingEnabled", false);
@@ -166,15 +288,13 @@ class OneTrialPerCardIntegrationTest extends AbstractCardIntegrationTest {
         assertThat(sub(t, "lifecycle_status")).isEqualTo("TRIALING");
         assertThat(sub(t, "billing_mode")).isEqualTo("MANUAL");
         assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", t)).isEqualTo("FULL");
-        // a free plan without a trial has nothing to pay: never an unpaid (locked) store
+        // a free plan without a trial has nothing to pay: ACTIVE with full access (PLAN-08d), never locked or read-only
         exec("UPDATE master.plans SET trial_days = 0, monthly_price_pesewas = 0 WHERE is_default_for_signup");
         publicPlanCache.evict();
         Signup free = newSignup();
         signupAndVerify(free);
         awaitActive(free.slug());
-        long f = tenantIdOf(free.slug());
-        assertThat(sub(f, "lifecycle_status")).isNotEqualTo("AWAITING_PAYMENT");
-        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", f)).isNotEqualTo("LOCKED");
+        assertFreeStore(tenantIdOf(free.slug()));
     }
 
     @Test

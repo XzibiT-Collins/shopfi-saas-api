@@ -109,7 +109,7 @@ meets a `kind` it does not know must drop the row (and log), not render it.
 | `annualMonthlyEquivalentPesewas` | integer | **derived**, read-only (3.2) | yes | ignored |
 | `annualSavingPesewas` | integer | **derived**, read-only (3.2) | yes | ignored |
 | `currency` | `"GHS"` | constant | yes | ignored |
-| `trialDays` | integer | 0..365; 0 = no trial, valid on every plan including the default sign-up plan (PLAN-07a). A signup on a plan without a trial (and a price above 0) is created locked: with the card step it opens at its first payment; without it (billing off, PLAN-08c) it waits for the platform admin to activate it, never read-only ([billing.md](billing.md) section 7.13) | yes | yes |
+| `trialDays` | integer | 0..365; 0 = no trial, valid on every plan including the default sign-up plan (PLAN-07a). A signup on a plan without a trial and a price above 0 is created locked: with the card step it opens at its first payment; without it (billing off, PLAN-08c) it waits for the platform admin to activate it, never read-only ([billing.md](billing.md) section 7.13). A FREE plan (`monthlyPricePesewas` 0) without a trial has nothing to pay (PLAN-08d): no card step, and the store opens `ACTIVE` with full access in every billing mode, never locked or read-only, never charged, no e-mail (7.13.1). A free plan WITH a trial keeps the trial rules; paid plans are unchanged | yes | yes |
 | `transactionFeeBps` | integer | 0..1,000 (at most 10%, Security L6); display-only until PLAN-06 collects it. A change applies from the next billing cycle, like a price change (15) | yes | yes |
 | `isPublic` | boolean | listed on the public pricing page (when also `active`) | yes | yes |
 | `isDefaultForSignup` | boolean | exactly one plan is the default; every new tenant gets it (O1). Rules in section 7 | yes | yes |
@@ -1156,9 +1156,9 @@ per-admin action throttle of platform-tenants.md (`429`). Body `TenantPlanUpdate
 
 | Field | Rules |
 |---|---|
-| `planId` | an existing plan id (else `400`, `planId`: `unknown plan`). An inactive plan is refused with `400 PLAN_INACTIVE` unless `allowInactive: true` is also sent. Changing the plan keeps `subscriptionStatus` and `trialEndsAt` |
+| `planId` | an existing plan id (else `400`, `planId`: `unknown plan`). An inactive plan is refused with `400 PLAN_INACTIVE` unless `allowInactive: true` is also sent. Changing the plan keeps `subscriptionStatus` and `trialEndsAt`. **Before provisioning** (PLAN-08d, review D-L1: the tenant's registry status is `PENDING`, `PROVISIONING` or `FAILED` and it has no subscription yet) only the plan is recorded on the tenant: no subscription is created, so provisioning applies the normal rule for the new plan in every billing mode (a paid plan without a trial is created locked, [billing.md](billing.md) 7.13.1; a free plan without a trial opens `ACTIVE`; a plan with a trial starts its trial) |
 | `trialEndsAt` | timestamp, **extend only**: strictly later than the current `trialEndsAt` (or than now, when it is past) and at most 365 days after now. Refused with `400 TRIAL_NOT_STARTED` while the trial has not started (`trialEndsAt` is `null`: the tenant has not finished provisioning; the trial clock starts when provisioning first completes, section 15; PO decision on PLAN-01 QA L3). Allowed only while the tenant's status is `TRIALING` or `CANCELED`; it sets `subscriptionStatus` to `TRIALING` (a canceled or expired trial is revived). Not combinable with `subscriptionStatus` in one request |
-| `subscriptionStatus` | `ACTIVE` or `CANCELED` only (`TRIALING` comes from sign-up or `trialEndsAt`, `PAST_DUE` from PLAN-06); anything else `400`. `trialEndsAt` is kept as history |
+| `subscriptionStatus` | `ACTIVE` or `CANCELED` only (`TRIALING` comes from sign-up or `trialEndsAt`, `PAST_DUE` from PLAN-06); anything else `400`. `trialEndsAt` is kept as history. Refused with `400 SUBSCRIPTION_NOT_STARTED` before provisioning (PLAN-08d, same condition as for `planId`): the subscription starts when the store is provisioned |
 | `allowInactive` | boolean, default `false`; allowed only together with `planId` (without it: `400`) |
 
 Answers `200` with the tenant summary (platform-tenants.md shape with the plan fields). A request that changes nothing
@@ -1223,6 +1223,11 @@ evicts the tenant's cached plan/status (PLAN-02 AC1): the change is effective on
 { "description": "The trial starts when the store has been provisioned; it cannot be set before that", "data": { "code": "TRIAL_NOT_STARTED" } }
 ```
 
+<!-- example: tenant-subscription-not-started-error response CodedErrorEnvelope 400 -->
+```json
+{ "description": "The subscription starts when the store has been provisioned; its status cannot be set before that", "data": { "code": "SUBSCRIPTION_NOT_STARTED" } }
+```
+
 <!-- example: tenant-trial-error response ValidationErrorEnvelope 400 -->
 ```json
 { "description": "Validation failed", "data": { "trialEndsAt": "must be later than the current trial end and at most 365 days ahead" } }
@@ -1275,7 +1280,7 @@ the wizard simply hides the "you start on ..." line (PLAN-05 AC8). The trial lin
 CORS stays the onboarding zone: tenant origins are **not** allowed here, so the tenant admin shell never calls this
 endpoint from the browser; it gets the same list as `publicPlans` of `GET /admin/subscription` (13).
 
-**`data.cardRequired` (BILL-02, optional).** `true` only while the signup would go through the card step ([billing.md](billing.md) section 5.1: billing enabled, `cardRequiredAtSignup`, active credentials verified); the key is ABSENT otherwise, so with billing off the body is byte-identical to before and every example below stays valid. The pricing page states the card requirement exactly when the key is `true`. It is composed per request and never cached with the plan list (the 60 s cache holds the plans only).
+**`data.cardRequired` (BILL-02, optional).** `true` only while the signup would go through the card step ([billing.md](billing.md) section 5.1: billing enabled, `cardRequiredAtSignup`, active credentials verified, and the default sign-up plan is not a free plan without a trial, PLAN-08d); the key is ABSENT otherwise, so with billing off the body is byte-identical to before and every example below stays valid. The pricing page states the card requirement exactly when the key is `true`. It is composed per request and never cached with the plan list (the 60 s cache holds the plans only).
 
 `public-plans` is exactly the seed state (the same three plans as `platform-plans-list`, and the state every 402 and
 subscription example assumes):
@@ -1713,7 +1718,7 @@ never a parameter, so only the caller's own tenant is ever returned. Anonymous, 
 
 The frontend computes "N days left" from `trialEndsAt` (display only) and shows the read-only banner from `readOnly`.
 
-**PLAN-07a:** a store created without a free trial and not paid yet (billing `AWAITING_PAYMENT`, access `LOCKED`, [billing.md](billing.md) section 7.13) reads `status` `PAST_DUE` and `readOnly` `false` here; this route stays callable while the store is locked (every other admin route of its staff answers `402 FIRST_PAYMENT_REQUIRED`). The admin shell takes the lock from the billing summary banner `FIRST_PAYMENT_REQUIRED` (or a `402` with that code), never from `readOnly`; the summary's `actions.lockReason` (PLAN-08c) says which lock screen to show. This holds in every billing mode: an unpaid store is never read-only and never fully open.
+**PLAN-07a:** a store created without a free trial and not paid yet (billing `AWAITING_PAYMENT`, access `LOCKED`, [billing.md](billing.md) section 7.13) reads `status` `PAST_DUE` and `readOnly` `false` here; this route stays callable while the store is locked (every other admin route of its staff answers `402 FIRST_PAYMENT_REQUIRED`). The admin shell takes the lock from the billing summary banner `FIRST_PAYMENT_REQUIRED` (or a `402` with that code), never from `readOnly`; the summary's `actions.lockReason` (PLAN-08c) says which lock screen to show. This holds in every billing mode: an unpaid store is never read-only and never fully open. **PLAN-08d:** a store on a FREE plan without a trial is not unpaid: it reads `status` `ACTIVE`, `trialEndsAt` `null` and `readOnly` `false`, in every billing mode.
 
 <!-- example: subscription-trialing response SubscriptionEnvelope 200 -->
 ```json

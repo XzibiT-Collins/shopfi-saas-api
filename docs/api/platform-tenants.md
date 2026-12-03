@@ -186,7 +186,9 @@ The plan action `PUT /api/v1/platform/tenants/{slug}/plan` (set plan, extend tri
 documented in [plans.md](plans.md) section 11. It writes a tenant audit row with `action` `CHANGE_PLAN`, `phase`
 `OUTCOME` and `previousStatus` = `newStatus` (the registry status does not change); the plan details are in the plan
 audit log. A trial cannot be set before it has started: `trialEndsAt` on a tenant whose `trialEndsAt` is still `null`
-(not provisioned yet) is `400 {"data": {"code": "TRIAL_NOT_STARTED"}}`. The list has no plan filter yet.
+(not provisioned yet) is `400 {"data": {"code": "TRIAL_NOT_STARTED"}}`. Before provisioning (`PENDING`, `PROVISIONING` or
+`FAILED`, no subscription yet) only the plan can change: it is recorded on the tenant without creating a subscription, and
+`subscriptionStatus` is `400 {"data": {"code": "SUBSCRIPTION_NOT_STARTED"}}` (PLAN-08d). The list has no plan filter yet.
 
 ## Billing fields (BILL-00)
 

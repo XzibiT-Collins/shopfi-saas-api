@@ -190,9 +190,76 @@ class TenantPlanAndPublicPlansIntegrationTest extends AbstractPlansIntegrationTe
         assertThat(body(notStarted).get("data").get("code").asText()).isEqualTo("TRIAL_NOT_STARTED");
         assertThat(trialEnd("tp-null")).isNull();
         assertThat(auditRows()).isEqualTo(audit);
-        // plan and status changes stay allowed before provisioning
-        assertThat(change("tp-null", "{\"planId\":3}").getStatus()).isEqualTo(200);
-        assertThat(trialEnd("tp-null")).isNull();
+        // PLAN-08d (D-L1): before provisioning only the plan can change; it is recorded on the tenant, no subscription row is
+        // created (provisioning then applies the normal rule), and a status is refused like a trial end
+        for (TenantStatus pre : List.of(TenantStatus.PENDING, TenantStatus.FAILED)) {
+            Tenant n = fresh("tp-null", pre);
+            long before = auditRows();
+            long tenantAudit = tenantAuditRows("tp-null", "CHANGE_PLAN");
+            MockHttpServletResponse status = change("tp-null", "{\"subscriptionStatus\":\"ACTIVE\"}");
+            assertThat(status.getStatus()).as(pre.name()).isEqualTo(400);
+            assertThat(body(status).get("data").get("code").asText()).isEqualTo("SUBSCRIPTION_NOT_STARTED");
+            assertThat(auditRows()).isEqualTo(before);
+            MockHttpServletResponse moved = change("tp-null", "{\"planId\":3}");
+            assertThat(moved.getStatus()).as(moved.getContentAsString()).isEqualTo(200);
+            assertThat(body(moved).get("data").get("plan").asText()).isEqualTo("SCALE");
+            assertThat(scalar("SELECT plan_id FROM master.tenants WHERE id = ?", n.getId())).isEqualTo(3);
+            assertThat(scalar("SELECT count(*) FROM master.tenant_subscriptions WHERE tenant_id = ?", n.getId())).as("no row").isZero();
+            assertThat(string("SELECT subscription_status FROM master.tenants WHERE id = ?", n.getId())).isEqualTo("TRIALING");
+            assertThat(trialEnd("tp-null")).isNull();
+            assertThat(auditRows()).as("the plan audit row").isEqualTo(before + 1);
+            assertThat(tenantAuditRows("tp-null", "CHANGE_PLAN")).isEqualTo(tenantAudit + 1);
+            assertThat(change("tp-null", "{\"planId\":3}").getStatus()).as("nothing changes: nothing written").isEqualTo(200);
+            assertThat(auditRows()).isEqualTo(before + 1);
+        }
+    }
+
+    /**
+     * PLAN-08c/08d (review D-L1, mutants D02/D03): a store provisioned without the card step on a paid plan with no trial is
+     * created LOCKED; a reprovision (FAILED then provisioned again) of that store finds its row: it stays LOCKED, the provisioning
+     * does not fail, and no trial clock is started.
+     */
+    @Test
+    void aPaidPlanWithoutATrial_isLockedAtProvisioning_andAReprovisionKeepsItLocked_withoutATrialClock() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0 WHERE id = 1");
+        String slug = "tp-paid" + SEQ.incrementAndGet();
+        ProvisioningRequest req = new ProvisioningRequest(slug, "Paid", "owner@" + slug + ".test", "Owner", "$2a$10$" + "a".repeat(53));
+        provisioning.provision(req);
+        long id = scalar("SELECT id FROM master.tenants WHERE slug = ?", slug);
+        assertThat(string("SELECT lifecycle_status FROM master.tenant_subscriptions WHERE tenant_id = ?", id)).isEqualTo("AWAITING_PAYMENT");
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", id)).isEqualTo("LOCKED");
+        exec("UPDATE master.tenants SET status = 'FAILED' WHERE slug = ?", slug);
+        exec("DROP SCHEMA IF EXISTS " + "tenant_" + slug.replace('-', '_') + " CASCADE");
+        provisioning.provision(req);
+        assertThat(string("SELECT status FROM master.tenants WHERE slug = ?", slug)).isEqualTo("ACTIVE");
+        assertThat(string("SELECT lifecycle_status FROM master.tenant_subscriptions WHERE tenant_id = ?", id)).isEqualTo("AWAITING_PAYMENT");
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", id)).isEqualTo("LOCKED");
+        assertThat(trialEnd(slug)).as("no trial clock on a reprovision").isNull();
+        assertThat(string("SELECT trial_ends_at::text FROM master.tenant_subscriptions WHERE tenant_id = ?", id)).isNull();
+        assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", id)).as("E21 only").isEqualTo(1);
+    }
+
+    /** PLAN-08d AC1: a free plan without a trial opens ACTIVE / FULL at provisioning; a reprovision leaves it as it is. */
+    @Test
+    void aFreePlanWithoutATrial_opensActiveAtProvisioning_andAReprovisionKeepsIt() throws Exception {
+        exec("UPDATE master.plans SET trial_days = 0, monthly_price_pesewas = 0 WHERE id = 1");
+        String slug = "tp-free" + SEQ.incrementAndGet();
+        ProvisioningRequest req = new ProvisioningRequest(slug, "Free", "owner@" + slug + ".test", "Owner", "$2a$10$" + "a".repeat(53));
+        for (int round = 0; round < 2; round++) {
+            if (round == 1) {
+                exec("UPDATE master.tenants SET status = 'FAILED' WHERE slug = ?", slug);
+                exec("DROP SCHEMA IF EXISTS " + "tenant_" + slug.replace('-', '_') + " CASCADE");
+            }
+            provisioning.provision(req);
+            long id = scalar("SELECT id FROM master.tenants WHERE slug = ?", slug);
+            assertThat(string("SELECT lifecycle_status FROM master.tenant_subscriptions WHERE tenant_id = ?", id)).isEqualTo("ACTIVE");
+            assertThat(string("SELECT billing_mode FROM master.tenant_subscriptions WHERE tenant_id = ?", id)).isEqualTo("MANUAL");
+            assertThat(string("SELECT next_billing_at::text FROM master.tenant_subscriptions WHERE tenant_id = ?", id)).isNull();
+            assertThat(string("SELECT subscription_status FROM master.tenants WHERE id = ?", id)).isEqualTo("ACTIVE");
+            assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", id)).isEqualTo("FULL");
+            assertThat(trialEnd(slug)).as("no trial clock: never read-only").isNull();
+            assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ?", id)).isEqualTo(1);
+        }
     }
 
     // ------------------------------------------------------------------------------------------ trial clock (section 15)
