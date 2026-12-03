@@ -195,7 +195,9 @@ target plan's catalog price as its locked price; a legacy tenant without a subsc
 before such a move ("The store will be locked until the owner pays") when the store pays 0 (billing subscription detail
 `lockedPricesPesewas.MONTHLY` 0: an `ACTIVE` `MANUAL` subscription always has its own locked price, and a tenant without a row shows its plan's catalog price, the price its row is created with) and the target plan's
 `monthlyPricePesewas` is above 0; no extra field is needed. While the member has a charge in flight the move answers
-`409 {"data": {"code": "PAYMENT_PENDING", "paymentId": ...}}` (nothing written; retry later). The list has no plan filter yet.
+`409 {"data": {"code": "PAYMENT_PENDING", "paymentId": ...}}` (nothing written; retry later). Only this endpoint locks: the billing
+console's `CHANGE_PLAN` without a charge that moves a free store onto a paid plan keeps full access and charges nothing, a
+deliberate, audited super-admin override (owner decision 2026-12-03, [billing.md](billing.md) 7.13.7); the console warns before it. The list has no plan filter yet.
 
 ## Billing fields (BILL-00)
 
