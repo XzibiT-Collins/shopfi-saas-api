@@ -152,6 +152,10 @@ class SubscriptionTransitionsExhaustiveTest {
             case COMPLIMENTARY_ENDED:
                 return l == LifecycleStatus.ACTIVE && s.complimentary();
             case CARD_ATTACHED:
+                if (l == LifecycleStatus.AWAITING_PAYMENT) { // PLAN-08g: only the first payment of a MANUAL row with a price, in an environment
+                    return s.mode() == BillingMode.MANUAL && s.payment() == PaymentStatus.NONE && e.environment() != null
+                            && s.lockedPricePesewas() != null && s.lockedPricePesewas() > 0;
+                }
                 return doc.get(t).from().contains(l) && s.mode() == BillingMode.MANUAL;
             case TRIAL_NO_CARD_REACHED:
                 return l == LifecycleStatus.TRIALING && s.mode() == BillingMode.MANUAL;
@@ -364,8 +368,8 @@ class SubscriptionTransitionsExhaustiveTest {
                 assertThat(r.mode()).isEqualTo(BillingMode.PAYSTACK);
                 assertThat(r.lifecycle()).isEqualTo(s.lifecycle());
                 assertThat(r.access()).isEqualTo(s.access());
-                if (s.complimentary()) {
-                    assertThat(r.payment()).as("E19 keeps payment NONE while complimentary").isEqualTo(PaymentStatus.NONE);
+                if (s.complimentary() || s.lifecycle() == LifecycleStatus.AWAITING_PAYMENT) {
+                    assertThat(r.payment()).as("E19 keeps payment NONE while complimentary or awaiting the first payment").isEqualTo(PaymentStatus.NONE);
                 } else if (s.payment() == PaymentStatus.NONE) {
                     assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
                 } else {
@@ -542,8 +546,8 @@ class SubscriptionTransitionsExhaustiveTest {
     /** The covered transitions: every contract row has an entry here and a date branch in {@link #assertDates}. */
     private static final java.util.Set<String> COVERED_IDS = java.util.Set.of("E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11",
             "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23", "E24");
-    /** SHA-256 of the 24 contract rows (E1..E24; PLAN-07a added E21..E24 and AWAITING_PAYMENT to E11 and E16; PLAN-08c: E21 also MANUAL, E22 PAYSTACK only; PLAN-08f review S-M1: E24 keeps an admin restriction) the oracle was written against: a change of the table changes this and fails the test. */
-    private static final String CONTRACT_TABLE_DIGEST = "460715ce7d76fcd68e4bccc4137bf9a059c31cac32848e1fd3ebccae5184c127";
+    /** SHA-256 of the 24 contract rows (E1..E24; PLAN-07a added E21..E24 and AWAITING_PAYMENT to E11 and E16; PLAN-08c: E21 also MANUAL, E22 PAYSTACK only; PLAN-08f review S-M1: E24 keeps an admin restriction; PLAN-08g: E19 also from a MANUAL AWAITING_PAYMENT row) the oracle was written against: a change of the table changes this and fails the test. */
+    private static final String CONTRACT_TABLE_DIGEST = "f20e57e456f300eeec1803178ab5254f7eab38cd0b04ecdbadf16539d5f90a59";
 
     @Test
     void theOracleCoversTheContractTable_aNewOrChangedTransitionFailsHere() throws Exception {
@@ -593,6 +597,43 @@ class SubscriptionTransitionsExhaustiveTest {
         assertThat(StateInvariants.valid(manual)).isTrue();
         assertThatThrownBy(() -> SubscriptionTransitions.apply(manual, BillingEvent.of(BillingEventType.FIRST_PAYMENT_STARTED, NOW)))
                 .as("E22 never on a MANUAL store").isInstanceOf(IllegalBillingTransitionException.class);
+    }
+
+    /**
+     * PLAN-08g (billing.md 7.13.3, E19): the member's first payment of a MANUAL store awaiting it converts the row to PAYSTACK in the
+     * event's environment, still AWAITING_PAYMENT / NONE / LOCKED with plan, interval and locked price kept, so that E22 is legal next.
+     * Without an environment, without a positive locked price, from a PAYSTACK row or while a charge is in flight it is illegal.
+     */
+    @Test
+    void e19ConvertsAManualStoreAwaitingItsFirstPayment_onlyWithAnEnvironmentAndAPrice() {
+        SubState manual = SubscriptionTransitions.awaitingPaymentStarted(12, BillingEvent.of(BillingEventType.AWAITING_PAYMENT_STARTED, NOW)
+                .withPlan(7L, BillingInterval.ANNUAL).withLockedPrice(143040L));
+        BillingEvent e19 = BillingEvent.of(BillingEventType.CARD_ATTACHED, NOW).withEnvironment("TEST");
+        SubState r = SubscriptionTransitions.apply(manual, e19);
+        assertThat(r.mode()).isEqualTo(BillingMode.PAYSTACK);
+        assertThat(r.environment()).isEqualTo("TEST");
+        assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.AWAITING_PAYMENT);
+        assertThat(r.payment()).isEqualTo(PaymentStatus.NONE);
+        assertThat(r.access()).isEqualTo(AccessState.LOCKED);
+        assertThat(r.planId()).isEqualTo(7L);
+        assertThat(r.interval()).isEqualTo(BillingInterval.ANNUAL);
+        assertThat(r.lockedPricePesewas()).isEqualTo(143040L);
+        assertThat(r.trialEndsAt()).isNull();
+        assertThat(r.nextBillingAt()).isNull();
+        assertThat(StateInvariants.valid(r)).isTrue();
+        SubState pending = SubscriptionTransitions.apply(r, BillingEvent.of(BillingEventType.FIRST_PAYMENT_STARTED, NOW));
+        assertThat(pending.payment()).as("E22 is legal after the conversion").isEqualTo(PaymentStatus.PENDING);
+        // the price lock and the mode decide; a price-change event input is ignored
+        assertThat(SubscriptionTransitions.apply(manual, e19.withLockedPrice(1L).withPlan(99L, BillingInterval.MONTHLY)).lockedPricePesewas())
+                .isEqualTo(143040L);
+        assertThatThrownBy(() -> SubscriptionTransitions.apply(manual, BillingEvent.of(BillingEventType.CARD_ATTACHED, NOW)))
+                .as("no environment").isInstanceOf(IllegalBillingTransitionException.class);
+        SubState free = manual.withPlan(7L, BillingInterval.ANNUAL, 0L);
+        assertThatThrownBy(() -> SubscriptionTransitions.apply(free, e19)).as("nothing to pay").isInstanceOf(IllegalBillingTransitionException.class);
+        SubState noPrice = manual.withPlan(7L, BillingInterval.ANNUAL, null);
+        assertThatThrownBy(() -> SubscriptionTransitions.apply(noPrice, e19)).as("no locked price").isInstanceOf(IllegalBillingTransitionException.class);
+        assertThatThrownBy(() -> SubscriptionTransitions.apply(r, e19)).as("already PAYSTACK").isInstanceOf(IllegalBillingTransitionException.class);
+        assertThatThrownBy(() -> SubscriptionTransitions.apply(pending, e19)).as("a charge in flight").isInstanceOf(IllegalBillingTransitionException.class);
     }
 
     /** Invariant 7 (billing.md 3.1): AWAITING_PAYMENT if and only if LOCKED, and its money side is NONE, PENDING or FAILED. */

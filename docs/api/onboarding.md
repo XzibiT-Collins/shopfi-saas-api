@@ -197,9 +197,9 @@ Rejected request examples (the contract test posts each and expects the stated s
 { "slug": "no-password", "displayName": "No Password", "ownerEmail": "o@nopass.example", "ownerFullName": "Nop" }
 ```
 
-PLAN-08h: a plan the sign-up does not offer, or a bad interval, is refused (this replaces the PLAN-01 `signup-plan-ignored` example, under which any `plan` was ignored). `OnboardingContractTest` posts each body and asserts the status, the code and that no tenant was created:
+PLAN-08h: a plan the sign-up does not offer, or a bad interval, is refused (this replaces the PLAN-01 `signup-plan-ignored` example, under which any `plan` was ignored). `OnboardingContractTest` posts each body and asserts the status, the code and that no tenant was created. The first body has a well-formed plan code, so it passes the schema (which cannot know the catalog): the server refuses it with `400 SIGNUP_PLAN_UNAVAILABLE` (`signup-plan-unavailable-error` above). The other two violate the schema as well:
 
-<!-- example: signup-plan-unknown invalid TenantSignupRequest 400 -->
+<!-- example: signup-plan-unknown valid TenantSignupRequest -->
 ```json
 { "slug": "gold-plan", "displayName": "Gold", "ownerEmail": "o@gold.example", "ownerFullName": "Gil", "password": "Correct-Horse-9", "plan": "PLATINUM" }
 ```

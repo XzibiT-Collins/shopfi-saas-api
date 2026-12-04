@@ -269,6 +269,9 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
             record("signup-validation-error", postJson("/signup", docs.get("signup-email-malformed").json().toString(), ip), "bad-mail");
             record("signup-slug-reserved-error", postJson("/signup", docs.get("signup-slug-reserved").json().toString(), ip), "admin");
             record("signup-malformed-body-error", postJson("/signup", "{", ip), "none");
+            // PLAN-08h: a plan the sign-up does not offer, a bad interval (documented examples, posted verbatim)
+            record("signup-plan-unavailable-error", postJson("/signup", docs.get("signup-plan-unknown").json().toString(), ip), "gold-plan");
+            record("signup-interval-invalid-error", postJson("/signup", docs.get("signup-interval-weekly").json().toString(), ip), "weekly-plan");
 
             // ---- lockout: 5 wrong codes then even the right code is 429 + Retry-After ----
             ObjectNode bravo = payload("signup-request-minimal");
@@ -407,28 +410,106 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
     }
 
     /**
-     * PLAN-01 AC3 / owner O1 / Security requirement 3: the doc example `signup-plan-ignored` (a client `plan: "SCALE"`) is
-     * POSTED for real: 201, and the tenant gets the default sign-up plan (STARTER), TRIALING, no trial end before
-     * provisioning. Any other plan value of any type is ignored the same way (never a 400, never selects a plan).
+     * PLAN-08h AC3 (reverses O1): the doc example `signup-request-plan` (GROWTH, ANNUAL) is POSTED for real: 201, the tenant is on
+     * GROWTH with the ANNUAL interval, TRIALING, no trial end before provisioning. The code and interval are case-insensitive; a
+     * plan the sign-up does not offer (unknown, inactive, hidden, malformed, blank, wrong type) or a bad interval is a 400 with its code
+     * and creates nothing; a client planId / status / trial is still ignored.
      */
     @Test
-    void signupPlanIgnoredExample_isAccepted_andTheTenantGetsTheDefaultPlan() throws Exception {
-        Example ex = docs.get("signup-plan-ignored");
+    void signupWithAChosenPlanAndInterval_isOnThatPlan_andAnythingNotOfferedIs400WithNothingCreated() throws Exception {
+        Example ex = docs.get("signup-request-plan");
         assertEquals("valid", ex.kind());
-        assertEquals("SCALE", ex.json().get("plan").asText());
         MvcResult r = postJson("/signup", ex.json().toString(), "203.0.113.71");
         assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString());
-        assertSignedUpOnTheDefaultPlan(ex.json().get("slug").asText());
+        assertSignedUpOn(ex.json().get("slug").asText(), "GROWTH", "ANNUAL");
 
-        String[] odd = {"\"PRO\"", "\"FREE\"", "\"growth\"", "42", "true", "null", "{\"code\":\"SCALE\"}", "[\"SCALE\"]",
-                "\"\u202eELACS\""};
-        for (int i = 0; i < odd.length; i++) {
-            ObjectNode p = payload("signup-request").put("slug", "plan-odd-" + i).put("ownerEmail", "odd" + i + "@plan.example");
-            p.set("plan", MAPPER.readTree(odd[i]));
-            p.put("planId", 3).put("subscriptionStatus", "ACTIVE").put("trialEndsAt", "2099-01-01T00:00:00Z");
+        // case-insensitive code and interval; extra client fields are still ignored (never select a plan, status or trial)
+        ObjectNode lower = payload("signup-request").put("slug", "plan-lower").put("ownerEmail", "lower@plan.example")
+                .put("plan", " scale ").put("interval", "annual");
+        lower.put("planId", 1).put("subscriptionStatus", "ACTIVE").put("trialEndsAt", "2099-01-01T00:00:00Z");
+        assertEquals(201, postJson("/signup", lower.toString(), "203.0.113.71").getResponse().getStatus());
+        assertSignedUpOn("plan-lower", "SCALE", "ANNUAL");
+        ObjectNode nulls = payload("signup-request").put("slug", "plan-nulls").put("ownerEmail", "nulls@plan.example");
+        nulls.putNull("plan").putNull("interval");
+        assertEquals(201, postJson("/signup", nulls.toString(), "203.0.113.71").getResponse().getStatus());
+        assertSignedUpOn("plan-nulls", "STARTER", "MONTHLY");
+        ObjectNode monthly = payload("signup-request").put("slug", "plan-monthly").put("ownerEmail", "monthly@plan.example")
+                .put("plan", "GROWTH");
+        assertEquals(201, postJson("/signup", monthly.toString(), "203.0.113.71").getResponse().getStatus());
+        assertSignedUpOn("plan-monthly", "GROWTH", "MONTHLY");
+
+        String[][] refused = {
+                {"\"PLATINUM\"", null, "SIGNUP_PLAN_UNAVAILABLE"}, {"\"\"", null, "SIGNUP_PLAN_UNAVAILABLE"},
+                {"\"   \"", null, "SIGNUP_PLAN_UNAVAILABLE"}, {"\"GROWTH-PLUS\"", null, "SIGNUP_PLAN_UNAVAILABLE"},
+                {"\"G\"", null, "SIGNUP_PLAN_UNAVAILABLE"}, {"\"gro\u0131wth\"", null, "SIGNUP_PLAN_UNAVAILABLE"},
+                {"\"\u202eHTWORG\"", null, "SIGNUP_PLAN_UNAVAILABLE"}, {"42", null, "SIGNUP_PLAN_UNAVAILABLE"},
+                {"\"GROWTH\"", "\"WEEKLY\"", "SIGNUP_INTERVAL_INVALID"}, {"\"GROWTH\"", "\"\"", "SIGNUP_INTERVAL_INVALID"},
+                {"\"GROWTH\"", "\"YEARLY\"", "SIGNUP_INTERVAL_INVALID"}, {null, "\"monthly \"", null},
+                {"{\"code\":\"SCALE\"}", null, "MALFORMED"}, {"[\"SCALE\"]", null, "MALFORMED"}};
+        for (int i = 0; i < refused.length; i++) {
+            String slug = "plan-bad-" + i;
+            ObjectNode p = payload("signup-request").put("slug", slug).put("ownerEmail", "bad" + i + "@plan.example");
+            if (refused[i][0] != null) {
+                p.set("plan", MAPPER.readTree(refused[i][0]));
+            }
+            if (refused[i][1] != null) {
+                p.set("interval", MAPPER.readTree(refused[i][1]));
+            }
             MvcResult o = postJson("/signup", p.toString(), "203.0.113.72");
-            assertEquals(201, o.getResponse().getStatus(), odd[i] + ": " + o.getResponse().getContentAsString());
-            assertSignedUpOnTheDefaultPlan("plan-odd-" + i);
+            String code = refused[i][2];
+            if (code == null) { // a padded valid interval is accepted (stripped)
+                assertEquals(201, o.getResponse().getStatus(), i + ": " + o.getResponse().getContentAsString());
+                continue;
+            }
+            assertEquals(400, o.getResponse().getStatus(), i + ": " + o.getResponse().getContentAsString());
+            if (!code.equals("MALFORMED")) {
+                assertEquals(code, body(o).get("data").get("code").asText(), "case " + i);
+            }
+            assertEquals(0L, count("SELECT count(*) FROM master.tenants WHERE slug = '" + slug + "'"), "nothing created for case " + i);
+        }
+
+        // inactive and hidden plans are not offered; the default sign-up plan is offered even when it is not public
+        sql("INSERT INTO master.plans (code, name, monthly_price_pesewas, annual_discount_percent, currency, trial_days, transaction_fee_bps, "
+                + "is_public, is_default_for_signup, highlighted, marketing_bullets, sort_order, active, version, updated_at) VALUES "
+                + "('HIDDEN_DEAL','Hidden',100,0,'GHS',0,0,false,false,false,'[]'::jsonb,90,true,0,now()),"
+                + "('OLD_PLAN','Old',100,0,'GHS',0,0,true,false,false,'[]'::jsonb,91,false,0,now())");
+        try {
+            for (String code : new String[]{"HIDDEN_DEAL", "OLD_PLAN", "hidden_deal"}) {
+                ObjectNode p = payload("signup-request").put("slug", "plan-off-" + code.toLowerCase().replace('_', '-'))
+                        .put("ownerEmail", code.toLowerCase() + "@off.example").put("plan", code);
+                MvcResult o = postJson("/signup", p.toString(), "203.0.113.73");
+                assertEquals(400, o.getResponse().getStatus(), code);
+                assertEquals("SIGNUP_PLAN_UNAVAILABLE", body(o).get("data").get("code").asText(), code);
+            }
+            sql("UPDATE master.plans SET is_public = false WHERE code = 'STARTER'");
+            ObjectNode def = payload("signup-request").put("slug", "plan-unlisted-default").put("ownerEmail", "def@off.example").put("plan", "STARTER");
+            assertEquals(201, postJson("/signup", def.toString(), "203.0.113.73").getResponse().getStatus());
+            assertSignedUpOn("plan-unlisted-default", "STARTER", "MONTHLY");
+        } finally {
+            sql("UPDATE master.plans SET is_public = true WHERE code = 'STARTER'");
+            sql("DELETE FROM master.plans WHERE code IN ('HIDDEN_DEAL','OLD_PLAN')");
+        }
+    }
+
+    private static long count(String q) throws SQLException {
+        try (Connection c = PostgresTestDatabase.connect(); var st = c.createStatement(); var rs = st.executeQuery(q)) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+
+    private static void assertSignedUpOn(String slug, String plan, String interval) throws SQLException {
+        try (Connection c = PostgresTestDatabase.connect();
+             var ps = c.prepareStatement("SELECT p.code, t.signup_interval, t.subscription_status, t.trial_ends_at "
+                     + "FROM master.tenants t JOIN master.plans p ON p.id = t.plan_id WHERE t.slug = ?")) {
+            ps.setString(1, slug);
+            try (var rs = ps.executeQuery()) {
+                assertTrue(rs.next(), "tenant " + slug + " exists");
+                assertEquals(plan, rs.getString(1), slug + " plan");
+                assertEquals(interval, rs.getString(2), slug + " interval");
+                assertEquals("TRIALING", rs.getString(3), slug + " subscription status");
+                assertNull(rs.getObject(4), slug + ": no trial end before provisioning completes");
+            }
         }
     }
 

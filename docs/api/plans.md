@@ -62,7 +62,7 @@ groups appear in the order of their first feature.
 | `key` | `kind` | `label` | `group` | What it gates (PLAN-02 AC2) |
 |---|---|---|---|---|
 | `CUSTOM_DOMAIN` | BOOLEAN | Custom domain | Storefront | `PUT /api/v1/admin/custom-domain` and `POST .../verify` (GET and DELETE stay open; the platform custom-domain endpoints and the re-verification job are never gated). Boolean only, there is no domain-count limit |
-| `THEME_ADVANCED` | BOOLEAN | Advanced theme customisation | Storefront | `PUT /api/v1/theme`, defined as an **allowlist** (fails closed): without the feature a theme may use only the catalog theme (`themeId`) with its own tokens, logo and branding, and the section types `hero`, `featured-products`, `category-grid` and the basic footer (no `linkGroups`). Anything else that the request adds or changes, compared with the stored document on a canonical form, is gated: today `rich-text`, `story`, `banner`, footer `linkGroups`, colour/typography overrides beyond the catalog theme and a background image (O2), and **any section type added later** until it is put on the allowlist. Stored content that is not changed never triggers a 402, and neither does removing or hiding (`visible: false`) advanced content. Storefront `GET` never gated |
+| `THEME_ADVANCED` | BOOLEAN | Theme customisation | Storefront | PLAN-09 (owner request 2026-12-04, replaces the PLAN-02 allowlist): the **whole** theming / customisation feature. `PUT /api/v1/theme` that changes **anything**, compared with the stored document on the canonical form (theme-contract.md 5: `themeId` and so the colours and typography, the logo and branding, social links, sections added, removed, reordered, hidden or edited, the footer), or that carries **any image part** (a logo upload included), is gated (`402 PLAN_UPGRADE_REQUIRED`, `NOT_IN_PLAN`; `SUBSCRIPTION_INACTIVE` in read-only mode, 9). Re-sending the stored document unchanged (the server stamps `revision` and `updatedAt` ignored) is never a 402. The store name is not part of the theme document (it is the tenant's display name), so this gate never touches it. Storefront `GET /api/v1/theme` is never refused: without the feature it serves the **platform default theme** (ETag `W/"default-<n>"`, theme-contract.md 5) and the saved document is **kept untouched**, so it is served again as soon as the plan includes the feature (upgrade, trial, complimentary); a downgrade applies at once. No entitlement migration: the seed already has the feature on Growth and Scale only |
 | `MAX_PRODUCTS` | LIMIT | Products | Catalog | every write that moves a row into the counted set (section 15): product create, new family or variant into a family |
 | `PRODUCT_FAMILIES` | BOOLEAN | Product families and pack sizes | Catalog | `ProductFamilyController`, and `familyId` / `uomCode` / `conversionFactor` on product create and update (create: any of them sent; update: a value that differs from the stored product, so re-sending the stored values is never a 402, like the other content gates) |
 | `WALK_IN_POS` | BOOLEAN | Walk-in point of sale | Orders | starting new walk-in work: `POST /api/v1/admin/walk-in/order`, `POST /quote`, customer search (`POST` and `GET /customers/search`; a search is a read for both methods, so it is never blocked by read-only mode, PO 2026-11-28). **Never gated** (finishing work on existing orders, PO decision on Security L7): `GET /orders`, `GET /orders/{orderNumber}`, `PATCH .../receipt-printed`, `POST .../cancel`, `POST .../refund` |
@@ -386,7 +386,7 @@ catalog. Read-only transaction, no audit row.
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -958,7 +958,7 @@ Example: move `WALK_IN_POS` out of Growth (Scale already has it), give Starter 1
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -1442,7 +1442,7 @@ subscription example assumes):
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -1650,7 +1650,7 @@ the seed ones, so they still agree with each other:
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -1807,7 +1807,7 @@ The frontend computes "N days left" from `trialEndsAt` (display only) and shows 
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -2088,7 +2088,7 @@ A Starter tenant whose trial ended (product count is at the limit; reads keep wo
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -2543,7 +2543,7 @@ Decided by the PO / orchestrator on the QA and Security review of PR #72 (2026-1
   `CUSTOM_DOMAIN` gate applies to a tenant admin's claim / verify only, never to platform admins or the re-verification
   job (2).
 - Returns and refunds are core for every plan; `RETURNS_REFUNDS` is dropped, the catalog has 16 keys (2).
-- `THEME_ADVANCED` is an allowlist; the legacy balance report / repair is core (2).
+- `THEME_ADVANCED` covers the whole theming feature (PLAN-09: any change or upload; the storefront serves the platform default without it); the legacy balance report / repair is core (2).
 - `transactionFeeBps` <= 1000; fee changes apply from the next cycle; `trialEndsAt` is set once (3.1, 15).
 - The default sign-up plan needs `trialDays >= 1` (7).
 - BILL-00 (2026-11-28, owner decisions D1-D5): subscription billing is specified in [billing.md](billing.md). It supersedes

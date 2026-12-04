@@ -49,6 +49,9 @@
           "firstPaymentRequired" : {
             "type" : "boolean"
           },
+          "interval" : {
+            "type" : "string"
+          },
           "plan" : {
             "$ref" : "#/components/schemas/Plan"
           },
@@ -366,6 +369,9 @@
             "pattern" : "^[^\\p{Cntrl}]*$",
             "type" : "string"
           },
+          "interval" : {
+            "type" : "string"
+          },
           "ownerEmail" : {
             "maxLength" : 255,
             "minLength" : 0,
@@ -380,6 +386,9 @@
           "password" : {
             "maxLength" : 72,
             "minLength" : 8,
+            "type" : "string"
+          },
+          "plan" : {
             "type" : "string"
           },
           "slug" : {

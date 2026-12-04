@@ -117,8 +117,12 @@ class StoreLockPathsTest {
         assertThat(StoreLock.reason(awaiting, true, true)).isEqualTo(LockReason.PAYMENT_REQUIRED);
         assertThat(StoreLock.reason(awaiting, true, false)).isEqualTo(LockReason.PAYMENTS_UNAVAILABLE);
         assertThat(StoreLock.reason(awaiting, false, false)).isEqualTo(LockReason.ACTIVATION_REQUIRED);
-        assertThat(StoreLock.reason(manual, true, true)).isEqualTo(LockReason.ACTIVATION_REQUIRED);
-        assertThat(StoreLock.reason(manual, true, false)).isEqualTo(LockReason.ACTIVATION_REQUIRED);
+        // PLAN-08g: the billing mode no longer decides; a MANUAL store is payable while billing works
+        assertThat(StoreLock.reason(manual, true, true)).isEqualTo(LockReason.PAYMENT_REQUIRED);
+        assertThat(StoreLock.reason(manual, true, false)).isEqualTo(LockReason.PAYMENTS_UNAVAILABLE);
+        assertThat(StoreLock.reason(manual, false, true)).isEqualTo(LockReason.ACTIVATION_REQUIRED);
+        assertThat(StoreLock.reason(manual, false, false)).isEqualTo(LockReason.ACTIVATION_REQUIRED);
+        assertThat(StoreLock.reason(awaiting, false, true)).as("billing off wins over verified keys").isEqualTo(LockReason.ACTIVATION_REQUIRED);
         assertThat(StoreLock.reason(active, true, false)).isNull();
         assertThat(StoreLock.reason(null, true, true)).isNull();
         assertThat(Arrays.stream(LockReason.values()).map(Enum::name).toList())
