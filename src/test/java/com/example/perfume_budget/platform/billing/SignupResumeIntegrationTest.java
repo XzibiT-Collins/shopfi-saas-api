@@ -408,6 +408,9 @@ class SignupResumeIntegrationTest extends AbstractCardIntegrationTest {
         assertGeneric400(resume(signupBody(s), "123456"), BAD_CODE);
         assertThat(tenants(s.email())).isEqualTo(1);
         assertThat(scalar("SELECT count(*) FROM master.tenants WHERE slug = ?", s.slug() + "-z")).isZero();
+        // AC3: still PENDING (the worker has not claimed it) but provisioning is queued: a valid code cannot abandon it
+        assertCode(abandon(s.email(), "otp", knownOtp(s.slug())), 409, "SIGNUP_PROVISIONING_STARTED");
+        assertThat(tenants(s.email())).isEqualTo(1);
     }
 
     // ------------------------------------------------------------------------------------------ AC4 TTL
