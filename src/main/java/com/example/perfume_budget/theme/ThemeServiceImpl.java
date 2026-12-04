@@ -68,8 +68,8 @@ public class ThemeServiceImpl implements ThemeService {
         ThemeSnapshot current = store.read();
         ObjectNode currentResolved = canonicalizer.resolveStored((ObjectNode) current.theme(), store.defaultDocument());
         ThemeCanonicalizer.Canonical canonical = canonicalizer.canonicalize(normalize(theme), currentResolved);
-        // PLAN-02: THEME_ADVANCED allowlist on the canonical form, before the service's own checks (plans.md 14.4)
-        planGate.check(canonical.document(), currentResolved);
+        // PLAN-09: any change (or any image upload) needs THEME_ADVANCED, on the canonical form, before the service's own checks
+        planGate.check(canonical.document(), currentResolved, !files.isEmpty());
         // Optimistic lock next, before validation and before any network call: a stale If-Match must not cost an
         // upload (uploads use new unique ids, but there is no reason to do the work). store.save re-checks atomically.
         if (expectedVersion != null && expectedVersion != current.version()) {

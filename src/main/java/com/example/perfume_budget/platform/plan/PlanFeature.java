@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
  */
 public enum PlanFeature {
     CUSTOM_DOMAIN(FeatureKind.BOOLEAN, "Custom domain", "Storefront"),
-    THEME_ADVANCED(FeatureKind.BOOLEAN, "Advanced theme customisation", "Storefront"),
+    THEME_ADVANCED(FeatureKind.BOOLEAN, "Theme customisation", "Storefront"),
     MAX_PRODUCTS(FeatureKind.LIMIT, "Products", "Catalog"),
     PRODUCT_FAMILIES(FeatureKind.BOOLEAN, "Product families and pack sizes", "Catalog"),
     WALK_IN_POS(FeatureKind.BOOLEAN, "Walk-in point of sale", "Orders"),
