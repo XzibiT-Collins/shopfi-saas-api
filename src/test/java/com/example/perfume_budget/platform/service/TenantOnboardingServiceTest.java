@@ -118,12 +118,19 @@ class TenantOnboardingServiceTest {
     }
 
     @Test
-    void signup_duplicateSlugOrEmail_is409Exception_andSendsNoOtp() {
+    void signup_duplicateSlugOrFinishedEmail_is409WithItsCode_andSendsNoOtp() {
+        // SIGNUP-RESUME-01: a taken slug is 409 SIGNUP_SLUG_TAKEN; an e-mail whose shop is past the code step is SIGNUP_EMAIL_REGISTERED
         when(tenants.existsBySlug("taken")).thenReturn(true);
-        assertThatThrownBy(() -> service.signup(signupReq("taken", "longenough1"))).isInstanceOf(DuplicateResourceException.class);
+        assertThatThrownBy(() -> service.signup(signupReq("taken", "longenough1")))
+                .isInstanceOfSatisfying(com.example.perfume_budget.exception.ApiCodeException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("SIGNUP_SLUG_TAKEN"));
         when(tenants.existsBySlug("fresh")).thenReturn(false);
-        when(tenants.existsByOwnerEmail("owner@example.com")).thenReturn(true);
-        assertThatThrownBy(() -> service.signup(signupReq("fresh", "longenough1"))).isInstanceOf(DuplicateResourceException.class);
+        Tenant active = Tenant.builder().id(9L).slug("other").status(TenantStatus.ACTIVE).ownerEmail("owner@example.com").build();
+        when(tenants.findIdByOwnerEmail("owner@example.com")).thenReturn(Optional.of(9L));
+        when(tenants.lockById(9L)).thenReturn(Optional.of(active));
+        assertThatThrownBy(() -> service.signup(signupReq("fresh", "longenough1")))
+                .isInstanceOfSatisfying(com.example.perfume_budget.exception.ApiCodeException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("SIGNUP_EMAIL_REGISTERED"));
         verifyNoInteractions(events);
     }
 

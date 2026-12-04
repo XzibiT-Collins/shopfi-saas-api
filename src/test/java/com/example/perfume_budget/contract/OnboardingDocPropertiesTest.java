@@ -71,6 +71,10 @@ class OnboardingDocPropertiesTest {
         allInts("older than (\\d+) h, `onboarding.pending-ttl-hours`", props.getPendingTtlHours(), "pending TTL (signup notes)");
         allInts("purged after (\\d+) h but only", props.getPendingTtlHours(), "pending TTL (state machine)");
         allInts("until the (\\d+) h purge", props.getPendingTtlHours(), "pending TTL (known gaps)");
+        // SIGNUP-RESUME-01 AC4: the never-verified TTL
+        allInts("older than (\\d+) min \\(`onboarding.unverified-pending-ttl-minutes`", props.getUnverifiedPendingTtlMinutes(), "unverified TTL (signup notes)");
+        allInts("on the same trigger after (\\d+) min", props.getUnverifiedPendingTtlMinutes(), "unverified TTL (state machine)");
+        allInts("signup frees itself after (\\d+) min", props.getUnverifiedPendingTtlMinutes(), "unverified TTL (frontend guidance)");
         allInts("`onboarding.resend-cooldown-seconds`, (\\d+)\\)", props.getResendCooldownSeconds(), "resend cooldown (resend)");
         allInts("its own (\\d+) s countdown", props.getResendCooldownSeconds(), "resend cooldown (resend UI)");
         allInts("Enforce a (\\d+) s countdown", props.getResendCooldownSeconds(), "resend cooldown (guidance)");

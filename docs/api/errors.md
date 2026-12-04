@@ -58,6 +58,17 @@ All are `ApiCodeException` bodies `{"description", "data": {"code", ...}}`.
 | 400 | `SIGNUP_PLAN_UNAVAILABLE` | | PLAN-08h: `POST /platform/onboarding/signup` named a `plan` the sign-up does not offer (unknown, inactive, not public and not the default sign-up plan, malformed or blank); one answer for every case, nothing is created ([onboarding.md](onboarding.md) section 3) |
 | 400 | `SIGNUP_INTERVAL_INVALID` | | PLAN-08h: the signup's `interval` is not `MONTHLY` or `ANNUAL` (case-insensitive); nothing is created |
 
+## Onboarding: resume and start over (SIGNUP-RESUME-01)
+
+`ApiCodeException` bodies of the public onboarding endpoints ([onboarding.md](onboarding.md) sections 3, 3c, 3d). The verify codes
+`OTP_LOCKED` (429) and `ONBOARDING_BUSY` (429) also answer `POST /resume`, and `OTP_LOCKED` answers `POST /abandon` with an `otp` proof.
+
+| Status | `data.code` | Extra `data` keys | When |
+|---|---|---|---|
+| 409 | `SIGNUP_EMAIL_REGISTERED` | | `POST /signup`: the e-mail belongs to a shop past the code and card steps (provisioning queued or running, active, failed, suspended). The UI offers log in / reset password. An e-mail with an UNFINISHED signup is not an error: `200` with `phase: "RESUME_REQUIRED"` |
+| 409 | `SIGNUP_SLUG_TAKEN` | | `POST /signup` or `POST /resume`: the slug belongs to another tenant. On `/resume` the code is correct, nothing changes and the code stays usable |
+| 409 | `SIGNUP_PROVISIONING_STARTED` | | `POST /abandon` with a valid proof for a signup whose provisioning started; nothing is deleted |
+
 402 is new in this API. Precedence on a tenant route: tenant resolution (400 / 404 / 423 suspended) -> 401 -> 403
 (including the service-level front-desk permission checks) -> 400 body parsing / bean validation (`@Valid` runs at
 argument binding) -> 402 plan gate -> the service's own business checks (which may also answer 400 / 409). Every 403
