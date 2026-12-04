@@ -46,9 +46,10 @@ public class PlanWriteRequest {
     @JsonDeserialize(using = StrictIntegerDeserializer.class)
     private Integer monthlyPricePesewas;
 
+    /** 0..99: a 100 % discount (annual price 0 on a paid plan) is blocked by owner decision 2026-12-04 (B1; also ck_plans_annual_discount, V64). */
     @NotNull
     @Min(0)
-    @Max(100)
+    @Max(99)
     @JsonDeserialize(using = StrictIntegerDeserializer.class)
     private Integer annualDiscountPercent;
 

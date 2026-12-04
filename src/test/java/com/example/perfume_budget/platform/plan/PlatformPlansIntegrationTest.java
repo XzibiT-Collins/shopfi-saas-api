@@ -22,6 +22,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -313,6 +314,7 @@ class PlatformPlansIntegrationTest extends AbstractPlansIntegrationTest {
         expect400(2, "monthlyPricePesewas", JSON.readTree("149.5"), null);   // fraction: never truncated
         expect400(2, "monthlyPricePesewas", JSON.readTree("\"39900\""), null); // text: not a JSON integer
         expect400(2, "monthlyPricePesewas", JSON.readTree("1E999999999"), null);
+        expect400(2, "annualDiscountPercent", 100, "annualDiscountPercent"); // B1: capped at 99
         expect400(2, "annualDiscountPercent", 101, "annualDiscountPercent");
         expect400(2, "annualDiscountPercent", -1, "annualDiscountPercent");
         expect400(2, "annualDiscountPercent", JSON.readTree("20.5"), null);
@@ -363,6 +365,65 @@ class PlatformPlansIntegrationTest extends AbstractPlansIntegrationTest {
                 assertThat(listed.get("annualPricePesewas").asLong()).isEqualTo(1_188_000_000L);
             }
         }
+    }
+
+    // ------------------------------------------------------------------------------------------ B1: discount capped at 99
+
+    private static final String DISCOUNT_100 = "must be less than or equal to 99";
+
+    /**
+     * B1 (owner decision 2026-12-04, "block 100% discount for now"): a 100 % annual discount is refused on EVERY write path
+     * (update, create, matrix) with the generic 400 field map, nothing is written; 99 is accepted on each of them and prices a
+     * paid plan above 0; and the database itself refuses 100 (ck_plans_annual_discount, V64), so no row can ever reach the
+     * read paths at 100.
+     */
+    @Test
+    void annualDiscount100_isRefusedOnEveryWritePath_99_isAccepted_andTheDatabaseRefuses100() throws Exception {
+        long before = auditRows();
+        long plansBefore = scalar("SELECT count(*) FROM master.plans");
+        MockHttpServletResponse update = asAdmin(put(PLANS + "/2"), planBody(2).put("annualDiscountPercent", 100).toString());
+        assertThat(update.getStatus()).as(update.getContentAsString()).isEqualTo(400);
+        assertThat(update.getContentAsString())
+                .isEqualTo("{\"description\":\"Validation failed\",\"data\":{\"annualDiscountPercent\":\"" + DISCOUNT_100 + "\"}}");
+        MockHttpServletResponse create = asAdmin(post(PLANS), createBody("FREE_YEAR").put("annualDiscountPercent", 100).toString());
+        assertThat(create.getStatus()).as(create.getContentAsString()).isEqualTo(400);
+        assertThat(create.getContentAsString())
+                .isEqualTo("{\"description\":\"Validation failed\",\"data\":{\"annualDiscountPercent\":\"" + DISCOUNT_100 + "\"}}");
+        MockHttpServletResponse viaMatrix = matrix(matrixItem(3, version(3), "[{\"featureKey\":\"ACCOUNTING\",\"enabled\":true}]", null),
+                matrixItem(2, version(2), null, planBody(2).put("annualDiscountPercent", 100).fieldsOnly()));
+        assertThat(viaMatrix.getStatus()).as(viaMatrix.getContentAsString()).isEqualTo(400);
+        assertThat(viaMatrix.getContentAsString()).isEqualTo(
+                "{\"description\":\"Validation failed\",\"data\":{\"plans[1].plan.annualDiscountPercent\":\"" + DISCOUNT_100 + "\"}}");
+        assertThat(version(2) + version(3)).as("nothing written by any refused request").isZero();
+        assertThat(auditRows()).isEqualTo(before);
+        assertThat(scalar("SELECT count(*) FROM master.plans")).isEqualTo(plansBefore);
+        assertThat(EventCapture.COMMITTED).isEmpty();
+
+        // 99 is the highest discount and is accepted on every path; a paid plan keeps an annual price above 0
+        MockHttpServletResponse put99 = asAdmin(put(PLANS + "/2"), planBody(2).put("annualDiscountPercent", 99).toString());
+        assertThat(put99.getStatus()).as(put99.getContentAsString()).isEqualTo(200);
+        JsonNode p = body(put99).get("data");
+        long monthly = p.get("monthlyPricePesewas").asLong();
+        assertThat(monthly).isPositive();
+        assertThat(p.get("annualDiscountPercent").asInt()).isEqualTo(99);
+        assertThat(p.get("annualPricePesewas").asLong()).isEqualTo(PlanPricing.derive(monthly, 99).annualPricePesewas()).isPositive();
+        assertThat(scalar("SELECT annual_discount_percent FROM master.plans WHERE id = 2")).isEqualTo(99);
+        MockHttpServletResponse create99 = asAdmin(post(PLANS), createBody("BIG_YEAR").put("annualDiscountPercent", 99).toString());
+        assertThat(create99.getStatus()).as(create99.getContentAsString()).isEqualTo(201);
+        assertThat(body(create99).get("data").get("annualDiscountPercent").asInt()).isEqualTo(99);
+        MockHttpServletResponse matrix99 = matrix(matrixItem(3, version(3), null, planBody(3).put("annualDiscountPercent", 99).fieldsOnly()));
+        assertThat(matrix99.getStatus()).as(matrix99.getContentAsString()).isEqualTo(200);
+        assertThat(scalar("SELECT annual_discount_percent FROM master.plans WHERE id = 3")).isEqualTo(99);
+
+        // the database refuses 100 on its own (a direct write, bypassing the API), and keeps 0..99
+        assertThatThrownBy(() -> exec("UPDATE master.plans SET annual_discount_percent = 100 WHERE id = 1"))
+                .hasStackTraceContaining("ck_plans_annual_discount");
+        assertThatThrownBy(() -> exec("UPDATE master.plans SET annual_discount_percent = -1 WHERE id = 1"))
+                .hasStackTraceContaining("ck_plans_annual_discount");
+        assertThat(exec("UPDATE master.plans SET annual_discount_percent = 0 WHERE id = 1")).isEqualTo(1);
+        assertThat(string("SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace "
+                + "WHERE n.nspname = 'master' AND c.conname = 'ck_plans_annual_discount'"))
+                .contains(">= 0").contains("<= 99");
     }
 
     // ------------------------------------------------------------------------------------------ rules (AC6)

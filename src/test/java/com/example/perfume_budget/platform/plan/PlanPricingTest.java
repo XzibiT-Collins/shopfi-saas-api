@@ -33,7 +33,8 @@ class PlanPricingTest {
             "14902, 23, 137694, 11475, 41130",      // per-month exactly .5: HALF_UP 11475 (HALF_EVEN would give 11474)
             "1, 50, 6, 1, 6",                       // smallest .5 case
             "14900, 0, 178800, 14900, 0",
-            "14900, 100, 0, 0, 178800",
+            "14900, 99, 1788, 149, 177012",         // the highest discount a plan can store (B1)
+            "14900, 100, 0, 0, 178800",             // the function only: no plan can store 100 (B1, V64)
             "0, 20, 0, 0, 0",
             "100000000, 0, 1200000000, 100000000, 0",          // bound: intermediate 120,000,000,000 overflows int
             "100000000, 1, 1188000000, 99000000, 12000000",
@@ -60,7 +61,7 @@ class PlanPricingTest {
             assertThat(d.annualMonthlyEquivalentPesewas()).as(m.group()).isEqualTo(Long.parseLong(m.group(4)));
             assertThat(d.annualSavingPesewas()).as(m.group()).isEqualTo(Long.parseLong(m.group(5)));
         }
-        assertThat(rows).as("rows of the 3.2 worked-values table").isEqualTo(16);
+        assertThat(rows).as("rows of the 3.2 worked-values table").isEqualTo(17);
     }
 
     @Test
