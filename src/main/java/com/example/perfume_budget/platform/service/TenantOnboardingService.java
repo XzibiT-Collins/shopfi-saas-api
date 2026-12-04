@@ -164,7 +164,7 @@ public class TenantOnboardingService {
                 : planService.signupPlanId(d.planCode()).orElseThrow(TenantOnboardingService::planUnavailable);
     }
 
-    private record SignupOutcome(OnboardingStatusResponse response, String otp, String signupToken) {
+    private record SignupOutcome(OnboardingStatusResponse response, String otp, boolean created) {
     }
 
     /**
@@ -198,7 +198,7 @@ public class TenantOnboardingService {
                     // AC1: only a fresh code (the resend rules); the stored details, the card token and verified_at stay as they are
                     String code = issueResumeCode(su, now);
                     return new SignupOutcome(new OnboardingStatusResponse(d.slug(), TenantStatus.PENDING.name(), null, null,
-                            PHASE_RESUME_REQUIRED, null, null, null, null), code, null);
+                            PHASE_RESUME_REQUIRED, null, null, null, null), code, false);
                 }
                 if (tenantRepository.existsBySlug(d.slug())) {
                     throw slugTaken();
@@ -220,7 +220,7 @@ public class TenantOnboardingService {
                         .signupTokenHash(sha256Hex(signupToken))
                         .failedAttempts(0).resendCount(0).lastOtpSentAt(now).createdAt(now).build());
                 return new SignupOutcome(new OnboardingStatusResponse(d.slug(), TenantStatus.PENDING.name(), null, null)
-                        .withSignupToken(signupToken), otp, signupToken);
+                        .withSignupToken(signupToken), otp, true);
             });
         } catch (DataIntegrityViolationException race) {
             // a concurrent signup took the slug or the e-mail between the checks and the insert
@@ -230,7 +230,7 @@ public class TenantOnboardingService {
             // After commit. Existing email path: UserRegistrationEvent -> OTPEmailSendHandler (@Async) -> EmailService.
             eventPublisher.publishEvent(new UserRegistrationEvent(email, out.otp()));
         }
-        log.info("Onboarding signup {} for slug {}", out.signupToken() != null ? "accepted" : "found an unfinished signup", d.slug());
+        log.info("Onboarding signup {} for slug {}", out.created() ? "accepted" : "found an unfinished signup", d.slug());
         return out.response();
     }
 
