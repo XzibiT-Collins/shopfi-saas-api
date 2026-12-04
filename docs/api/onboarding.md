@@ -4,6 +4,8 @@ Status: **v1, documents the behaviour of PROV-02 / PROV-02b as merged on `featur
 
 **PLAN-03 (2026-11-27, contract for PLAN-01/PLAN-02):** signup no longer records a plan. The `plan` field is deprecated and ignored (section 3); every new tenant gets the default sign-up plan with a trial (owner decision O1, [plans.md](plans.md) section 15), and the public plan list for the wizard and the pricing page is `GET /api/v1/platform/onboarding/plans` (section 3a, full contract in [plans.md](plans.md) section 12). Implemented by PLAN-01: `TenantSignupRequest` has no plan, status or trial field, a client `plan` of any value or type is ignored (201), and `GET /plans` is live. Clients should stop sending `plan` (PLAN-05 AC8).
 
+**PLAN-08h (2026-12-04, owner request, reverses O1):** the member chooses the plan and the billing interval at signup. `POST /signup` takes an optional `plan` code and `interval` (section 3), validated against the plans the sign-up offers; without them the default sign-up plan, monthly, as before.
+
 | Artifact | Path |
 |---|---|
 | This document | `backend/docs/api/onboarding.md` |
@@ -45,7 +47,8 @@ Request (`TenantSignupRequest`):
 | `ownerEmail` | string, required | Valid e-mail, <= 255. Lowercased and trimmed; matching is case-insensitive |
 | `ownerFullName` | string, required | 1..255, no control characters, not blank after trim |
 | `password` | string, required | Section 9 |
-| `plan` | any, optional, **deprecated** | **Ignored** (PLAN-03, owner O1): any value of any type is accepted and never selects a plan, never a 400. There is no plan choice at signup; every new tenant gets the plan marked `isDefaultForSignup`, status `TRIALING`, trial from provisioning completion ([plans.md](plans.md) section 15). Do not send it. |
+| `plan` | string, optional | PLAN-08h (owner 2026-12-04, reverses O1): the code of the plan the member chose (`^[A-Za-z][A-Za-z0-9_]{1,31}$`, matched case-insensitively against the plan `code`, so `growth` selects `GROWTH`). It must be a plan the sign-up offers: `active` **and** `isPublic` (the plans of `GET /plans`, section 3a), or the `isDefaultForSignup` plan (which may be unlisted, plans.md section 7). Anything else (unknown, inactive, not public, malformed, blank) is `400 SIGNUP_PLAN_UNAVAILABLE` (one answer for every case, so the endpoint never says whether a hidden plan exists); the server never falls back to another plan. **Absent or `null`: the default sign-up plan** (old clients keep working). Price, trial days, the annual price and every amount later charged come from the server catalog only, never from the request |
+| `interval` | string, optional | PLAN-08h: `MONTHLY` or `ANNUAL` (case-insensitive). Absent or `null`: `MONTHLY`. Anything else: `400 SIGNUP_INTERVAL_INVALID`. The card step, the trial's first charge, the first payment of a store without a trial and the locked price all use the chosen interval; the annual price is the plan's `annualPricePesewas` (monthly x 12 less the plan's `annualDiscountPercent`, plans.md section 3.2) |
 
 <!-- example: signup-request valid TenantSignupRequest -->
 ```json
@@ -55,6 +58,19 @@ Request (`TenantSignupRequest`):
   "ownerEmail": "owner@acme-store.example",
   "ownerFullName": "Ada Owner",
   "password": "Correct-Horse-9"
+}
+```
+
+<!-- example: signup-request-plan valid TenantSignupRequest -->
+```json
+{
+  "slug": "charlie-crafts",
+  "displayName": "Charlie Crafts",
+  "ownerEmail": "owner@charlie-crafts.example",
+  "ownerFullName": "Cara Owner",
+  "password": "Correct-Horse-9",
+  "plan": "GROWTH",
+  "interval": "ANNUAL"
 }
 ```
 
@@ -84,7 +100,9 @@ Failures:
 | HTTP | When | `description` (data) |
 |---|---|---|
 | 400 | A field is missing, blank, too long, malformed e-mail, control characters | `Validation failed`, `data` = `{ "<field>": "<message>" }` |
-| 400 | Body is not JSON, empty, or a field of the wrong type (a `plan` of any value never counts, see the `plan` row) | `Request body is missing or malformed.` |
+| 400 | Body is not JSON, empty, or a field of the wrong type (for example `plan` or `interval` sent as an object or an array) | `Request body is missing or malformed.` |
+| 400 | `plan` is not a plan the sign-up offers (unknown, inactive, not public and not the default, malformed, blank) | `This plan is not available for sign-up. Choose one of the plans on the pricing page.`, `data` = `{ "code": "SIGNUP_PLAN_UNAVAILABLE" }` |
+| 400 | `interval` is not `MONTHLY` or `ANNUAL` | `Choose monthly or annual billing.`, `data` = `{ "code": "SIGNUP_INTERVAL_INVALID" }` |
 | 400 | Slug shorter than 3 or longer than 40 characters (bean validation, API-01 AC3: the OpenAPI schema says 3-40) | `Validation failed`, `data` = `{ "slug": "<message>" }` |
 | 400 | Slug characters or reserved name | `slug may contain only lowercase letters, digits and single hyphens between them`, `slug is reserved` |
 | 400 | Password under 8 or over 72 characters (bean validation, API-01 AC3) | `Validation failed`, `data` = `{ "password": "<message>" }` |
@@ -115,6 +133,22 @@ Notes: a stale PENDING signup (default older than 24 h, `onboarding.pending-ttl-
 {
   "description": "slug is reserved",
   "data": null
+}
+```
+
+<!-- example: signup-plan-unavailable-error response ErrorEnvelope 400 -->
+```json
+{
+  "description": "This plan is not available for sign-up. Choose one of the plans on the pricing page.",
+  "data": { "code": "SIGNUP_PLAN_UNAVAILABLE" }
+}
+```
+
+<!-- example: signup-interval-invalid-error response ErrorEnvelope 400 -->
+```json
+{
+  "description": "Choose monthly or annual billing.",
+  "data": { "code": "SIGNUP_INTERVAL_INVALID" }
 }
 ```
 
@@ -163,16 +197,28 @@ Rejected request examples (the contract test posts each and expects the stated s
 { "slug": "no-password", "displayName": "No Password", "ownerEmail": "o@nopass.example", "ownerFullName": "Nop" }
 ```
 
-A client-sent plan is ignored (replaces the former `signup-unknown-plan` 400 example). The tenant still gets the default sign-up plan; `OnboardingContractTest` (PLAN-01) posts this body and asserts `201`, the default plan, `TRIALING` and no trial end before provisioning:
+PLAN-08h: a plan the sign-up does not offer, or a bad interval, is refused (this replaces the PLAN-01 `signup-plan-ignored` example, under which any `plan` was ignored). `OnboardingContractTest` posts each body and asserts the status, the code and that no tenant was created:
 
-<!-- example: signup-plan-ignored valid TenantSignupRequest -->
+<!-- example: signup-plan-unknown invalid TenantSignupRequest 400 -->
 ```json
-{ "slug": "gold-plan", "displayName": "Gold", "ownerEmail": "o@gold.example", "ownerFullName": "Gil", "password": "Correct-Horse-9", "plan": "SCALE" }
+{ "slug": "gold-plan", "displayName": "Gold", "ownerEmail": "o@gold.example", "ownerFullName": "Gil", "password": "Correct-Horse-9", "plan": "PLATINUM" }
 ```
+
+<!-- example: signup-plan-malformed invalid TenantSignupRequest 400 -->
+```json
+{ "slug": "odd-plan", "displayName": "Odd", "ownerEmail": "o@odd.example", "ownerFullName": "Oda", "password": "Correct-Horse-9", "plan": "GROWTH-PLUS" }
+```
+
+<!-- example: signup-interval-weekly invalid TenantSignupRequest 400 -->
+```json
+{ "slug": "weekly-plan", "displayName": "Weekly", "ownerEmail": "o@weekly.example", "ownerFullName": "Wes", "password": "Correct-Horse-9", "plan": "GROWTH", "interval": "WEEKLY" }
+```
+
+**What the chosen plan and interval decide (PLAN-08h AC3/AC4).** The tenant is created on the chosen plan (`planId`), `TRIALING` with no trial end until provisioning, and the chosen interval is stored with the signup. Everything that used to read "the default sign-up plan" now reads the signup's plan and interval: whether the card step applies (billing.md 5.1: a free plan without a trial never has one), the card step's `cardSetup` (plan, `interval`, trial days, `firstChargePesewas` = the chosen interval's price), the `oneTrialPerCard` rule (5.7), the subscription created at provisioning (a trial: E1 at the interval's price, first charge at the trial end for one interval; no trial: E21 `AWAITING_PAYMENT` at the interval's price, 7.13; a free plan without a trial: open at once, PLAN-08d) and the console's Approve of a signup whose card step was not finished. A platform admin who changes the plan of a signup before it is provisioned (plans.md section 11) keeps the chosen interval. The response of `POST /signup` is unchanged (`201`, `{slug, status}`); nothing about the plan or price is echoed.
 
 ## 3a. `GET /plans` (PLAN-03 contract, implemented by PLAN-01)
 
-Public, like the rest of this base path: no cookie, no tenant, onboarding CORS zone (section 11). Rate limited per IP (`plans-ip`, section 7); served from a short in-process cache (at most 60 s stale). Returns the plans that are public and active, in display order, with their entitlements, prices (integer pesewas, with the derived annual fields) and card texts, plus the feature catalog; `Cache-Control: public, max-age=60`. The wizard uses it only to show "You start on <default plan name> with an N-day free trial" (hidden when the call fails or the default plan is not public); it sends nothing about a plan back. Shape, rules and the example `public-plans`: [plans.md](plans.md) section 12. (Its examples live in plans.md, not here: every response example in this file is exercised by `OnboardingContractTest`.)
+Public, like the rest of this base path: no cookie, no tenant, onboarding CORS zone (section 11). Rate limited per IP (`plans-ip`, section 7); served from a short in-process cache (at most 60 s stale). Returns the plans that are public and active, in display order, with their entitlements, prices (integer pesewas, with the derived annual fields) and card texts, plus the feature catalog; `Cache-Control: public, max-age=60`. PLAN-08h: the sign-up page shows these plans as its plan picker (default plan pre-selected, or the plan of `/signup?plan=<code>&interval=<monthly|annual>` when it is in the list) and sends the chosen `code` and `interval` in `POST /signup` (section 3); when the call fails the wizard may still sign up without a `plan` (the default plan). Prices and trial days shown here are display only: the server applies its own catalog at signup and at every charge. Shape, rules and the example `public-plans`: [plans.md](plans.md) section 12. (Its examples live in plans.md, not here: every response example in this file is exercised by `OnboardingContractTest`.)
 
 ## 3b. Card step before the trial (BILL-00 contract, implemented by BILL-02)
 

@@ -43,7 +43,8 @@
         "ownerEmail": { "$ref": "#/$defs/Email" },
         "ownerFullName": { "$ref": "#/$defs/NoControlChars" },
         "password": { "type": "string", "minLength": 8, "maxLength": 72, "description": "Trimmed by the server. At least 8 characters; at most 72 UTF-8 bytes (BCrypt limit, so 72 is only exact for ASCII). Bean validation enforces 8..72 characters (field-map 400); over-72-byte multi-byte values are rejected by the service with 400." },
-        "plan": { "description": "Deprecated (PLAN-03, owner O1): ignored by the server, any value of any type, never selects a plan and never causes a 400. Every new tenant gets the default sign-up plan. Clients should not send it. Interim until PLAN-01 merges: the server still rejects values other than FREE, STARTER, PRO with 400." }
+        "plan": { "type": ["string", "null"], "pattern": "^[A-Za-z][A-Za-z0-9_]{1,31}$", "description": "PLAN-08h (reverses owner O1): optional code of the chosen plan, matched case-insensitively. It must be an active public plan or the default sign-up plan, else 400 SIGNUP_PLAN_UNAVAILABLE (also for a malformed or blank value). Absent or null: the default sign-up plan. The server never takes a price or trial from the request." },
+        "interval": { "type": ["string", "null"], "pattern": "^([Mm][Oo][Nn][Tt][Hh][Ll][Yy]|[Aa][Nn][Nn][Uu][Aa][Ll])$", "description": "PLAN-08h: MONTHLY or ANNUAL, case-insensitive. Absent or null: MONTHLY. Any other value: 400 SIGNUP_INTERVAL_INVALID." }
       }
     },
     "TenantVerifyRequest": {
@@ -100,9 +101,10 @@
           "description": "BILL-00: what the card step displays (billing.md section 5.2). Same shape as CardSetup in billing.schema.json.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["plan", "trialEligible", "trialDays", "trialEndsAtEstimate", "firstChargePesewas", "firstPaymentRequired", "verificationAmountPesewas", "currency"],
+          "required": ["plan", "interval", "trialEligible", "trialDays", "trialEndsAtEstimate", "firstChargePesewas", "firstPaymentRequired", "verificationAmountPesewas", "currency"],
           "properties": {
             "plan": { "type": "object", "additionalProperties": false, "required": ["code", "name"], "properties": { "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,31}$" }, "name": { "type": "string" } } },
+            "interval": { "enum": ["MONTHLY", "ANNUAL"], "description": "PLAN-08h: the interval chosen at signup; firstChargePesewas is the plan's price for it" },
             "trialEligible": { "type": "boolean" },
             "trialDays": { "type": "integer", "minimum": 0 },
             "trialEndsAtEstimate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$" },

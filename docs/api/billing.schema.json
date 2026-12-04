@@ -2177,6 +2177,7 @@
       "additionalProperties": false,
       "required": [
         "plan",
+        "interval",
         "trialEligible",
         "trialDays",
         "trialEndsAtEstimate",
@@ -2201,6 +2202,13 @@
               "type": "string"
             }
           }
+        },
+        "interval": {
+          "description": "PLAN-08h: the billing interval chosen at signup (MONTHLY when none was sent); firstChargePesewas is the plan's price for it (the annual price derived as in plans.md 3.2).",
+          "enum": [
+            "MONTHLY",
+            "ANNUAL"
+          ]
         },
         "trialEligible": {
           "type": "boolean"

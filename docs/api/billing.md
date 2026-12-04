@@ -170,9 +170,9 @@ An event whose source state is not listed is an `IllegalBillingTransitionExcepti
 | E16 | `COMPLIMENTARY_GRANTED` | admin | any live or ended state (flag set or not), and `AWAITING_PAYMENT` (PLAN-07a) | `ACTIVE`, `complimentary = true`, `cancelAtPeriodEnd = false`, pending change, grace and `manualRestriction` cleared | `NONE` | `FULL` |
 | E17 | `COMPLIMENTARY_ENDED` | admin or job at `until` | `ACTIVE` with `complimentary` | with a card: `ACTIVE`, due at once (a renewal charge at the end instant, anchor = end instant); without a card: `PAST_DUE` with reason `NO_CARD` | `CURRENT` then per the charge; `FAILED` for `NO_CARD` | `FULL`; `GRACE` for `NO_CARD` |
 | E18 | `TRIAL_EXTENDED` | admin `EXTEND_TRIAL` | `TRIALING` | `TRIALING` | unchanged | unchanged |
-| E19 | `CARD_ATTACHED` | member card verify while `billingMode = MANUAL` | `TRIALING`, `ACTIVE` | unchanged, `billingMode = PAYSTACK` | `NONE` -> `CURRENT` | unchanged |
+| E19 | `CARD_ATTACHED` | member card verify while `billingMode = MANUAL`; PLAN-08g: also the member's `first-payment` of a `MANUAL` store awaiting its first payment (7.13.3), just before E22 | `TRIALING`, `ACTIVE`; PLAN-08g: `AWAITING_PAYMENT` (`MANUAL`, payment `NONE`) | unchanged, `billingMode = PAYSTACK` (PLAN-08g: in the active environment, plan, interval and locked price kept) | `NONE` -> `CURRENT` (PLAN-08g: `AWAITING_PAYMENT` stays `NONE`) | unchanged (`LOCKED` stays `LOCKED`) |
 | E20 | `TRIAL_NO_CARD_REACHED` | job at `trialEndsAt` for a `MANUAL` tenant without a card (O4) | `TRIALING` (`MANUAL`) | `PAST_DUE`, reason `NO_CARD` | `FAILED` | `GRACE` |
-| E21 | `AWAITING_PAYMENT_STARTED` | PLAN-07a: provisioning complete with a card, no trial (plan `trialDays` 0 or trial withheld, 5.7); PLAN-08c: also provisioning WITHOUT the card step when the plan has `trialDays` 0 and a price above 0 (7.13.1) | none | `AWAITING_PAYMENT` (plan, interval `MONTHLY`, locked price, `billingMode = PAYSTACK` with the card step, `MANUAL` without it, no period, no `nextBillingAt`) | `NONE` | `LOCKED` |
+| E21 | `AWAITING_PAYMENT_STARTED` | PLAN-07a: provisioning complete with a card, no trial (plan `trialDays` 0 or trial withheld, 5.7); PLAN-08c: also provisioning WITHOUT the card step when the plan has `trialDays` 0 and a price above 0 (7.13.1) | none | `AWAITING_PAYMENT` (plan, interval chosen at signup (PLAN-08h; `MONTHLY` by default), locked price, `billingMode = PAYSTACK` with the card step, `MANUAL` without it, no period, no `nextBillingAt`) | `NONE` | `LOCKED` |
 | E22 | `FIRST_PAYMENT_STARTED` | PLAN-07a: member `first-payment` about to send the charge | `AWAITING_PAYMENT` (`paymentStatus` not `PENDING`, `billingMode = PAYSTACK`) | `AWAITING_PAYMENT` | `PENDING` | `LOCKED` |
 | E23 | `FIRST_PAYMENT_FAILED` | verified decline of the first charge (member call, webhook, reconciliation) | `AWAITING_PAYMENT` (`PENDING`) | `AWAITING_PAYMENT` (no grace, no retry schedule) | `FAILED` | `LOCKED` |
 | E24 | `FIRST_PAYMENT_SUCCEEDED` | verified success of the first (`sb`) charge; also at once at provisioning for a plan priced 0 | `AWAITING_PAYMENT` | `ACTIVE`; period `[paidAt, paidAt + interval)`, new anchor, `nextBillingAt` = period end | `CURRENT` | `FULL` (unless E15 applies: an admin restriction kept by `PAID_PLAN_ASSIGNED`, PLAN-08f) |
@@ -1841,7 +1841,7 @@ The decision is taken at `POST /verify` (the moment the OTP is accepted) and sto
 
 `card step = billingEnabled AND cardRequiredAtSignup AND active environment credentials VERIFIED AND NOT (the signup's plan has trialDays 0 AND monthlyPricePesewas 0)`
 
-PLAN-08d (owner decision 2026-12-02): a FREE plan without a trial has nothing to pay, so it never has a card step (no card, no verification hold, no payment wording); the store opens `ACTIVE` at provisioning (7.13.1). The public plans flag `cardRequired` (plans.md 12) follows the same rule for the default sign-up plan. A free plan WITH a trial keeps the card step.
+PLAN-08d (owner decision 2026-12-02): a FREE plan without a trial has nothing to pay, so it never has a card step (no card, no verification hold, no payment wording); the store opens `ACTIVE` at provisioning (7.13.1). The public plans flag `cardRequired` (plans.md 12) follows the same rule for the default sign-up plan. A free plan WITH a trial keeps the card step. PLAN-08h (owner 2026-12-04): "the signup's plan" is the plan the member chose at signup (`plan`, [onboarding.md](onboarding.md) section 3), the default sign-up plan only when none was sent; everything in this section (the card step, `cardSetup`, 5.5, 5.7) applies to that plan and to the chosen `interval` exactly as it did to the default plan.
 
 - **Applies**: the verify response is `202` with `status: PROVISIONING`, `phase: AWAITING_CARD`, `cardRequired: true`, a single-use `cardSetupToken` and a `cardSetup` object. Provisioning is NOT queued yet.
 - **Does not apply** (billing off, card not required, credentials not verified): signup behaves exactly as today, except that a plan with `trialDays` 0 and a price above 0 creates the store locked, awaiting activation (PLAN-08c, 7.13.1), and a free plan with `trialDays` 0 opens `ACTIVE` with full access (PLAN-08d, 7.13.1). The new keys (`phase`, `cardRequired`, `cardSetupToken`, `cardSetupExpiresAt`, `cardSetup`) are **absent** (not `null`, not `false`); parsers treat absent as "no card step" (`cardRequired` absent is equivalent to `false`). The board text said `cardRequired = false`; omitting is chosen so that every existing onboarding example stays valid (section 20.3).
@@ -1854,7 +1854,7 @@ PLAN-08d (owner decision 2026-12-02): a FREE plan without a trial has nothing to
 | `cardRequired` | boolean | same | `true` only in `AWAITING_CARD` (a card still has to be added); `false` afterwards |
 | `cardSetupToken` | string | **verify response only**, only while `phase = AWAITING_CARD` | random (>= 32 characters of `A-Za-z0-9_-`), shown once, stored hashed, single use for a successful authorization, expires in <= 30 minutes, bound to the signup's tenant id. **Never returned by `/status`** (that endpoint is unauthenticated and polled by slug; returning the token there would hand it to anyone who knows a slug) |
 | `cardSetupExpiresAt` | timestamp | with the token | expiry of the token |
-| `cardSetup` | object | with the token | everything the card step displays, from the server only: `plan {code,name}` (the default sign-up plan), `trialEligible` (false when the owner e-mail already had a trial in this environment, 5.7), `trialDays` (0 when not eligible), `trialEndsAtEstimate` (now + `trialDays`; the real value is set when provisioning completes, a few seconds later, so the UI says "on or about"), `firstChargePesewas` (the plan's monthly price: the first charge, automatic at trial end; with no trial it is the amount the member pays to open the store, 7.13), `verificationAmountPesewas` (the hold, refunded at once, O1), `currency`, `firstPaymentRequired` (PLAN-07a: `true` when `trialDays` is 0 and the plan is not free (price 0 opens at once, 5.5 item 3), because the plan has no trial or the trial is withheld: the store is created locked and opens once the member pays, 7.13; the card step copy says so) |
+| `cardSetup` | object | with the token | everything the card step displays, from the server only: `plan {code,name}` (the signup's plan: the one chosen at signup, else the default sign-up plan, PLAN-08h), `interval` (PLAN-08h: `MONTHLY` or `ANNUAL`, the interval chosen at signup, `MONTHLY` when none was sent), `trialEligible` (false when the owner e-mail already had a trial in this environment, 5.7), `trialDays` (0 when not eligible), `trialEndsAtEstimate` (now + `trialDays`; the real value is set when provisioning completes, a few seconds later, so the UI says "on or about"), `firstChargePesewas` (the plan's price for the chosen `interval`: the monthly price, or for `ANNUAL` the plan's `annualPricePesewas` derived as in [plans.md](plans.md) section 3.2; the first charge, automatic at trial end; with no trial it is the amount the member pays to open the store, 7.13), `verificationAmountPesewas` (the hold, refunded at once, O1), `currency`, `firstPaymentRequired` (PLAN-07a: `true` when `trialDays` is 0 and the plan is not free (price 0 opens at once, 5.5 item 3), because the plan has no trial or the trial is withheld: the store is created locked and opens once the member pays, 7.13; the card step copy says so) |
 
 <!-- example: verify-accepted-card-required response OnboardingCardEnvelope 202 -->
 ```json
@@ -1872,6 +1872,7 @@ PLAN-08d (owner decision 2026-12-02): a FREE plan without a trial has nothing to
         "code": "STARTER",
         "name": "Starter"
       },
+      "interval": "MONTHLY",
       "trialEligible": true,
       "trialDays": 14,
       "trialEndsAtEstimate": "2026-12-11T09:30:00Z",
@@ -1902,6 +1903,7 @@ A repeat owner (`oneTrialPerCard`, 5.7), or a default plan with `trialDays` 0 (t
         "code": "STARTER",
         "name": "Starter"
       },
+      "interval": "MONTHLY",
       "trialEligible": false,
       "trialDays": 0,
       "trialEndsAtEstimate": "2026-11-27T09:26:00Z",
@@ -2111,8 +2113,8 @@ Failures (the token survives failed attempts, not a success; at most 5 failed at
 ### 5.5 After the card is on file
 
 1. Provisioning runs as today (PENDING -> PROVISIONING -> ACTIVE). Provisioning failure leaves no subscription row and keeps the card (BILL-02 AC4).
-2. In the SAME transaction as the tenant becoming `ACTIVE`, the subscription row is created: with a trial, event E1 (`TRIALING`, payment `CURRENT`, access `FULL`, `billingMode PAYSTACK`, `environment` = the active one, `next_billing_at = trial_ends_at`, locked price = the default plan's monthly price at that moment, interval `MONTHLY`, anchor = `trial_ends_at`).
-3. `trialDays` of the default plan (>= 0, [plans.md](plans.md) section 7) sets `trial_ends_at` once. **No trial (PLAN-07a):** when the plan has `trialDays = 0` or the trial is withheld (5.7), no trial starts and no trial mark is written: the row is created by E21 in `AWAITING_PAYMENT` / payment `NONE` / access `LOCKED` (plan, interval `MONTHLY`, locked price = the plan's monthly price, `billingMode PAYSTACK`, `environment` = the active one, no `trial_ends_at`, no period, no `next_billing_at`), and the `FIRST_PAYMENT_REQUIRED` e-mail is queued (16.2). Nothing is charged automatically; the member pays from the locked admin (7.13). A plan priced 0 has nothing to pay: E21 is followed at once by E24 (`ACTIVE`, period `[now, now + 1 month)`), no e-mail; since PLAN-08d this happens only when a free plan's trial is withheld (5.7: the free plan with a trial keeps today's behaviour), because a free plan without a trial has no card step (5.1) and opens as in 7.13.1. There is no zero-length `TRIALING` any more (rows created before PLAN-07a: 7.13.6).
+2. In the SAME transaction as the tenant becoming `ACTIVE`, the subscription row is created: with a trial, event E1 (`TRIALING`, payment `CURRENT`, access `FULL`, `billingMode PAYSTACK`, `environment` = the active one, `next_billing_at = trial_ends_at`, locked price = the signup's plan's price for the chosen interval at that moment, interval = the chosen one (`MONTHLY` when none was sent, PLAN-08h), anchor = `trial_ends_at`; the first charge at the trial end is that price and buys one interval).
+3. `trialDays` of the signup's plan (>= 0, [plans.md](plans.md) section 7) sets `trial_ends_at` once. **No trial (PLAN-07a):** when the plan has `trialDays = 0` or the trial is withheld (5.7), no trial starts and no trial mark is written: the row is created by E21 in `AWAITING_PAYMENT` / payment `NONE` / access `LOCKED` (plan, the chosen interval, locked price = the plan's price for that interval, `billingMode PAYSTACK`, `environment` = the active one, no `trial_ends_at`, no period, no `next_billing_at`), and the `FIRST_PAYMENT_REQUIRED` e-mail is queued (16.2). Nothing is charged automatically; the member pays from the locked admin (7.13). A plan priced 0 has nothing to pay: E21 is followed at once by E24 (`ACTIVE`, period `[now, now + 1 interval)`), no e-mail; since PLAN-08d this happens only when a free plan's trial is withheld (5.7: the free plan with a trial keeps today's behaviour), because a free plan without a trial has no card step (5.1) and opens as in 7.13.1. There is no zero-length `TRIALING` any more (rows created before PLAN-07a: 7.13.6).
 4. With a trial, the first charge happens automatically at `trial_ends_at` (section 7.2).
 5. A signup abandoned at the card step is a PENDING tenant that follows the existing stale-signup purge ([onboarding.md](onboarding.md) section 6); the stored token and card setup rows die with it. No money was moved except a possible verification hold that was refunded or is listed for refund.
 6. `POST /resend` and `POST /verify` on a signup that is `AWAITING_CARD`: allowed (a fresh OTP gives a fresh token and invalidates the old one; this is how a user who lost the token or whose token expired restarts). The OTP rules, lockouts and resend limits of onboarding.md are unchanged.
@@ -3491,11 +3493,11 @@ A plan is not forced to include a free trial: `trialDays` 0 is valid on every pl
 
 #### 7.13.1 When and what
 
-- **Causes** (both follow the same flow, owner choice 2): the default plan has `trialDays` 0 (`reason` `NO_TRIAL_ON_PLAN`), or `oneTrialPerCard` withheld the trial (5.7, `reason` `TRIAL_ALREADY_USED`).
-- **Signup is unchanged up to provisioning** (owner choice 1, "store created, locked"): the card step still runs (the card is verified and the hold refunded, 5.4), the store is provisioned, and in the same transaction as the tenant becoming `ACTIVE` the subscription is created by E21: `AWAITING_PAYMENT`, payment `NONE`, access `LOCKED`, the plan, interval `MONTHLY`, the locked price (the plan's monthly price), `billingMode PAYSTACK`, the active environment, no trial, no period, no `nextBillingAt`. No trial mark is written (no trial started). The `FIRST_PAYMENT_REQUIRED` e-mail is queued (16.2).
+- **Causes** (both follow the same flow, owner choice 2): the signup's plan (PLAN-08h: the chosen one) has `trialDays` 0 (`reason` `NO_TRIAL_ON_PLAN`), or `oneTrialPerCard` withheld the trial (5.7, `reason` `TRIAL_ALREADY_USED`).
+- **Signup is unchanged up to provisioning** (owner choice 1, "store created, locked"): the card step still runs (the card is verified and the hold refunded, 5.4), the store is provisioned, and in the same transaction as the tenant becoming `ACTIVE` the subscription is created by E21: `AWAITING_PAYMENT`, payment `NONE`, access `LOCKED`, the plan, the interval chosen at signup (`MONTHLY` when none was sent, PLAN-08h), the locked price (the plan's price for that interval), `billingMode PAYSTACK`, the active environment, no trial, no period, no `nextBillingAt`. No trial mark is written (no trial started). The `FIRST_PAYMENT_REQUIRED` e-mail is queued (16.2).
 - **Nothing is ever charged automatically.** No job selects the row (the trial-end, renewal, retry, grace, reminder and term jobs select other lifecycles and a billing date it does not have). The member clicks Pay (7.13.3).
 - **A FREE plan (price 0) without a trial (PLAN-08d, owner decision 2026-12-02)** has nothing to pay and opens with FULL access at signup in every billing mode: there is no card step (5.1), and in the same transaction as the tenant becoming `ACTIVE` the subscription is created `ACTIVE` / payment `NONE` / access `FULL`, `billingMode MANUAL`, not complimentary, locked price 0 (PLAN-08f review Q-1), with no trial (`trialEndsAt` null), no period and no `nextBillingAt` (the console timeline shows the bridge activation `BRIDGE_ACTIVATED` by `SYSTEM`, audit action `SUBSCRIPTION_CREATED`). It is never locked or read-only, never charged, no e-mail is queued (no `FIRST_PAYMENT_REQUIRED`), and neither the trial-end job (`TRIALING` only) nor the renewal job (`PAYSTACK` with a period end) ever selects it. A reprovision leaves it as it is (no trial clock). The member moves to a paid plan with `POST /subscribe` (7.5), as any `MANUAL` `ACTIVE` store; a platform admin who moves it onto a paid plan locks it until its first payment (PLAN-08f, 7.13.7). The same free store is created when the card step was completed on a paid plan and the platform admin then moved the signup onto a free plan without a trial before provisioning (PLAN-08e L1): the card stays on file, but the row is `MANUAL` with no period and no billing date, never a `PAYSTACK` row a renewal would select. A free plan WITH a trial keeps today's behaviour (E1 with the card step, the pre-billing trial without it; withheld trial: E21 then E24 at once, 5.5 item 3); paid plans are unchanged.
-- **Without the card step (PLAN-08c, owner decision 2026-12-02: an unpaid store is ALWAYS locked).** When billing is off, or the card step does not apply (5.1: `cardRequiredAtSignup` off, keys not `VERIFIED`, a store created by the platform admin), and the plan has `trialDays` 0 and a price above 0, the store is NOT the read-only manual store of the pre-billing rule (plans.md 13): in the same transaction as the tenant becoming `ACTIVE`, E21 creates it `AWAITING_PAYMENT` / `NONE` / `LOCKED` with `billingMode` `MANUAL`, no environment, the locked price, no trial and no billing date. Nothing is ever charged and no e-mail is queued; its `lockReason` is `ACTIVATION_REQUIRED` and only the platform admin opens it (`ACTIVATE` or `GRANT_COMPLIMENTARY`, 7.13.5). A plan with a trial keeps the pre-billing trial rule; a free plan without a trial opens `ACTIVE` (previous item, PLAN-08d). Invariant 7 allows such a `MANUAL` row only with payment `NONE` (V61).
+- **Without the card step (PLAN-08c, owner decision 2026-12-02: an unpaid store is ALWAYS locked).** When billing is off, or the card step does not apply (5.1: `cardRequiredAtSignup` off, keys not `VERIFIED`, a store created by the platform admin), and the plan has `trialDays` 0 and a price above 0, the store is NOT the read-only manual store of the pre-billing rule (plans.md 13): in the same transaction as the tenant becoming `ACTIVE`, E21 creates it `AWAITING_PAYMENT` / `NONE` / `LOCKED` with `billingMode` `MANUAL`, no environment, the locked price, no trial and no billing date. Nothing is ever charged automatically. While billing is off its `lockReason` is `ACTIVATION_REQUIRED` and only the platform admin opens it (`ACTIVATE` or `GRANT_COMPLIMENTARY`, 7.13.5). PLAN-08g (owner request 2026-12-03): once billing is on and the active environment's keys are `VERIFIED`, the same store is payable by its owner (`lockReason` `PAYMENT_REQUIRED`: add a card, then `POST /first-payment` at the row's locked price, 7.13.3); the platform admin can still open it. The `FIRST_PAYMENT_REQUIRED` e-mail is queued when such a row is created while it is payable now (for example the console's Approve of a signup whose card step was not finished, 7.13.5); nothing is sent while billing is off or the keys are not verified. A plan with a trial keeps the pre-billing trial rule; a free plan without a trial opens `ACTIVE` (previous item, PLAN-08d). Invariant 7 allows such a `MANUAL` row only with payment `NONE` (V61). PLAN-08h: every row created at provisioning without the card step (this E21, the free `MANUAL` row of PLAN-08d, the `MANUAL` trial of a plan with a trial) carries the interval chosen at signup (`MONTHLY` when none was sent); E21's locked price is the plan's price for it, and a `MANUAL` trial (no locked price, 7.13.7) is charged the plan's price for that interval when a card converts it (E19) or at the NO_CARD-grace charge (8.7).
 - **An unpaid store is never deleted automatically**, and nothing expires it. The platform admin may end it with `CANCEL_NOW` (E11, 7.13.5).
 
 #### 7.13.2 The lock (`402 FIRST_PAYMENT_REQUIRED`)
@@ -3528,13 +3530,13 @@ except these routes (exactly; compared without the query string):
 
   | `lockReason` | When | `canMakeFirstPayment` | Lock screen |
   |---|---|---|---|
-  | `PAYMENT_REQUIRED` | billing enabled, credentials `VERIFIED`, a `PAYSTACK` store | `true` with a card on file and nothing in flight | "Complete your payment" + Pay |
-  | `ACTIVATION_REQUIRED` | billing switched off, or a `MANUAL` store (created without the card step, 7.13.1) | `false` | waiting for activation by the platform (`ACTIVATE` / `GRANT_COMPLIMENTARY`) |
+  | `PAYMENT_REQUIRED` | billing enabled and the active environment's credentials `VERIFIED`, whatever the billing mode (PLAN-08g, owner request 2026-12-03: also a `MANUAL` store created without the card step, e.g. a signup whose card step expired and was then approved in the console) | `true` with a card on file (the subscription's environment, the active one for a `MANUAL` store) and nothing in flight | "Complete your payment" + Pay; without a card: "Add card and pay" (`card/initialize` + `card/verify`, then `first-payment`, 7.13.3) |
+  | `ACTIVATION_REQUIRED` | billing switched off (any billing mode) | `false` | waiting for activation by the platform (`ACTIVATE` / `GRANT_COMPLIMENTARY`) |
   | `PAYMENTS_UNAVAILABLE` | billing enabled but the active environment's credentials not `VERIFIED` (a platform fault, 20.6) | `false` | payments temporarily unavailable; back to `PAYMENT_REQUIRED` as soon as billing works (nothing is written) |
 
   `lockReason` is `null` for every store that is not `AWAITING_PAYMENT`. The three values are a closed set for this contract: a new value is a contract change agreed with the frontend first (a strict client may refuse an unknown value). It is in the ADMIN (`FULL`) summary only, at `actions.lockReason` next to `actions.canMakeFirstPayment`; the FRONT_DESK (`BANNER`) view has no `actions` and no reason (FRONT_DESK always sees one "store unavailable" screen).
 
-  The `FIRST_PAYMENT_REQUIRED` banner is present whenever the store is `LOCKED`, for all three reasons and for both roles: ADMIN (`FULL` view, params `amountPesewas` and `cardOnFile`) and FRONT_DESK (`BANNER` view, `accessState` `LOCKED`, the banner without params). `POST /first-payment` answers `409 BILLING_NOT_CONFIGURED` for both reasons that cannot pay (7.13.3); it never answers `503`: once the row is written an unreachable Paystack is `202 PAYMENT_PENDING`, settled by `verify` and reconciliation. A store that has ALREADY paid is never `LOCKED`: during a platform fault it keeps full access (20.6 Option A, unchanged).
+  The `FIRST_PAYMENT_REQUIRED` banner is present whenever the store is `LOCKED`, for all three reasons and for both roles: ADMIN (`FULL` view, params `amountPesewas` and `cardOnFile`) and FRONT_DESK (`BANNER` view, `accessState` `LOCKED`, the banner without params). `POST /first-payment` answers `409 BILLING_NOT_CONFIGURED` for both reasons that cannot pay (7.13.3); before PLAN-08g a `MANUAL` store was always `ACTIVATION_REQUIRED`, now only while billing is off (with billing on and keys not verified it is `PAYMENTS_UNAVAILABLE`, like a `PAYSTACK` store); it never answers `503`: once the row is written an unreachable Paystack is `202 PAYMENT_PENDING`, settled by `verify` and reconciliation. A store that has ALREADY paid is never `LOCKED`: during a platform fault it keeps full access (20.6 Option A, unchanged).
 - The lock is not plan-gating and not read-only mode: `402 SUBSCRIPTION_INACTIVE` and `readOnly` are unchanged.
 
 #### 7.13.3 `POST /api/v1/admin/billing/first-payment`
@@ -3550,7 +3552,15 @@ ADMIN, header `Idempotency-Key` (8..64 characters of `A-Za-z0-9_-`, 9.6 rules), 
 
 Retry safety: the same `Idempotency-Key` replays the stored answer (including the `409 PAYMENT_FAILED`) and never charges again; a different key while a charge is in flight is `409 PAYMENT_PENDING` (S4: at most one payment in flight, so never two `SUCCESS` payments for one period); after success every call is `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE`. A success that arrives late (webhook or reconciliation of a pending charge) applies E24 exactly once (the ledger rules of 12.6).
 
-Refusals: **the store cannot be paid now** (`lockReason` `ACTIVATION_REQUIRED` or `PAYMENTS_UNAVAILABLE`: billing off, the active environment's credentials not `VERIFIED`, or a `MANUAL` store awaiting activation): `409 BILLING_NOT_CONFIGURED` (example `billing-not-configured`), nothing written, nothing charged (PLAN-08c: one code for both reasons; the lock screen follows `lockReason`, not this answer); not awaiting (already open, never locked, ended, plan priced 0): `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE`; the charge (price plus tax) above `MAX_CHARGE_PESEWAS` (the cap of `subscribe`, 7.5): `409 CHANGE_NOT_ALLOWED` reason `PLAN_NOT_PURCHASABLE`, nothing charged; no card on file in the subscription's environment: `409 CARD_REQUIRED`; a charge in flight: `409 PAYMENT_PENDING` (or reason `PAYMENT_UNDER_REVIEW`); no key: `400 IDEMPOTENCY_KEY_REQUIRED`; rate limit: `429` (the plan-change bucket, 18).
+Refusals: **the store cannot be paid now** (`lockReason` `ACTIVATION_REQUIRED` or `PAYMENTS_UNAVAILABLE`: billing off, or the active environment's credentials not `VERIFIED`; since PLAN-08g a `MANUAL` store is no longer refused for its mode alone): `409 BILLING_NOT_CONFIGURED` (example `billing-not-configured`), nothing written, nothing charged (PLAN-08c: one code for both reasons; the lock screen follows `lockReason`, not this answer); not awaiting (already open, never locked, ended, plan priced 0): `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE`; the charge (price plus tax) above `MAX_CHARGE_PESEWAS` (the cap of `subscribe`, 7.5): `409 CHANGE_NOT_ALLOWED` reason `PLAN_NOT_PURCHASABLE`, nothing charged; no card on file in the subscription's environment: `409 CARD_REQUIRED`; a charge in flight: `409 PAYMENT_PENDING` (or reason `PAYMENT_UNDER_REVIEW`); no key: `400 IDEMPOTENCY_KEY_REQUIRED`; rate limit: `429` (the plan-change bucket, 18).
+
+**A `MANUAL` store awaiting its first payment (PLAN-08g, owner request 2026-12-03).** A store created without the card step and locked `AWAITING_PAYMENT` as a `MANUAL` row (7.13.1: billing off at provisioning, `cardRequiredAtSignup` off, or a signup whose card step expired and was then approved in the console; live case "anc", Starter, no trial) is paid by its owner with the same machinery as a `PAYSTACK` store, as soon as billing is on and the keys are verified (`lockReason` `PAYMENT_REQUIRED`):
+
+1. No card yet (`actions.canMakeFirstPayment` `false`, banner param `cardOnFile` `false`): the ADMIN adds one with `POST /card/initialize` and `POST /card/verify` (9.5: the hosted checkout of the verification hold, refunded at once; the card is stored in the ACTIVE environment; nothing else changes, the row stays `MANUAL` / `AWAITING_PAYMENT` / `LOCKED`). The summary then shows the card and `canMakeFirstPayment` `true`.
+2. `POST /first-payment` (this section, same header, same answers). Inside the one transaction that holds the subscription row lock, before the payment row is inserted, the row is converted: E19 `CARD_ATTACHED` makes it `PAYSTACK` in the active environment, still `AWAITING_PAYMENT` / payment `NONE` / `LOCKED`, keeping its plan, interval and **locked price** (`lockedPricePesewas`, written when the store was locked; a catalog price changed since is NOT charged); then E22 and the charge as above. Success: E24, `ACTIVE` / `CURRENT` / `FULL`, the paid period `[payment instant, + 1 interval)`, renewals charge that card (a normal `PAYSTACK` subscription). Decline: E23, the row stays `PAYSTACK` / `AWAITING_PAYMENT` / `FAILED` / `LOCKED` (no grace); the owner may replace the card and pay again. Unknown or flagged: `202 PAYMENT_PENDING` / under review exactly as above (a flagged charge is released by ops only).
+3. Safety is that of every first payment: one charge per `Idempotency-Key` (the same key replays the stored answer), `409 PAYMENT_PENDING` while a charge is in flight (never a second charge), `409 CARD_REQUIRED` without a card in the active environment (nothing converted, nothing written), `409 CHANGE_NOT_ALLOWED NOTHING_DUE` once open. Paying never grants a trial and never writes a one-trial mark (5.7 untouched). Tenant from the authenticated session only (a reference or payment of another tenant is a 404); FRONT_DESK is refused (`403`, as for every first payment) and keeps the one "Store unavailable. Contact your store admin." screen.
+4. **The platform admin's `ACTIVATE` still works** on the same store (`MANUAL`, no card needed, 7.13.5). Both write under the subscription row lock, so whichever commits first wins and the other is refused cleanly: an `ACTIVATE` that came first leaves the store `ACTIVE` and `first-payment` answers `409 CHANGE_NOT_ALLOWED NOTHING_DUE` (nothing charged); a first payment that came first makes `ACTIVATE` answer `409 PAYMENT_PENDING` while its charge is in flight, and `409 SUBSCRIPTION_VERSION_CONFLICT` for a console that read the row before the payment (the console reloads and sees the paid store).
+5. Billing off again before paying: `lockReason` `ACTIVATION_REQUIRED`, `first-payment` `409 BILLING_NOT_CONFIGURED`, nothing written (a row already converted by a declined attempt is a `PAYSTACK` row awaiting payment: the same answers).
 
 **Replace the card first:** `POST /card/initialize` then `POST /card/verify` (9.5) work while locked; while `AWAITING_PAYMENT` the verify only replaces the default card (nothing is charged automatically, unlike the `PAST_DUE` retry of 8.6); the frontend then calls `POST /first-payment`.
 
@@ -3686,11 +3696,11 @@ Refusals: **the store cannot be paid now** (`lockReason` `ACTIVATION_REQUIRED` o
 
 #### 7.13.4 Member actions while awaiting
 
-`cancel` and `reactivate`: `409 CHANGE_NOT_ALLOWED` reason `NOT_ACTIVE` (nothing runs, nothing to cancel). Plan or interval change (`changes/preview`, `changes`): `NOT_ACTIVE`. `retry-payment`: `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE` (use `first-payment`). `subscribe`: `409 ALREADY_SUBSCRIBED`. `actions` of the summary: only `canUpdateCard` and `canMakeFirstPayment` (`lockReason` `PAYMENT_REQUIRED`, card on file, nothing in flight) can be `true`; `lockReason` says why the store is locked (7.13.2).
+`cancel` and `reactivate`: `409 CHANGE_NOT_ALLOWED` reason `NOT_ACTIVE` (nothing runs, nothing to cancel). Plan or interval change (`changes/preview`, `changes`): `NOT_ACTIVE`. `retry-payment`: `409 CHANGE_NOT_ALLOWED` reason `NOTHING_DUE` (use `first-payment`). `subscribe`: `409 ALREADY_SUBSCRIBED`. `actions` of the summary: only `canUpdateCard` and `canMakeFirstPayment` (`lockReason` `PAYMENT_REQUIRED`, card on file, nothing in flight; PLAN-08g: for a `PAYSTACK` and a `MANUAL` row alike) can be `true`; `lockReason` says why the store is locked (7.13.2).
 
 #### 7.13.5 Platform admin
 
-The console lists the state with its own filter value and facet (11.1). Legal actions (`allowedActions`, 11.2): `CANCEL_NOW` (E11: `CANCELED` / `READ_ONLY`; the member can later `subscribe`, 7.5), `ACTIVATE` (open the store without payment, `MANUAL`), `GRANT_COMPLIMENTARY` (E16); these two are the only way to open a `MANUAL` store awaiting activation (7.13.1). `RETRY_PAYMENT_NOW`, `EXTEND_TRIAL`, `CHANGE_PLAN`, `RESTRICT` / `RESTORE` and `CANCEL_AT_PERIOD_END` are `409 ACTION_NOT_ALLOWED`. The PLAN-01 bridge answers `409 BILLING_MANAGED` for every store awaiting its first payment, `PAYSTACK` or `MANUAL`. A flagged first charge is released by ops only (11.10, path unchanged). Moving a free store onto a paid plan with the bridge puts it in this state (PLAN-08f, 7.13.7); the console lists it under "Awaiting first payment" like a signup.
+The console lists the state with its own filter value and facet (11.1). Legal actions (`allowedActions`, 11.2): `CANCEL_NOW` (E11: `CANCELED` / `READ_ONLY`; the member can later `subscribe`, 7.5), `ACTIVATE` (open the store without payment, `MANUAL`), `GRANT_COMPLIMENTARY` (E16); these two are the only way to open a `MANUAL` store awaiting activation while billing is off (7.13.1); with billing on and keys verified its owner can also pay it (PLAN-08g, 7.13.3: whichever comes first wins, the other is refused cleanly). **Approve sends the payment e-mail (PLAN-08g, orchestrator default 2026-12-04, owner may override):** the console's Approve (`POST /platform/tenants/{slug}/approve`) of a signup whose card step was not finished provisions it as a `MANUAL` store awaiting its first payment (7.13.1); when that store is payable now (`lockReason` `PAYMENT_REQUIRED`: billing on, keys verified) the `FIRST_PAYMENT_REQUIRED` e-mail (16.2, `reason` `NO_TRIAL_ON_PLAN`) is queued in the provisioning transaction, once per store, the same "only while payable now" rule as 7.13.7. Nothing is sent while billing is off or the keys are not verified, and nothing is sent retroactively to stores locked before this release. `RETRY_PAYMENT_NOW`, `EXTEND_TRIAL`, `CHANGE_PLAN`, `RESTRICT` / `RESTORE` and `CANCEL_AT_PERIOD_END` are `409 ACTION_NOT_ALLOWED`. The PLAN-01 bridge answers `409 BILLING_MANAGED` for every store awaiting its first payment, `PAYSTACK` or `MANUAL`. A flagged first charge is released by ops only (11.10, path unchanged). Moving a free store onto a paid plan with the bridge puts it in this state (PLAN-08f, 7.13.7); the console lists it under "Awaiting first payment" like a signup.
 
 #### 7.13.7 A free store moved onto a paid plan (PLAN-08f, owner decision 2026-12-03: "lock it until the owner pays")
 
@@ -4548,9 +4558,78 @@ A store created without a free trial and not paid yet (7.13; `AWAITING_PAYMENT` 
 }
 ```
 
-The same lock when the store cannot pay now (PLAN-08c): `lockReason` `ACTIVATION_REQUIRED` (billing off, or a `MANUAL` store created without the card step, as here) or `PAYMENTS_UNAVAILABLE` (our keys not verified); `canMakeFirstPayment` is `false` and the lock screen offers no Pay button:
+The same lock when the store cannot pay now (PLAN-08c): `lockReason` `ACTIVATION_REQUIRED` (billing off, as here: a `MANUAL` store created without the card step; with billing off every action flag is `false`) or `PAYMENTS_UNAVAILABLE` (our keys not verified); `canMakeFirstPayment` is `false` and the lock screen offers no Pay button:
 
 <!-- example: summary-awaiting-activation response BillingSummaryEnvelope 200 -->
+```json
+{
+  "description": null,
+  "data": {
+    "view": "FULL",
+    "serverTime": "2026-12-02T09:35:00Z",
+    "billingEnabled": false,
+    "billingMode": "MANUAL",
+    "plan": {
+      "id": 1,
+      "code": "STARTER",
+      "name": "Starter",
+      "monthlyPricePesewas": 14900,
+      "annualPricePesewas": 143040
+    },
+    "interval": "MONTHLY",
+    "state": {
+      "lifecycleStatus": "AWAITING_PAYMENT",
+      "cancelAtPeriodEnd": false,
+      "complimentary": false,
+      "paymentStatus": "NONE",
+      "accessState": "LOCKED"
+    },
+    "trialEndsAt": null,
+    "currentPeriod": null,
+    "cancelEffectiveAt": null,
+    "complimentaryUntil": null,
+    "nextBilling": {
+      "at": "2026-12-02T09:35:00Z",
+      "amountPesewas": 14900,
+      "planCode": "STARTER",
+      "interval": "MONTHLY",
+      "reason": "FIRST_PAYMENT"
+    },
+    "lockedPricePesewas": 14900,
+    "grace": null,
+    "pendingChange": null,
+    "priceChange": null,
+    "card": null,
+    "actions": {
+      "canChangePlan": false,
+      "canCancel": false,
+      "canReactivate": false,
+      "canUpdateCard": false,
+      "canRetryPayment": false,
+      "canSubscribe": false,
+      "canMakeFirstPayment": false,
+      "lockReason": "ACTIVATION_REQUIRED"
+    },
+    "banners": [
+      {
+        "kind": "FIRST_PAYMENT_REQUIRED",
+        "severity": "CRITICAL",
+        "dismissible": false,
+        "params": {
+          "amountPesewas": 14900,
+          "cardOnFile": false
+        }
+      }
+    ],
+    "version": 1
+  }
+}
+```
+
+
+PLAN-08g: the same `MANUAL` store once billing is on and the keys are verified: `lockReason` `PAYMENT_REQUIRED`; without a card on file `canMakeFirstPayment` is `false` and `cardOnFile` is `false`, so the lock screen offers "Add card and pay" (`canUpdateCard`: `card/initialize`, `card/verify`, then `first-payment` at the locked price, 7.13.3). With a card `canMakeFirstPayment` is `true`:
+
+<!-- example: summary-manual-awaiting-payment-no-card response BillingSummaryEnvelope 200 -->
 ```json
 {
   "description": null,
@@ -4598,7 +4677,7 @@ The same lock when the store cannot pay now (PLAN-08c): `lockReason` `ACTIVATION
       "canRetryPayment": false,
       "canSubscribe": false,
       "canMakeFirstPayment": false,
-      "lockReason": "ACTIVATION_REQUIRED"
+      "lockReason": "PAYMENT_REQUIRED"
     },
     "banners": [
       {
@@ -9061,7 +9140,7 @@ Billing data is MASTER data, so billing notifications do not use the tenant outb
 | `COMPLIMENTARY_ENDED` | the complimentary term ended | E | event (E17) | planName | `complimentary-ended:{tenantId}:{untilEpoch}` |
 | `CARD_EXPIRING` | the default card expires this or next month | E, B | at the first round of the month before expiry | cardBrand, cardLast4, cardExpiry | `card-expiring:{authorizationId}` |
 | `CARD_UPDATED` | the default card was replaced | E | event | cardBrand, cardLast4 | `card-updated:{authorizationId}` |
-| `FIRST_PAYMENT_REQUIRED` | PLAN-07a (replaces `TRIAL_NOT_GRANTED`): provisioning completed without a free trial (the plan has 0 trial days, or `oneTrialPerCard` withheld it, 5.7): "payment required to open your store"; nothing is charged until the member pays (7.13). Subject "Complete your payment to open your store". The body says why there is no trial (`reason`: the plan has no free trial, or a free trial was already used with this e-mail address or card). The receipt and `PAYMENT_SUCCEEDED` of the first payment use the existing path. A plan priced 0 sends nothing (PLAN-08d: a free plan without a trial is never locked, 7.13.1), and a store created without the card step (PLAN-08c, awaiting activation) sends nothing. PLAN-08f: also when a platform admin moves a free store onto a paid plan and it can be paid now (7.13.7), `reason` `PLAN_CHANGED_TO_PAID`, subject "Your store moved to a paid plan: complete your payment to reopen it", the body says the store moved from a free plan to a paid plan, is locked until its first payment and its data is safe | E, B `FIRST_PAYMENT_REQUIRED` | event (E21; PLAN-08f: `PAID_PLAN_ASSIGNED`) | shopName, planName, amount, cardLast4, reason (`NO_TRIAL_ON_PLAN` \| `TRIAL_ALREADY_USED` \| `PLAN_CHANGED_TO_PAID`), billingUrl | `first-payment-required:{tenantId}`; PLAN-08f: `first-payment-required:{tenantId}:v{version}` (one per move) |
+| `FIRST_PAYMENT_REQUIRED` | PLAN-07a (replaces `TRIAL_NOT_GRANTED`): provisioning completed without a free trial (the plan has 0 trial days, or `oneTrialPerCard` withheld it, 5.7): "payment required to open your store"; nothing is charged until the member pays (7.13). Subject "Complete your payment to open your store". The body says why there is no trial (`reason`: the plan has no free trial, or a free trial was already used with this e-mail address or card). The receipt and `PAYMENT_SUCCEEDED` of the first payment use the existing path. A plan priced 0 sends nothing (PLAN-08d: a free plan without a trial is never locked, 7.13.1), and a store created without the card step sends nothing while it cannot be paid (PLAN-08c, awaiting activation: billing off or keys not verified); PLAN-08g: when it is created payable now (billing on, keys verified; e.g. the console's Approve of a signup whose card step expired) it is sent once with `reason` `NO_TRIAL_ON_PLAN`, key `first-payment-required:{tenantId}` (7.13.5). PLAN-08f: also when a platform admin moves a free store onto a paid plan and it can be paid now (7.13.7), `reason` `PLAN_CHANGED_TO_PAID`, subject "Your store moved to a paid plan: complete your payment to reopen it", the body says the store moved from a free plan to a paid plan, is locked until its first payment and its data is safe | E, B `FIRST_PAYMENT_REQUIRED` | event (E21; PLAN-08f: `PAID_PLAN_ASSIGNED`) | shopName, planName, amount, cardLast4, reason (`NO_TRIAL_ON_PLAN` \| `TRIAL_ALREADY_USED` \| `PLAN_CHANGED_TO_PAID`), billingUrl | `first-payment-required:{tenantId}`; PLAN-08f: `first-payment-required:{tenantId}:v{version}` (one per move) |
 
 Admin-facing conditions (flagged payment, failed webhook event, open reconciliation finding, dispute, stuck round) are NOT e-mails: they are metrics, alerts and console rows (sections 12.8, 13).
 
