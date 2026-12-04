@@ -65,12 +65,14 @@ class AuthMeDocContractTest {
         assertThat(desk.permissions()).containsExactlyInAnyOrder(FrontDeskPermission.CUSTOMER_SEARCH,
                 FrontDeskPermission.WALK_IN_ORDER_CREATE, FrontDeskPermission.WALK_IN_ORDER_VIEW);
         assertThat(desk.profilePicture()).isEmpty();
+        assertThat(desk.shopName()).isEqualTo("Depot Perfumes");
         AuthResponse admin = auth(ex.get("auth-me-admin"));
         assertThat(admin.role()).isEqualTo(UserRole.ADMIN);
         assertThat(admin.permissions()).isEmpty();
+        assertThat(admin.shopName()).isEqualTo("Depot Perfumes");
         // the record holds exactly the documented fields (a new field must be documented, a removed one noticed)
         assertThat(Arrays.stream(AuthResponse.class.getRecordComponents()).map(c -> c.getName()).toList())
-                .containsExactly("id", "email", "fullName", "profilePicture", "role", "permissions");
+                .containsExactly("id", "email", "fullName", "profilePicture", "role", "permissions", "shopName");
     }
 
     @Test
@@ -192,6 +194,11 @@ class AuthMeDocContractTest {
         String jwt = Files.readString(Path.of(SRC + "filter/JWTUtil.java"));
         assertThat(jwt.toLowerCase()).doesNotContain("permissions");
         assertThat(doc).contains("Permissions are read from the database on every call, not stored in the token.");
+        // RECEIPT-02: shopName is the resolved tenant's registered name, read per request (not a token claim)
+        assertThat(svc).contains(".shopName(com.example.perfume_budget.tenancy.TenantContext.getDisplayName())");
+        assertThat(jwt).doesNotContain("displayName").doesNotContain("shopName");
+        assertThat(doc).contains("`shopName` is read per request, not stored in the token.")
+                .contains("| `shopName` |").doesNotContain("The shop's name and theme come from `GET /theme`");
     }
 
     private static String read(Path p) {

@@ -149,7 +149,8 @@ class StaffInboxAndAuthMeIntegrationTest extends AbstractCheckoutIntegrationTest
         // the object is exactly the documented field list
         List<String> fields = new ArrayList<>();
         data(d).fieldNames().forEachRemaining(fields::add);
-        assertThat(fields).containsExactly("id", "email", "fullName", "profilePicture", "role", "permissions");
+        assertThat(fields).containsExactly("id", "email", "fullName", "profilePicture", "role", "permissions", "shopName");
+        assertThat(data(d).get("shopName").asText()).as("RECEIPT-02: the registered name of acme").isEqualTo("acme");
     }
 
     @Test

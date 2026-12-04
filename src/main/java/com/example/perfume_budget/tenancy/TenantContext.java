@@ -58,6 +58,19 @@ public final class TenantContext {
         return identity.scope() == TenantScope.PLATFORM ? PLATFORM_SLUG : identity.slug();
     }
 
+    /**
+     * RECEIPT-02: the registered name of the request's resolved tenant ({@code master.tenants.display_name}), or
+     * {@code null} when no tenant is bound, the scope is the platform, or the name is blank.
+     */
+    public static String getDisplayName() {
+        TenantIdentity identity = CURRENT.get();
+        if (identity == null || identity.scope() != TenantScope.TENANT || identity.slug() == null) {
+            return null;
+        }
+        String name = identity.displayName();
+        return name == null || name.isBlank() ? null : name.strip();
+    }
+
     public static boolean isPlatform() {
         TenantIdentity identity = CURRENT.get();
         return identity != null && identity.scope() == TenantScope.PLATFORM;

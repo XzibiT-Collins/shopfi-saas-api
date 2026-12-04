@@ -67,7 +67,7 @@ public class StompSessionRevalidator {
                     return;
                 }
                 TenantIdentity previous = TenantContext.get();
-                TenantContext.set(TenantIdentity.tenant(tenant.getId(), slug, tenant.getSchemaName()));
+                TenantContext.set(TenantIdentity.tenant(tenant.getId(), slug, tenant.getSchemaName(), tenant.getDisplayName()));
                 try {
                     for (String email : emails) {
                         if (!enabled(email)) {
