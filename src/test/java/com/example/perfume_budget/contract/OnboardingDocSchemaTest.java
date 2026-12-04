@@ -26,7 +26,7 @@ class OnboardingDocSchemaTest {
                 .getSchema(URI.create("https://json-schema.org/draft/2020-12/schema"));
         assertTrue(meta.validate(schema).isEmpty());
         for (String def : Set.of("TenantSignupRequest", "TenantVerifyRequest", "TenantResendRequest", "OnboardingStatus",
-                "StatusEnvelope", "ResendEnvelope", "ErrorEnvelope")) {
+                "StatusEnvelope", "ResendEnvelope", "ErrorEnvelope", "TenantResumeRequest", "TenantAbandonRequest", "AbandonEnvelope")) {
             assertTrue(schema.get("$defs").has(def), "missing $defs/" + def);
         }
     }
@@ -36,7 +36,9 @@ class OnboardingDocSchemaTest {
         assertTrue(docs.examples.keySet().containsAll(Set.of("signup-request", "signup-request-minimal", "verify-request",
                 "resend-request", "signup-created", "verify-accepted", "resend-accepted", "status-pending",
                 "status-provisioning", "status-active", "status-failed", "status-unknown", "signup-conflict",
-                "verify-invalid-code", "verify-locked", "rate-limited")), docs.examples.keySet().toString());
+                "verify-invalid-code", "verify-locked", "rate-limited", "signup-resume-required", "signup-email-registered",
+                "resume-request", "resume-accepted", "resume-slug-taken", "abandon-request", "abandon-accepted", "abandon-invalid",
+                "abandon-provisioning-started")), docs.examples.keySet().toString());
         assertTrue(docs.examples.values().stream().filter(e -> e.kind().equals("invalid")).count() >= 8);
         docs.examples.values().forEach(e -> {
             assertTrue(docs.schemaDoc.get("$defs").has(e.schema()), e.name() + " names unknown schema " + e.schema());

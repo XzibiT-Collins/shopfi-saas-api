@@ -134,7 +134,8 @@ public class SecurityConfig {
                                 "/api/v1/platform/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/platform/onboarding/signup",
                                 "/api/v1/platform/onboarding/verify", "/api/v1/platform/onboarding/resend",
-                                "/api/v1/platform/onboarding/find-store").permitAll()
+                                "/api/v1/platform/onboarding/find-store", "/api/v1/platform/onboarding/resume",
+                                "/api/v1/platform/onboarding/abandon").permitAll() // SIGNUP-RESUME-01: proof-gated in the service
                         // BILL-02 card step: exact paths, one method each; authenticated by the setup token header, not a cookie
                         .requestMatchers(HttpMethod.POST, "/api/v1/platform/onboarding/card/initialize").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/platform/onboarding/card/callback-verify").permitAll()

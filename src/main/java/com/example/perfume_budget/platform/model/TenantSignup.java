@@ -55,6 +55,10 @@ public class TenantSignup {
     @Column(name = "last_otp_sent_at")
     private LocalDateTime lastOtpSentAt;
 
+    /** SIGNUP-RESUME-01: SHA-256 hex of the signup token (proof for POST /abandon before verify); null once verified. */
+    @Column(name = "signup_token_hash", length = 64)
+    private String signupTokenHash;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 }

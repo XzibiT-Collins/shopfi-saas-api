@@ -98,12 +98,29 @@ public interface TenantRepository extends JpaRepository<Tenant, Long>,
     @Query("select t.planId, t.subscriptionStatus, count(t) from Tenant t group by t.planId, t.subscriptionStatus")
     List<Object[]> countByPlanAndSubscriptionStatus();
 
-    /** Stale PENDING (never verified) registrations are purged so an abandoned signup cannot hold a slug/email forever. */
+    /**
+     * Stale PENDING registrations are purged so an abandoned signup cannot hold a slug/email for long (SIGNUP-RESUME-01 AC4):
+     * a NEVER verified one (no {@code verified_at} and no card-step row, which only a verified code creates) after
+     * {@code unverifiedCutoff}, any other PENDING one after {@code cutoff}. {@code keepId} is never purged (-1: none).
+     * The signup row goes with it (FK ON DELETE CASCADE); a card-step row is removed by the card-setup cleanup.
+     */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("delete from Tenant t where t.status = com.example.perfume_budget.platform.enums.TenantStatus.PENDING "
-            + "and t.createdAt < :cutoff and (t.slug = :slug or t.ownerEmail = :email)")
+    @Query(nativeQuery = true, value = "DELETE FROM master.tenants t WHERE t.status = 'PENDING' AND t.id <> :keepId "
+            + "AND (t.slug = :slug OR t.owner_email = :email) AND (t.created_at < :cutoff OR (t.created_at < :unverifiedCutoff "
+            + "AND NOT EXISTS (SELECT 1 FROM master.tenant_signups s WHERE s.tenant_id = t.id AND s.verified_at IS NOT NULL) "
+            + "AND NOT EXISTS (SELECT 1 FROM master.billing_card_setups c WHERE c.tenant_id = t.id)))")
     int deleteStalePending(@Param("slug") String slug, @Param("email") String email,
-                           @Param("cutoff") java.time.LocalDateTime cutoff);
+                           @Param("unverifiedCutoff") java.time.LocalDateTime unverifiedCutoff,
+                           @Param("cutoff") java.time.LocalDateTime cutoff, @Param("keepId") long keepId);
+
+    /** SIGNUP-RESUME-01: the id of the tenant owned by this (normalised) e-mail; a scalar, so nothing enters the persistence context. */
+    @Query("select t.id from Tenant t where t.ownerEmail = :email")
+    Optional<Long> findIdByOwnerEmail(@Param("email") String email);
+
+    /** SIGNUP-RESUME-01 abandon: deletes the tenant only while it is still PENDING (a provisioning claim in between wins). */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("delete from Tenant t where t.id = :id and t.status = com.example.perfume_budget.platform.enums.TenantStatus.PENDING")
+    int deletePendingById(@Param("id") Long id);
 
     /** PLAN-02: the subscription columns of one tenant (id, plan id, status, trial end), as a projection (no entity). */
     @Query("select t.id, t.planId, t.subscriptionStatus, t.trialEndsAt from Tenant t where t.id = :id")

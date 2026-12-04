@@ -157,7 +157,8 @@ class AuthorizationMatrixStructureTest {
         expect(PUBLIC, "DevBillingController", "clock", "advance", "run");           // BILL-01: bean only when dev flag and not prod; matcher denyAll otherwise
         expect(PUBLIC, "PlatformAuthController", "login", "refresh", "logout");
         expect(PUBLIC, "TenantOnboardingController", "signup", "verify", "resend", "status", "findStore", // API-RD-04
-                "plans"); // PLAN-01: public plan list (GET/HEAD, exact path)
+                "plans", // PLAN-01: public plan list (GET/HEAD, exact path)
+                "resume", "abandon"); // SIGNUP-RESUME-01: proof-gated in the service (code, signup or card token)
         expect(PUBLIC, "OnboardingCardController", "initialize", "callbackVerify"); // BILL-02: setup-token header, exact paths
         expect(PUBLIC, "CategoryController", "getCategories");
         expect(PUBLIC, "ProductController", "getFeaturedProducts", "getProductListings", "searchProducts", "getProductDetailsPage",
@@ -183,7 +184,8 @@ class AuthorizationMatrixStructureTest {
             "DevBillingController#advance", "DevBillingController#run",
             "PlatformAuthController#login", "PlatformAuthController#refresh", "PlatformAuthController#logout",
             "TenantOnboardingController#signup", "TenantOnboardingController#verify", "TenantOnboardingController#resend",
-            "TenantOnboardingController#findStore", "ProductController#recordView",
+            "TenantOnboardingController#findStore", "TenantOnboardingController#resume", "TenantOnboardingController#abandon",
+            "ProductController#recordView",
             "OnboardingCardController#initialize");
 
     /** Public reads. */

@@ -163,6 +163,11 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
         assertEquals(ex.status(), r.getResponse().getStatus(), name + " status: " + r.getResponse().getContentAsString());
         String raw = r.getResponse().getContentAsString().replace(scenarioSlug, DOC_SLUG);
         JsonNode live = MAPPER.readTree(raw);
+        // SIGNUP-RESUME-01: the signupToken is random; its shape is checked, then the doc's placeholder stands in for it
+        if (live.path("data").has("signupToken")) {
+            assertTrue(live.get("data").get("signupToken").asText().matches("^sst_[A-Za-z0-9_-]{32}$"), name + " signupToken shape");
+            ((ObjectNode) live.get("data")).set("signupToken", ex.json().path("data").path("signupToken"));
+        }
         assertTrue(docs.validate(ex.schema(), live).isEmpty(), name + " violates " + ex.schema() + ": " + docs.validate(ex.schema(), live) + " body=" + raw);
         assertEquals(ex.json().get("description"), live.get("description"), name + " description");
         if (name.equals("signup-validation-error")) {
@@ -208,8 +213,9 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
             assertFalse(created.getResponse().getContentAsString().contains(email), "e-mail never echoed");
             record("status-pending", getStatus(DOC_SLUG, ip), DOC_SLUG);
 
-            // ---- 409 on duplicate (same payload) ----
-            record("signup-conflict", postJson("/signup", signup.toString(), ip), DOC_SLUG);
+            // ---- SIGNUP-RESUME-01: the same e-mail again is the resume answer (200), the slug with another e-mail is 409 ----
+            record("signup-resume-required", postJson("/signup", signup.toString(), ip), DOC_SLUG);
+            record("signup-conflict", postJson("/signup", signup.deepCopy().put("ownerEmail", "other@acme-store.example").toString(), ip), DOC_SLUG);
 
             // ---- wrong code, then the right one ----
             String otp = otpFor(email);
@@ -307,8 +313,28 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
             sql("UPDATE master.tenant_signups SET last_otp_sent_at = now() - interval '1 hour' WHERE tenant_id = (SELECT id FROM master.tenants WHERE slug='fail-shop')");
             assertEquals(202, postJson("/resend", "{\"slug\":\"fail-shop\",\"email\":\"owner@fail-shop.example\"}", ip).getResponse().getStatus());
             assertNotEquals(failOtp, OtpCapture.OTPS.get("owner@fail-shop.example"), "FAILED owner gets a fresh code");
-            // and a FAILED tenant cannot be re-signed-up
-            assertEquals(409, postJson("/signup", fail.toString(), ip).getResponse().getStatus());
+            // SIGNUP-RESUME-01: provisioning started (FAILED): a valid code cannot abandon it, and the e-mail is refused with its code
+            record("abandon-provisioning-started", postJson("/abandon", "{\"email\":\"owner@fail-shop.example\",\"otp\":\""
+                    + OtpCapture.OTPS.get("owner@fail-shop.example") + "\"}", ip), "fail-shop");
+            record("signup-email-registered", postJson("/signup", fail.toString(), ip), "fail-shop");
+
+            // ---- SIGNUP-RESUME-01 resume: slug taken (the code survives), then the doc request with this signup's e-mail ----
+            ObjectNode rs = payload("signup-request").put("slug", "resume-shop").put("ownerEmail", "owner@resume-shop.example");
+            assertEquals(201, postJson("/signup", rs.toString(), ip).getResponse().getStatus());
+            ObjectNode resume = payload("resume-request").put("ownerEmail", "owner@resume-shop.example")
+                    .put("otp", otpFor("owner@resume-shop.example"));
+            record("resume-slug-taken", postJson("/resume", resume.toString(), ip), DOC_SLUG); // acme-store is taken
+            record("resume-accepted", postJson("/resume", resume.deepCopy().put("slug", "resume-shop-2").toString(), ip), "resume-shop-2");
+
+            // ---- SIGNUP-RESUME-01 abandon: a wrong token, then the doc request with the real token ----
+            ObjectNode ab = payload("signup-request").put("slug", "abandon-shop").put("ownerEmail", "owner@abandon-shop.example");
+            MvcResult abCreated = postJson("/signup", ab.toString(), ip);
+            assertEquals(201, abCreated.getResponse().getStatus());
+            ObjectNode abandon = payload("abandon-request").put("email", "owner@abandon-shop.example");
+            record("abandon-invalid", postJson("/abandon", abandon.toString(), ip), "abandon-shop"); // the doc's placeholder token
+            abandon.put("signupToken", body(abCreated).get("data").get("signupToken").asText());
+            record("abandon-accepted", postJson("/abandon", abandon.toString(), ip), "abandon-shop");
+            assertEquals(201, postJson("/signup", ab.toString(), ip).getResponse().getStatus(), "e-mail and slug free at once");
 
             // ---- rate limit: resend-email defaults to 3 per hour; the 4th is 429 with Retry-After ----
             String rlBody = "{\"slug\":\"rate-limit\",\"email\":\"limited@rate.example\"}";
@@ -347,6 +373,8 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
                 case "TenantVerifyRequest" -> "/verify";
                 case "TenantResendRequest" -> "/resend";
                 case "StoreLookupRequest" -> "/find-store";
+                case "TenantResumeRequest" -> "/resume";
+                case "TenantAbandonRequest" -> "/abandon";
                 default -> throw new AssertionError("no endpoint for " + ex.schema());
             };
             MvcResult r = postJson(endpoint, ex.json().toString(), "203.0.113." + (20 + n++));
@@ -590,6 +618,7 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
         assertEquals(Set.of("/api/v1/platform/onboarding/signup", "/api/v1/platform/onboarding/verify",
                 "/api/v1/platform/onboarding/resend", "/api/v1/platform/onboarding/status",
                 "/api/v1/platform/onboarding/find-store", "/api/v1/platform/onboarding/plans",
+                "/api/v1/platform/onboarding/resume", "/api/v1/platform/onboarding/abandon",
                 "/api/v1/platform/onboarding/card/initialize", "/api/v1/platform/onboarding/card/callback-verify"), fieldNames(paths));
         assertTrue(paths.get(BASE + "/card/initialize").get("post").get("responses").has("200")); // BILL-02
         assertTrue(paths.get(BASE + "/card/initialize").get("post").get("responses").has("429"));
@@ -602,11 +631,15 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
         assertTrue(paths.get(BASE + "/signup").get("post").get("responses").has("201"));
         assertTrue(paths.get(BASE + "/signup").get("post").get("responses").has("409"));
         assertTrue(paths.get(BASE + "/verify").get("post").get("responses").has("202"));
+        assertTrue(paths.get(BASE + "/signup").get("post").get("responses").has("200")); // SIGNUP-RESUME-01
+        assertTrue(paths.get(BASE + "/resume").get("post").get("responses").has("409"));
+        assertTrue(paths.get(BASE + "/abandon").get("post").get("responses").has("409"));
         assertTrue(paths.get(BASE + "/resend").get("post").get("responses").has("202"));
         assertTrue(paths.get(BASE + "/status").get("get").get("responses").has("404"));
         assertTrue(paths.get(BASE + "/status").get("get").get("responses").has("429"));
         JsonNode schemas = filtered.get("components").get("schemas");
-        for (String s : List.of("TenantSignupRequest", "TenantVerifyRequest", "TenantResendRequest", "StoreLookupRequest")) {
+        for (String s : List.of("TenantSignupRequest", "TenantVerifyRequest", "TenantResendRequest", "StoreLookupRequest",
+                "TenantResumeRequest", "TenantAbandonRequest")) {
             assertTrue(schemas.has(s), s);
         }
         assertFalse(generated.contains("password\" : \"") , "no example secrets");

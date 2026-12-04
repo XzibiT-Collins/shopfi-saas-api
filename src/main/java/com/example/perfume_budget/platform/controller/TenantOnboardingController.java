@@ -39,18 +39,52 @@ public class TenantOnboardingController {
     private final PublicPlanCache publicPlans;
     private final com.example.perfume_budget.platform.billing.card.SignupBilling signupBilling;
 
-    @Operation(summary = "Start onboarding: create a PENDING tenant and e-mail a 6-digit code")
-    @ApiResponse(responseCode = "201", description = "Signup accepted, status PENDING")
+    @Operation(summary = "Start onboarding: create a PENDING tenant and e-mail a 6-digit code, or find the e-mail's unfinished signup")
+    @ApiResponse(responseCode = "201", description = "Signup accepted, status PENDING, with the signupToken (proof for /abandon)")
+    @ApiResponse(responseCode = "200", description = "SIGNUP-RESUME-01: the e-mail has an unfinished signup; phase RESUME_REQUIRED, continue with /resume and the e-mailed code")
     @ApiResponse(responseCode = "400", description = "Validation failure, bad or reserved slug, weak password", content = @Content)
-    @ApiResponse(responseCode = "409", description = "Slug or owner e-mail already registered", content = @Content)
+    @ApiResponse(responseCode = "409", description = "SIGNUP_EMAIL_REGISTERED (the e-mail has a shop) or SIGNUP_SLUG_TAKEN", content = @Content)
     @ApiResponse(responseCode = "429", description = "Rate limited (Retry-After)", content = @Content)
     @PostMapping("/signup")
     public ResponseEntity<CustomApiResponse<OnboardingStatusResponse>> signup(
             @Valid @RequestBody TenantSignupRequest request, HttpServletRequest http) {
         limiter.checkSignupIp(ClientIps.rateLimitKey(http));
         limiter.checkSignupEmail(request.ownerEmail());
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(CustomApiResponse.success("Verification code sent", service.signup(request)));
+        OnboardingStatusResponse r = service.signup(request);
+        if (TenantOnboardingService.PHASE_RESUME_REQUIRED.equals(r.phase())) {
+            return ResponseEntity.ok(CustomApiResponse.success(TenantOnboardingService.RESUME_MESSAGE, r));
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(CustomApiResponse.success("Verification code sent", r));
+    }
+
+    /** SIGNUP-RESUME-01 (onboarding.md 3c). Shares the verify-ip and verify-email buckets with /verify (one guess budget). */
+    @Operation(summary = "Resume an unfinished signup: the e-mailed code plus the signup details, which replace the stored ones only when the code is correct")
+    @ApiResponse(responseCode = "202", description = "Code accepted: provisioning queued, or the card step with a new card session (as /verify)")
+    @ApiResponse(responseCode = "400", description = "Invalid, expired or used code, no unfinished signup for the e-mail (generic); validation, plan or interval codes", content = @Content)
+    @ApiResponse(responseCode = "409", description = "SIGNUP_SLUG_TAKEN: the code is correct but the slug is taken; the code is not used up", content = @Content)
+    @ApiResponse(responseCode = "429", description = "OTP_LOCKED, ONBOARDING_BUSY or rate limited (Retry-After)", content = @Content)
+    @PostMapping("/resume")
+    public ResponseEntity<CustomApiResponse<OnboardingStatusResponse>> resume(
+            @Valid @RequestBody com.example.perfume_budget.platform.dto.TenantResumeRequest request, HttpServletRequest http) {
+        limiter.checkVerifyIp(ClientIps.rateLimitKey(http));
+        limiter.checkVerifyEmail(request.ownerEmail());
+        OnboardingStatusResponse r = service.resume(request);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(CustomApiResponse.success(verifyMessage(r), r));
+    }
+
+    /** SIGNUP-RESUME-01 (onboarding.md 3d). Shares the verify-ip and verify-email buckets with /verify (one guess budget). */
+    @Operation(summary = "Abandon an unfinished signup (Start over) with one proof: signupToken, cardSetupToken or the e-mailed code")
+    @ApiResponse(responseCode = "200", description = "Signup deleted; its e-mail and slug are free at once")
+    @ApiResponse(responseCode = "400", description = "Not exactly one proof, or the proof is wrong or expired, or no signup (generic)", content = @Content)
+    @ApiResponse(responseCode = "409", description = "SIGNUP_PROVISIONING_STARTED: the proof is valid but the shop is already being set up", content = @Content)
+    @ApiResponse(responseCode = "429", description = "OTP_LOCKED or rate limited (Retry-After)", content = @Content)
+    @PostMapping("/abandon")
+    public ResponseEntity<CustomApiResponse<Void>> abandon(
+            @Valid @RequestBody com.example.perfume_budget.platform.dto.TenantAbandonRequest request, HttpServletRequest http) {
+        limiter.checkVerifyIp(ClientIps.rateLimitKey(http));
+        limiter.checkVerifyEmail(request.email());
+        service.abandon(request);
+        return ResponseEntity.ok(CustomApiResponse.success(TenantOnboardingService.ABANDONED_MESSAGE, null));
     }
 
     @Operation(summary = "Verify the e-mail code and start provisioning")
@@ -63,10 +97,13 @@ public class TenantOnboardingController {
         limiter.checkVerifyIp(ClientIps.rateLimitKey(http));
         limiter.checkVerifyEmail(request.email());
         OnboardingStatusResponse r = service.verify(request);
-        String message = "AWAITING_CARD".equals(r.phase())
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(CustomApiResponse.success(verifyMessage(r), r));
+    }
+
+    private static String verifyMessage(OnboardingStatusResponse r) {
+        return "AWAITING_CARD".equals(r.phase())
                 ? (r.cardSetup() != null && r.cardSetup().trialEligible() ? "Card required to start the trial" : "Card required to start the subscription")
                 : "Provisioning started";
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(CustomApiResponse.success(message, r));
     }
 
     @Operation(summary = "Poll the onboarding status (PENDING, PROVISIONING, ACTIVE, FAILED)")

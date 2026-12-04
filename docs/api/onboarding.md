@@ -6,6 +6,8 @@ Status: **v1, documents the behaviour of PROV-02 / PROV-02b as merged on `featur
 
 **PLAN-08h (2026-12-04, owner request, reverses O1):** the member chooses the plan and the billing interval at signup. `POST /signup` takes an optional `plan` code and `interval` (section 3), validated against the plans the sign-up offers; without them the default sign-up plan, monthly, as before.
 
+**SIGNUP-RESUME-01 (2026-12-04, owner request):** an e-mail with an **unfinished** signup (`PENDING`, never verified or verified and still in the card step) is no longer refused for 24 h. `POST /signup` answers `200` with `phase: "RESUME_REQUIRED"` and e-mails a fresh code; the wizard continues with `POST /resume` (section 3c: the code plus the details, which replace the stored ones only when the code is correct). "Start over" calls `POST /abandon` (section 3d) with a proof (the new `signupToken`, the card token or the code) and frees the e-mail and slug at once. A never verified signup holds its slug and e-mail for 60 min only. The old `409 Slug or owner email is already registered` is replaced by `409` with `data.code` `SIGNUP_EMAIL_REGISTERED` (the e-mail has a shop) or `SIGNUP_SLUG_TAKEN`.
+
 | Artifact | Path |
 |---|---|
 | This document | `backend/docs/api/onboarding.md` |
@@ -27,7 +29,9 @@ Every example below tagged `<!-- example: <name> <kind> <Schema> [status] -->` i
 
 | Endpoint | Success | Purpose |
 |---|---|---|
-| `POST /signup` | `201` | Create a PENDING tenant and e-mail a 6-digit code to the owner |
+| `POST /signup` | `201` (`200` resume) | Create a PENDING tenant and e-mail a 6-digit code to the owner; for an e-mail with an unfinished signup, e-mail a fresh code and answer `RESUME_REQUIRED` (SIGNUP-RESUME-01) |
+| `POST /resume` | `202` | SIGNUP-RESUME-01: the code plus the signup details; continue the unfinished signup with the new details (section 3c) |
+| `POST /abandon` | `200` | SIGNUP-RESUME-01: "Start over": delete an unfinished signup with a proof (section 3d) |
 | `POST /verify` | `202` | Check the code; on success start provisioning asynchronously |
 | `POST /resend` | `202` (always) | Issue a fresh code (expired, lost, or after a FAILED attempt) |
 | `GET /status?slug=` | `200` | Poll the onboarding state; URLs once ACTIVE |
@@ -85,13 +89,23 @@ Request (`TenantSignupRequest`):
 }
 ```
 
-Success, `201 Created`. The tenant exists with status `PENDING`; the code is e-mailed after the transaction commits. The response never contains the e-mail, password, code, schema name or ids.
+Success, `201 Created`. The tenant exists with status `PENDING`; the code is e-mailed after the transaction commits. The response never contains the e-mail, password, code, schema name or ids. SIGNUP-RESUME-01: it carries a `signupToken` (`sst_` + 32 base64url characters, single use, stored only as a SHA-256), the proof with which this client can abandon the signup (`POST /abandon`, section 3d) until the code is verified; it dies at the verify. Keep it in memory with the wizard state (never in a URL, log or analytics).
 
 <!-- example: signup-created response StatusEnvelope 201 -->
 ```json
 {
   "description": "Verification code sent",
-  "data": { "slug": "acme-store", "status": "PENDING" }
+  "data": { "slug": "acme-store", "status": "PENDING", "signupToken": "sst_EXAMPLEONLYexampleonlyEXAMPLE001" }
+}
+```
+
+**The e-mail has an unfinished signup (SIGNUP-RESUME-01 AC1): `200 OK`, `phase: "RESUME_REQUIRED"`.** Unfinished means the tenant is `PENDING` and its code was never verified, or it was verified and the signup is still waiting for its card (card step, section 3b). Nothing is created and no stored detail changes: the only effect is a fresh code e-mailed to the stored address, under the `/resend` rules (section 5: not while locked, at most `max-resends` per signup, the cooldown); when those rules send nothing the answer is the same and the latest code stays valid. The card token of a signup in the card step is not touched. `data.slug` is the slug of the request (never the stored one), no token is returned. Continue with `POST /resume` (section 3c). The slug of the request is checked first: taken by another tenant, `409 SIGNUP_SLUG_TAKEN` (and no code).
+
+<!-- example: signup-resume-required response StatusEnvelope 200 -->
+```json
+{
+  "description": "You've already started setting up a shop with this email. Enter the code we sent to continue.",
+  "data": { "slug": "acme-store", "status": "PENDING", "phase": "RESUME_REQUIRED" }
 }
 ```
 
@@ -107,16 +121,26 @@ Failures:
 | 400 | Slug characters or reserved name | `slug may contain only lowercase letters, digits and single hyphens between them`, `slug is reserved` |
 | 400 | Password under 8 or over 72 characters (bean validation, API-01 AC3) | `Validation failed`, `data` = `{ "password": "<message>" }` |
 | 400 | Password over 72 UTF-8 bytes (multi-byte characters) or under 8 after trimming | `Password must be at least 8 characters and at most 72 bytes` |
-| 409 | Slug **or** owner e-mail already registered (including a FAILED tenant), or a concurrent duplicate | `Slug or owner email is already registered` |
+| 409 | SIGNUP-RESUME-01 AC5: the e-mail belongs to a shop that is past the code and card steps (provisioning queued or running, `ACTIVE`, `FAILED`, `SUSPENDED`). The UI offers "Log in" / "Reset password". No code is sent | `This email already has a shop. Log in or reset your password.`, `data` = `{ "code": "SIGNUP_EMAIL_REGISTERED" }` |
+| 409 | The slug belongs to another tenant (any state, an unfinished signup of another e-mail included until it expires) | `This shop address is already taken. Choose another.`, `data` = `{ "code": "SIGNUP_SLUG_TAKEN" }` |
+| 409 | Rare: a concurrent signup took the slug or e-mail between the checks and the insert | `Slug or owner email is already registered`, `data` = `null` (no code: show a generic "try again") |
 | 429 | Rate limit (section 7) | `Too many requests. Please try again later.` + `Retry-After` |
 
-Notes: a stale PENDING signup (default older than 24 h, `onboarding.pending-ttl-hours`) is purged when the same slug or e-mail signs up again, so a later signup can succeed where an earlier one would have returned 409. A live signup cannot be overwritten. The 409 does not say whether slug or e-mail collided. Bean-validation 400s are produced before the rate limiter runs and do not consume tokens; slug and password 400s run after it and do.
+Notes: a stale PENDING signup is purged when the same slug or e-mail signs up again: a **never verified** one (no code accepted, no card step) older than 60 min (`onboarding.unverified-pending-ttl-minutes`, SIGNUP-RESUME-01 AC4: nobody proved the e-mail, so a squatter holds a slug or someone else's e-mail for 60 min at most), any other `PENDING` one (verified, in the card step) older than 24 h, `onboarding.pending-ttl-hours`. A live signup cannot be overwritten; its owner resumes it (section 3c) or abandons it (section 3d). Enumeration: the two codes say which of slug and e-mail collided. This reveals nothing new: slugs are public (store hosts, `/status`) and an e-mail was already revealed by the old 409 sent with an unused slug; the `signup-email` and `signup-ip` limits (section 7) bound probing. Bean-validation 400s are produced before the rate limiter runs and do not consume tokens; slug and password 400s run after it and do.
 
 <!-- example: signup-conflict response ErrorEnvelope 409 -->
 ```json
 {
-  "description": "Slug or owner email is already registered",
-  "data": null
+  "description": "This shop address is already taken. Choose another.",
+  "data": { "code": "SIGNUP_SLUG_TAKEN" }
+}
+```
+
+<!-- example: signup-email-registered response ErrorEnvelope 409 -->
+```json
+{
+  "description": "This email already has a shop. Log in or reset your password.",
+  "data": { "code": "SIGNUP_EMAIL_REGISTERED" }
 }
 ```
 
@@ -235,6 +259,149 @@ What changes for the existing endpoints is **additive only**; the `status` value
 | `GET /card/callback-verify?reference=` | new, public, header `X-Card-Setup-Token`; verifies with Paystack, stores the authorization, refunds the hold, continues provisioning; idempotent for the same reference |
 
 Parsers: a new key is optional, an absent `phase` or `cardRequired` means "no card step" (do not default to `false` and fail on `null`), and an unknown `phase` or `status` falls back to the existing error screen. The two new endpoints have their own rate limits (billing.md section 18), not rows of the table in section 7. The marketing copy "No credit card required" is replaced by the frontend (BILL-FE-02a); the exact wording is the owner's (O30).
+
+## 3c. `POST /resume` (SIGNUP-RESUME-01): continue an unfinished signup
+
+Request (`TenantResumeRequest`): the signup body (section 3, same fields and rules) plus `otp`, the latest code from the e-mail. The
+wizard sends the details it holds (the ones of the signup that answered `RESUME_REQUIRED`); they **replace** the stored ones only when
+the code is correct. The signup is found by `ownerEmail`; `slug` is the slug wanted now (it may differ from the stored one).
+
+<!-- example: resume-request valid TenantResumeRequest -->
+```json
+{
+  "slug": "acme-store",
+  "displayName": "Acme Store",
+  "ownerEmail": "owner@acme-store.example",
+  "ownerFullName": "Ada Owner",
+  "password": "Correct-Horse-9",
+  "plan": "GROWTH",
+  "interval": "ANNUAL",
+  "otp": "123456"
+}
+```
+
+**Where the new details live (design).** Nowhere, until the code is checked: they travel with `/resume`, together with the code.
+Storing them at `/signup` time (for example in `pending_*` columns) would let anybody who knows a victim's e-mail plant their own
+password on the victim's unfinished signup, and the victim's next correct code, typed on the ordinary `/verify` screen, would apply
+it. With `/resume` the details applied are those sent with the correct code, i.e. by the person who reads the e-mail. The cost: the
+wizard keeps the password in memory until `/resume` returns (then clears it, section 12).
+
+Success, `202 Accepted`, exactly like `/verify` (section 4 and 3b): in ONE transaction, under the row locks of the tenant, the
+signup and its card session, the code is burned, the tenant row is **updated in place** (slug and schema name, shop name, plan,
+interval; never a second tenant), the signup row gets the new full name and the BCrypt hash of the new password, and then:
+
+* never verified, no card step: provisioning is queued (`status: "PROVISIONING"`, as `verify-accepted`);
+* the card step applies (a never verified signup on a plan with a card step, or a verified signup that was waiting for its card): a
+  **new** card session with a new `cardSetupToken` (the old token dies), `phase: "AWAITING_CARD"` and the `cardSetup` of the plan
+  just chosen; the description is `Card required to start the trial` (or `... the subscription`);
+* a signup that had a card session but needs none any more (free plan without a trial, billing switched off): provisioning, with
+  `phase: "PROVISIONING"`, `cardRequired: false`.
+
+<!-- example: resume-accepted response StatusEnvelope 202 -->
+```json
+{
+  "description": "Provisioning started",
+  "data": { "slug": "acme-store", "status": "PROVISIONING" }
+}
+```
+
+Failures:
+
+| HTTP | When | `description` (data) |
+|---|---|---|
+| 400 | Wrong, expired or already used code; no unfinished signup for this e-mail (none, or provisioning started) | `Invalid or expired verification code` (identical for all) |
+| 400 | Validation, slug and password rules, `SIGNUP_PLAN_UNAVAILABLE`, `SIGNUP_INTERVAL_INVALID` (as section 3). Checked before the code: no attempt is counted, the code is not used | as section 3 |
+| 409 | The code is correct but the new slug belongs to another tenant. **Nothing changes and the code is not used up**: choose another slug and POST again with the same code | `This shop address is already taken. Choose another.`, `data` = `{ "code": "SIGNUP_SLUG_TAKEN" }` |
+| 429 | `OTP_LOCKED` + `Retry-After`: the SAME counter and lock as `/verify` and `/abandon` (5 wrong codes on any of them lock all three for 15 min); `ONBOARDING_BUSY` (the code is handed back); rate limits `verify-ip` and `verify-email` (shared with `/verify`, section 7) | as section 4 |
+
+<!-- example: resume-slug-taken response ErrorEnvelope 409 -->
+```json
+{
+  "description": "This shop address is already taken. Choose another.",
+  "data": { "code": "SIGNUP_SLUG_TAKEN" }
+}
+```
+
+<!-- example: resume-request-missing-otp invalid TenantResumeRequest 400 -->
+```json
+{ "slug": "acme-store", "displayName": "Acme Store", "ownerEmail": "owner@acme-store.example", "ownerFullName": "Ada Owner", "password": "Correct-Horse-9" }
+```
+
+Brute force: a code is 6 digits; every wrong code on `/verify`, `/resume` or `/abandon` counts toward one per-signup counter (5, then
+a 15 min lock that no resend or resume lifts), a resume trigger is a resend (at most `max-resends` codes per signup, the cooldown), and
+the per-IP and per-e-mail verify buckets apply. `/verify` keeps working on a resumed signup (it then keeps the stored details).
+
+Races (all serialised by row locks, in the order tenant, signup, card session, the same order as the purge and the provisioning
+claim): two resumes with the same code: one wins, the other gets `400` (the code is burned); resume against `/abandon`: whichever locks
+first wins, the other gets `400`; resume against the provisioning worker or the card callback: a resume that finds the card on file or
+the tenant claimed answers `400`.
+
+## 3d. `POST /abandon` (SIGNUP-RESUME-01): "Start over"
+
+Request (`TenantAbandonRequest`): `email` (required) and **exactly one** proof: `signupToken` (from the 201 of `/signup`, valid until the
+code is verified), `cardSetupToken` (from `/verify` or `/resume`, while it is valid, at most 30 min) or `otp` (the latest code from the
+e-mail). Never by e-mail alone.
+
+<!-- example: abandon-request valid TenantAbandonRequest -->
+```json
+{ "email": "owner@acme-store.example", "signupToken": "sst_EXAMPLEONLYexampleonlyEXAMPLE001" }
+```
+
+<!-- example: abandon-request-code valid TenantAbandonRequest -->
+```json
+{ "email": "owner@acme-store.example", "otp": "123456" }
+```
+
+Success, `200 OK`: the signup was unfinished (`PENDING`, never verified or still waiting for its card) and is deleted at once (the
+tenant row, the signup row with the password hash, and the card session); its e-mail and slug are free for a new signup immediately.
+
+<!-- example: abandon-accepted response AbandonEnvelope 200 -->
+```json
+{
+  "description": "Signup cancelled. You can start again.",
+  "data": null
+}
+```
+
+Failures:
+
+| HTTP | When | `description` (data) |
+|---|---|---|
+| 400 | Not exactly one proof (bean validation for the e-mail as usual) | `Send exactly one of otp, signupToken or cardSetupToken` |
+| 400 | The proof is wrong, expired or already dead, or no signup has this e-mail (identical for all). A wrong `otp` counts toward the shared lockout | `Invalid or expired code or token` |
+| 409 | The proof is valid but provisioning started (card on file, provisioning queued or running, `FAILED`, `ACTIVE`): nothing is deleted | `This shop is already being set up and can no longer be cancelled.`, `data` = `{ "code": "SIGNUP_PROVISIONING_STARTED" }` |
+| 429 | `OTP_LOCKED` (an `otp` proof while the signup is locked), rate limits `verify-ip` / `verify-email` (shared with `/verify`) | as section 4 |
+
+<!-- example: abandon-invalid response ErrorEnvelope 400 -->
+```json
+{
+  "description": "Invalid or expired code or token",
+  "data": null
+}
+```
+
+<!-- example: abandon-provisioning-started response ErrorEnvelope 409 -->
+```json
+{
+  "description": "This shop is already being set up and can no longer be cancelled.",
+  "data": { "code": "SIGNUP_PROVISIONING_STARTED" }
+}
+```
+
+<!-- example: abandon-no-proof invalid TenantAbandonRequest 400 -->
+```json
+{ "email": "owner@acme-store.example" }
+```
+
+<!-- example: abandon-two-proofs invalid TenantAbandonRequest 400 -->
+```json
+{ "email": "owner@acme-store.example", "otp": "123456", "signupToken": "sst_EXAMPLEONLYexampleonlyEXAMPLE001" }
+```
+
+The decision is taken under the row locks (tenant, signup, card session) and the delete is conditional on `PENDING`, so a provisioning
+claim, a verify, a resume or the card callback that wins the race makes the abandon answer `400` or `409`, never a half-deleted signup.
+Known edge: a member who paid the card-step hold at Paystack and abandons before the callback returns leaves that hold for the
+reconciliation (the same as a signup purged by the TTL).
 
 ## 4. `POST /verify`
 
@@ -428,7 +595,7 @@ existence oracle for anybody who calls it directly (per-IP throttled only). It e
 Rules worth coding against:
 
 - The API reports a verified-but-not-yet-claimed `PENDING` tenant as `PROVISIONING`; that is why `verify` answers `PROVISIONING` at once. `PENDING` in a poll therefore always means "waiting for the owner's code".
-- `PENDING` before the code is entered never moves on its own. An abandoned signup is purged after 24 h but only when someone signs up with the same slug or e-mail (there is no scheduled purge yet).
+- `PENDING` before the code is entered never moves on its own. A verified signup still in the card step is purged after 24 h but only when someone signs up with the same slug or e-mail (there is no scheduled purge yet); a never verified one on the same trigger after 60 min (SIGNUP-RESUME-01). Its owner can also resume it (section 3c) or abandon it at once (section 3d).
 - `FAILED` is recoverable: the old code is dead (single use), so call `/resend`, then `/verify` with the new code. `/resend` never changes the tenant status: `/status` keeps returning `FAILED` after a resend and only moves on after the next `/verify` is accepted (then `PROVISIONING`). After `max-resends` (3) failures and resends the signup is stuck until the purge, and a user-facing "contact support" path is needed. A FAILED tenant cannot be re-signed-up (`409`).
 - **Crash window.** If the JVM dies after `/verify` was accepted but before the provisioning worker claims the tenant, it stays `PENDING` with `verified_at` set and `/status` reports `PROVISIONING` indefinitely: `/resend` is a no-op for it, `/verify` answers `400` (the code is burned), and no sweeper exists, so nothing recovers it until the 24 h purge triggered by a signup that reuses its slug or e-mail. The UI's 3 minute polling timeout and "contact support" path cover it (see PROV-04/PROV-05).
 - `ACTIVE` is final for onboarding. Provisioning typically takes a few seconds (schema creation and migrations) but has no documented upper bound.
@@ -449,6 +616,8 @@ Token buckets, in memory **per JVM instance** (N instances multiply the effectiv
 | `find-store-ip` | client IP | 10 | 600 s |
 | `find-store-slug` | typed store name (trimmed, lower case) | 3 | 3600 s |
 | `plans-ip` | client IP (`GET /plans`, PLAN-01) | 60 | 60 s |
+
+`POST /resume` and `POST /abandon` (SIGNUP-RESUME-01) have no rows of their own: they spend the `verify-ip` and `verify-email` tokens (keyed on `ownerEmail` / `email`), so the code-guessing budget of a signup is one budget across the three endpoints. A signup that answers `RESUME_REQUIRED` spends `signup-ip` and `signup-email` tokens like any signup.
 
 A throttled request gets `429`, `Retry-After: <whole seconds, >= 1>`, and `Too many requests. Please try again later.` Where an endpoint has both an IP and an e-mail limiter, both must pass.
 
@@ -522,7 +691,9 @@ Flow: `signup` -> OTP screen -> `verify` -> progress screen polling `status` -> 
 - **Wrong code (400).** Show one generic message ("That code is invalid or has expired") and a remaining-attempts hint is not available (the server does not return it). Allow at most 5 tries in the UI.
 - **Lockout (429 on verify).** Disable the input, show "Too many incorrect codes. Try again in N minutes" using `Retry-After` when readable (else 15 minutes). Resend does **not** unlock; do not suggest it as a way out while locked.
 - **Resend.** Enforce a 60 s countdown before enabling the button, show at most 3 resends, and use neutral wording ("If the details match, we sent a new code") because the response is identical in every case. A new code invalidates the previous one: say so.
-- **409 on signup.** Say the slug or e-mail is already registered, offer another slug, and do not claim which one. For "my signup is stuck" show the resend path.
+- **409 on signup (SIGNUP-RESUME-01).** Branch on `data.code`: `SIGNUP_EMAIL_REGISTERED` -> "This email already has a shop" with "Log in" and "Reset password" links; `SIGNUP_SLUG_TAKEN` -> offer another shop address; no code (rare race) -> a generic "try again".
+- **200 `RESUME_REQUIRED` on signup.** Show "You've already started setting up a shop with this email. Enter the code we sent to continue." with the code input, then `POST /resume` with the code and the details still in the form (keep the password in memory only until `/resume` returns, then clear it). Continue at the returned step: the card step with the new `cardSetupToken`, or the progress screen. On `409 SIGNUP_SLUG_TAKEN` let the member change the shop address and resubmit with the same code. Wrong code, lockout and resend as for `/verify`.
+- **"Start over".** Call `POST /abandon` with the proof you hold, then reset the form: the `signupToken` on the code screen of a fresh signup, the `cardSetupToken` in the card step, otherwise the code from the e-mail. Without any proof only reset the form: the next signup with the e-mail answers `RESUME_REQUIRED` (a never verified signup frees itself after 60 min). Never store the tokens beyond the wizard's memory.
 - **429 anywhere.** Back off using `Retry-After` if present, else the documented window; never retry in a tight loop.
 - **Never log or persist the password** (client logs, analytics, error trackers, Redux or URL state, `localStorage`). Do not echo it back or put it in query strings. Clear it from memory after signup returns. Keep the OTP out of logs and analytics too. Redact request bodies in Sentry or similar for these routes.
 - Treat `description` as display-only; branch on HTTP status. For `400` with an object in `data`, map `data[field]` to the form field (`slug`, `displayName`, `ownerEmail`, `ownerFullName`, `password`); the other `400`s (slug and password rules) carry only `description`, so show them next to the slug or password field based on which rules you pre-checked.
@@ -532,6 +703,6 @@ Flow: `signup` -> OTP screen -> `verify` -> progress screen polling `status` -> 
 1. No machine-readable error codes in the shared envelope; clients must key on HTTP status. A stable `code` field would need a change in `GlobalExceptionHandler` and every client.
 2. (Resolved by DOMAIN-01: `Retry-After` is now exposed via CORS, section 11.)
 3. No slug-availability endpoint (section 8).
-4. FAILED owners get at most 3 resends; after that the signup is stuck until the 24 h purge, which only runs on slug or e-mail reuse.
+4. FAILED owners get at most 3 resends; after that the signup is stuck until the 24 h purge, which only runs on slug or e-mail reuse. The same cap covers resume triggers (SIGNUP-RESUME-01): a member who used up the codes of a verified signup in the card step can abandon it with a valid card token, else waits for the purge.
 5. Rate limits are per JVM; there is no shared (Redis) limiter.
 6. Swagger UI and `/v3/api-docs` are `permitAll` and not disabled in prod; tracked as SEC-01 (see `openapi-onboarding.json`).
