@@ -263,6 +263,7 @@ public class AuthServiceImpl implements AuthService {
                 .profilePicture(user.getImageUrl() != null ? user.getImageUrl() : "")
                 .role(user.getRoles())
                 .permissions(permissions)
+                .shopName(com.example.perfume_budget.tenancy.TenantContext.getDisplayName())
                 .build();
     }
 }

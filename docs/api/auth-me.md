@@ -1,8 +1,8 @@
 # GET /api/v1/auth/me for staff: role and effective permissions (API-RD-06, backend part)
 
 Question from the board: does the backend already expose what a front-desk UI shell needs, the **role** and the
-**effective permissions** of the signed-in account? **Yes, for both `ADMIN` and `FRONT_DESK`. No field was added, no code
-changed**; this page documents the contract and pins it with tests. Which screens a front-desk login gets is a product
+**effective permissions** of the signed-in account? **Yes, for both `ADMIN` and `FRONT_DESK`. No field was added for that,
+no code changed** (RECEIPT-02 later added `shopName`, see below); this page documents the contract and pins it with tests. Which screens a front-desk login gets is a product
 decision and is **not** made here (see "Options for the product decision").
 
 ## Contract
@@ -17,7 +17,8 @@ a platform token get `401`; a deactivated account's token is refused (`401`). Th
   "data": {
     "id": 17, "email": "desk@shop.example", "fullName": "Ama Desk", "profilePicture": "",
     "role": "FRONT_DESK",
-    "permissions": ["CUSTOMER_SEARCH", "WALK_IN_ORDER_CREATE", "WALK_IN_ORDER_VIEW"]
+    "permissions": ["CUSTOMER_SEARCH", "WALK_IN_ORDER_CREATE", "WALK_IN_ORDER_VIEW"],
+    "shopName": "Depot Perfumes"
   }
 }
 ```
@@ -28,7 +29,8 @@ a platform token get `401`; a deactivated account's token is refused (`401`). Th
   "data": {
     "id": 1, "email": "owner@shop.example", "fullName": "Shop Owner", "profilePicture": "https://cdn.example.com/p.png",
     "role": "ADMIN",
-    "permissions": []
+    "permissions": [],
+    "shopName": "Depot Perfumes"
   }
 }
 ```
@@ -38,6 +40,7 @@ a platform token get `401`; a deactivated account's token is refused (`401`). Th
 | `role` | `ADMIN`, `FRONT_DESK` or `CUSTOMER` |
 | `permissions` | the **effective** front-desk permissions (`FrontDeskPermission`, order not significant): the tenant's default template (enabled entries) plus the account's allowed overrides, minus its denied overrides: exactly what `GET /admin/front-desk/users/{id}/permissions` shows as `effectivePermissions` ([team-staff.md](team-staff.md)) |
 | `profilePicture` | image URL, `""` (never `null`) when none |
+| `shopName` | RECEIPT-02: the shop's **registered name** (`master.tenants.display_name`, the name given at sign-up and shown in the platform console) of the shop the request resolved to (Origin host, or the dev `X-Tenant-ID` header). Same value for every role of that shop, never another shop's. `null` only when no tenant is bound, which the tenant routes never answer (`/me` without a tenant is refused before the controller), so a signed-in client always gets a string; a client should still fall back (e.g. to the subdomain) when it is `null` or blank. Not plan-gated |
 
 Rules a client must follow:
 
@@ -51,6 +54,10 @@ Rules a client must follow:
    is visible on the user's very next `/me` (and enforced on the very next request); the session need not be re-created.
    A shell that cached the set should refetch `/me` on focus or after a `403`.
 5. The set is per tenant: the same e-mail in another shop has its own role and permissions.
+6. **`shopName` is read per request, not stored in the token.** It is copied from the master tenant row the request was
+   resolved from (that lookup already happens on every request, so it costs no extra query and is not cached). A change of
+   the registered name shows on the very next `/me`. It is the same object in `data.auth` of login, `verify-login-otp`,
+   `verify-otp` and `PATCH /auth/me`.
 
 Related, unchanged by this page: `PATCH /auth/me` (own full name only) and `POST /auth/change-password` work for any signed-in
 role including `FRONT_DESK` and answer the same `AuthResponse`; a password change signs the account's other sessions out
@@ -90,7 +97,8 @@ seeded, a front-desk account holds the new permissions only if an admin grants t
 
 A shell needs to know who is signed in, what they may do and where to land. `role` + `permissions` + `fullName` +
 `profilePicture` cover that; the frontend's `schema.ts` already types `permissions: string[]`. The permission to screen map
-is the table above (static, so it belongs in the frontend). The shop's name and theme come from `GET /theme`. Not added on
+is the table above (static, so it belongs in the frontend). The shop's registered name is `shopName` (added by RECEIPT-02
+for the walk-in receipt; `GET /theme` carries the theme document (tokens, assets, pages, social links), not the registered name). Not added on
 purpose: a precomputed `isAdmin`/`allPermissions` flag (it only repeats `role`), the template, or the overrides (admin-only
 data of `GET /admin/front-desk/**`).
 
