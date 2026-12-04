@@ -78,6 +78,16 @@ public class PlanService {
                 .orElseThrow(() -> new IllegalStateException("no default sign-up plan is configured"));
     }
 
+    /**
+     * PLAN-08h (onboarding.md 3): the id of the plan with this exact code when the sign-up offers it: {@code active} and
+     * {@code isPublic}, or the {@code isDefaultForSignup} plan (which may be unlisted). Empty for every other case (unknown,
+     * inactive, hidden), so the caller answers one 400 that never says whether a hidden plan exists.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Long> signupPlanId(String code) {
+        return plans.findByCode(code).filter(p -> p.isDefaultForSignup() || (p.isActive() && p.isPublic())).map(Plan::getId);
+    }
+
     /** One plan's entitlements in catalog order (PLAN-02 seam). Empty when the plan does not exist. */
     @Transactional(readOnly = true)
     public Optional<List<EntitlementView>> entitlements(long planId) {
