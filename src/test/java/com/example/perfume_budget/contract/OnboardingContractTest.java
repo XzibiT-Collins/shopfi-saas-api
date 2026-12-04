@@ -472,8 +472,15 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
         sql("INSERT INTO master.plans (code, name, monthly_price_pesewas, annual_discount_percent, currency, trial_days, transaction_fee_bps, "
                 + "is_public, is_default_for_signup, highlighted, marketing_bullets, sort_order, active, version, updated_at) VALUES "
                 + "('HIDDEN_DEAL','Hidden',100,0,'GHS',0,0,false,false,false,'[]'::jsonb,90,true,0,now()),"
-                + "('OLD_PLAN','Old',100,0,'GHS',0,0,true,false,false,'[]'::jsonb,91,false,0,now())");
+                + "('OLD_PLAN','Old',100,0,'GHS',0,0,true,false,false,'[]'::jsonb,91,false,0,now()),"
+                + "('PRIME','Prime',100,0,'GHS',0,0,true,false,false,'[]'::jsonb,92,true,0,now())");
         try {
+            // a dotless i upper-cases onto the offered code PRIME: refused before upper-casing (ASCII codes only)
+            ObjectNode dotless = payload("signup-request").put("slug", "plan-dotless").put("ownerEmail", "dotless@off.example").put("plan", "pr\u0131me");
+            MvcResult dl = postJson("/signup", dotless.toString(), "203.0.113.73");
+            assertEquals(400, dl.getResponse().getStatus(), dl.getResponse().getContentAsString());
+            assertEquals("SIGNUP_PLAN_UNAVAILABLE", body(dl).get("data").get("code").asText());
+            assertEquals(0L, count("SELECT count(*) FROM master.tenants WHERE slug = 'plan-dotless'"));
             for (String code : new String[]{"HIDDEN_DEAL", "OLD_PLAN", "hidden_deal"}) {
                 ObjectNode p = payload("signup-request").put("slug", "plan-off-" + code.toLowerCase().replace('_', '-'))
                         .put("ownerEmail", code.toLowerCase() + "@off.example").put("plan", code);
@@ -487,7 +494,7 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
             assertSignedUpOn("plan-unlisted-default", "STARTER", "MONTHLY");
         } finally {
             sql("UPDATE master.plans SET is_public = true WHERE code = 'STARTER'");
-            sql("DELETE FROM master.plans WHERE code IN ('HIDDEN_DEAL','OLD_PLAN')");
+            sql("DELETE FROM master.plans WHERE code IN ('HIDDEN_DEAL','OLD_PLAN','PRIME')");
         }
     }
 
