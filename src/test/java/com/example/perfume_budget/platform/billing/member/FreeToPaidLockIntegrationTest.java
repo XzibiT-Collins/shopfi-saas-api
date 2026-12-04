@@ -230,13 +230,15 @@ class FreeToPaidLockIntegrationTest extends AbstractMemberBillingIntegrationTest
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
         assertThat(subscriptionField("access_state")).isEqualTo("FULL");
         assertThat(subscriptionField("complimentary")).isEqualTo("true");
-        // a move that also cancels: canceled (read-only), never locked
+        // a move that also cancels: canceled (read-only), never locked, no mail. (PLAN-08g: the paid store set up above was provisioned
+        // as a MANUAL store awaiting payment while payable, which rightly queued its own FIRST_PAYMENT_REQUIRED: counted from here.)
         putFree(tenantId);
+        long mailsBefore = firstPaymentMails();
         assertThat(move("{\"planId\":" + PAID + ",\"subscriptionStatus\":\"CANCELED\"}").getStatus()).isEqualTo(200);
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("CANCELED");
         assertThat(scalar("SELECT count(*) FROM master.billing_subscription_transitions WHERE tenant_id = ? AND event = 'PAID_PLAN_ASSIGNED'", tenantId))
                 .isZero();
-        assertThat(firstPaymentMails()).isZero();
+        assertThat(firstPaymentMails()).as("the cancelling move sends nothing").isEqualTo(mailsBefore);
     }
 
     @Test

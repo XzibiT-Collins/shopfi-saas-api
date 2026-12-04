@@ -51,12 +51,22 @@ public class Tenant {
     private TenantStatus status;
 
     /**
-     * PLAN-01: the tenant's plan ({@code master.plans.id}). Set only by the server: sign-up and provisioning take the
-     * {@code is_default_for_signup} plan, the platform console changes it ({@code PUT /platform/tenants/{slug}/plan});
-     * no client field selects it.
+     * PLAN-01: the tenant's plan ({@code master.plans.id}). PLAN-08h: sign-up takes the plan the member chose (validated
+     * against the offered plans by the server) or the {@code is_default_for_signup} plan; the platform console changes it
+     * ({@code PUT /platform/tenants/{slug}/plan}).
      */
     @Column(name = "plan_id", nullable = false)
     private Long planId;
+
+    /**
+     * PLAN-08h: the billing interval chosen at sign-up (MONTHLY when none was sent, and for every tenant created before V63). Read by
+     * provisioning when it creates the subscription (card step amount, trial first charge, first payment, locked price).
+     */
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "signup_interval", nullable = false, length = 10)
+    private com.example.perfume_budget.platform.billing.state.BillingInterval signupInterval =
+            com.example.perfume_budget.platform.billing.state.BillingInterval.MONTHLY;
 
     /** PLAN-01: TRIALING from sign-up; ACTIVE / CANCELED from the console; PAST_DUE from PLAN-06 billing. */
     @Builder.Default

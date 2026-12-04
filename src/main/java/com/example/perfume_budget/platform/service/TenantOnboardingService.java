@@ -66,6 +66,12 @@ public class TenantOnboardingService {
     /** API-01 AC0: stable {@code data.code} of the two verify 429s (a 15 minute lockout vs a 30 second executor-busy). */
     public static final String CODE_OTP_LOCKED = "OTP_LOCKED";
     public static final String CODE_BUSY = "ONBOARDING_BUSY";
+    /** PLAN-08h (onboarding.md 3): the signup named a plan the sign-up does not offer (one answer for every reason). */
+    public static final String CODE_PLAN_UNAVAILABLE = "SIGNUP_PLAN_UNAVAILABLE";
+    public static final String CODE_INTERVAL_INVALID = "SIGNUP_INTERVAL_INVALID";
+    static final String PLAN_UNAVAILABLE_MESSAGE = "This plan is not available for sign-up. Choose one of the plans on the pricing page.";
+    static final String INTERVAL_INVALID_MESSAGE = "Choose monthly or annual billing.";
+    private static final java.util.regex.Pattern PLAN_CODE = java.util.regex.Pattern.compile("^[A-Za-z][A-Za-z0-9_]{1,31}$");
 
     static final String GENERIC_VERIFY_FAILURE = "Invalid or expired verification code";
     private static final int MIN_PASSWORD = 8;
@@ -116,6 +122,8 @@ public class TenantOnboardingService {
             throw new BadRequestException("Password must be at least " + MIN_PASSWORD + " characters and at most "
                     + MAX_PASSWORD_BYTES + " bytes");
         }
+        String planCode = requestedPlanCode(req.plan()); // null = the default sign-up plan (old clients)
+        com.example.perfume_budget.platform.billing.state.BillingInterval interval = requestedInterval(req.interval());
         String displayName = req.displayName().strip();
         String fullName = req.ownerFullName().strip();
         if (displayName.isEmpty() || fullName.isEmpty()) {
@@ -133,12 +141,15 @@ public class TenantOnboardingService {
                 if (tenantRepository.existsBySlug(slug) || tenantRepository.existsByOwnerEmail(email)) {
                     throw new DuplicateResourceException("Slug or owner email is already registered");
                 }
+                // PLAN-08h: the chosen plan, validated in THIS transaction (a plan deactivated meanwhile is refused), or the
+                // default sign-up plan when none was sent; TRIALING, trial end null until provisioning completes
+                long planId = planCode == null ? planService.defaultSignupPlanId()
+                        : planService.signupPlanId(planCode).orElseThrow(TenantOnboardingService::planUnavailable);
                 Tenant tenant = tenantRepository.saveAndFlush(Tenant.builder()
                         .slug(slug).displayName(displayName).schemaName(schemaName)
                         .status(TenantStatus.PENDING)
-                        // PLAN-01 (owner O1): always the default sign-up plan, TRIALING, trial end null until provisioning
-                        // completes; the request has no plan field (a client `plan` is ignored)
-                        .planId(planService.defaultSignupPlanId())
+                        .planId(planId)
+                        .signupInterval(interval)
                         .subscriptionStatus(com.example.perfume_budget.platform.enums.SubscriptionStatus.TRIALING)
                         .ownerEmail(email).build());
                 signupRepository.saveAndFlush(TenantSignup.builder()
@@ -154,6 +165,39 @@ public class TenantOnboardingService {
         eventPublisher.publishEvent(new UserRegistrationEvent(email, otp));
         log.info("Onboarding signup accepted for slug {}", slug);
         return new OnboardingStatusResponse(slug, TenantStatus.PENDING.name(), null, null);
+    }
+
+    /** PLAN-08h: null when no plan was sent; the upper-cased code when it is well formed; 400 otherwise (blank included). */
+    static String requestedPlanCode(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String v = raw.strip();
+        if (!PLAN_CODE.matcher(v).matches()) { // ASCII only BEFORE upper-casing, so no other string can map onto a code
+            throw planUnavailable();
+        }
+        return v.toUpperCase(Locale.ROOT);
+    }
+
+    /** PLAN-08h: MONTHLY when none was sent; MONTHLY or ANNUAL in any case; 400 otherwise. */
+    static com.example.perfume_budget.platform.billing.state.BillingInterval requestedInterval(String raw) {
+        if (raw == null) {
+            return com.example.perfume_budget.platform.billing.state.BillingInterval.MONTHLY;
+        }
+        String v = raw.strip();
+        if (v.equalsIgnoreCase("MONTHLY")) {
+            return com.example.perfume_budget.platform.billing.state.BillingInterval.MONTHLY;
+        }
+        if (v.equalsIgnoreCase("ANNUAL")) {
+            return com.example.perfume_budget.platform.billing.state.BillingInterval.ANNUAL;
+        }
+        throw new com.example.perfume_budget.exception.ApiCodeException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                CODE_INTERVAL_INVALID, INTERVAL_INVALID_MESSAGE);
+    }
+
+    private static com.example.perfume_budget.exception.ApiCodeException planUnavailable() {
+        return new com.example.perfume_budget.exception.ApiCodeException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                CODE_PLAN_UNAVAILABLE, PLAN_UNAVAILABLE_MESSAGE);
     }
 
     // ------------------------------------------------------------------------------------------ verify

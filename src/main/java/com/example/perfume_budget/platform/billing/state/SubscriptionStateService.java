@@ -37,6 +37,10 @@ public class SubscriptionStateService {
     private final ApplicationEventPublisher events;
     private final com.example.perfume_budget.platform.billing.settings.BillingHealthService health;
     private final com.example.perfume_budget.platform.billing.BillingClock clock;
+    /** PLAN-08g (billing.md 7.13.5): queues FIRST_PAYMENT_REQUIRED for a MANUAL store created awaiting payment while payable now. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.example.perfume_budget.platform.billing.lock.ManualAwaitingNotice manualAwaitingNotice;
     @PersistenceContext
     private EntityManager em;
 
@@ -273,9 +277,9 @@ public class SubscriptionStateService {
      * @return true when the subscription was created here
      */
     private boolean startAwaitingActivationIfNoTrial(long tenantId) {
-        List<Object[]> rows = jdbc.query("SELECT t.plan_id, p.trial_days, p.monthly_price_pesewas FROM master.tenants t "
+        List<Object[]> rows = jdbc.query("SELECT t.plan_id, p.trial_days, p.monthly_price_pesewas, t.signup_interval FROM master.tenants t "
                 + "JOIN master.plans p ON p.id = t.plan_id WHERE t.id = ? AND t.trial_ends_at IS NULL",
-                (rs, i) -> new Object[] {rs.getLong(1), rs.getInt(2), rs.getLong(3)}, tenantId);
+                (rs, i) -> new Object[] {rs.getLong(1), rs.getInt(2), rs.getLong(3), BillingInterval.valueOf(rs.getString(4))}, tenantId);
         if (rows.isEmpty() || (int) rows.get(0)[1] > 0) {
             return false;
         }
@@ -283,9 +287,16 @@ public class SubscriptionStateService {
             openFreePlan(tenantId);
             return true;
         }
+        // PLAN-08h: the interval chosen at signup and the plan's catalog price for it
+        BillingInterval interval = (BillingInterval) rows.get(0)[3];
+        long planId = (long) rows.get(0)[0];
+        long price = catalogPrice(planId, interval);
         BillingEvent e = BillingEvent.of(BillingEventType.AWAITING_PAYMENT_STARTED, clock.now())
-                .withPlan((long) rows.get(0)[0], BillingInterval.MONTHLY).withLockedPrice((long) rows.get(0)[2]);
-        startAwaitingPayment(tenantId, e, BillingActor.SYSTEM);
+                .withPlan(planId, interval).withLockedPrice(price);
+        Applied created = startAwaitingPayment(tenantId, e, BillingActor.SYSTEM);
+        if (manualAwaitingNotice != null) { // PLAN-08g: the e-mail when the store can be paid now (billing on, keys verified)
+            manualAwaitingNotice.created(tenantId, created.after());
+        }
         return true;
     }
 
@@ -403,7 +414,9 @@ public class SubscriptionStateService {
         if (locked.isPresent()) {
             return locked.get();
         }
-        Map<String, Object> t = jdbc.queryForMap("SELECT plan_id, subscription_status, trial_ends_at FROM master.tenants WHERE id = ? FOR UPDATE", tenantId);
+        Map<String, Object> t = jdbc.queryForMap("SELECT plan_id, subscription_status, trial_ends_at, signup_interval FROM master.tenants WHERE id = ? FOR UPDATE", tenantId);
+        // PLAN-08h: the interval chosen at signup (MONTHLY for every tenant from before V63)
+        BillingInterval interval = BillingInterval.valueOf(String.valueOf(t.get("signup_interval")));
         String status = String.valueOf(t.get("subscription_status"));
         LifecycleStatus l = switch (status) {
             case "CANCELED" -> LifecycleStatus.CANCELED;
@@ -411,11 +424,11 @@ public class SubscriptionStateService {
             default -> LifecycleStatus.TRIALING;
         };
         Object trial = t.get("trial_ends_at");
-        SubState s = new SubState(tenantId, ((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY, l, false, false, null,
+        SubState s = new SubState(tenantId, ((Number) t.get("plan_id")).longValue(), interval, l, false, false, null,
                 PaymentStatus.NONE, l == LifecycleStatus.CANCELED ? AccessState.READ_ONLY : AccessState.FULL, BillingMode.MANUAL, false,
                 null, null, null, null, trial == null ? null : ((java.sql.Timestamp) trial).toInstant(),
                 // review Q-1 / Q-2: an ACTIVE row says what it pays; a trial or an ended row has no frozen price (it follows the catalog)
-                l == LifecycleStatus.ACTIVE ? catalogPrice(((Number) t.get("plan_id")).longValue(), BillingInterval.MONTHLY) : null,
+                l == LifecycleStatus.ACTIVE ? catalogPrice(((Number) t.get("plan_id")).longValue(), interval) : null,
                 null, null, null, 0,
                 null, null, null, null, null, java.util.List.of(), 0);
         repository.insert(s);

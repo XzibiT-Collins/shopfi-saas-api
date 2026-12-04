@@ -35,15 +35,30 @@ class TenantSignupRequestValidationTest {
         assertThat(invalidFields("abc", "x".repeat(73))).containsExactly("password");
     }
 
-    /** PLAN-01 / Security requirement 3: neither the public signup body nor the saga input has a plan, status or trial field. */
+    /**
+     * PLAN-01 / Security requirement 3, as amended by PLAN-08h (owner 2026-12-04): the public signup body may name a plan CODE and an
+     * interval, nothing else about the subscription (no price, status, trial or subscription field: the server derives all of them from
+     * its catalog); the saga input has none of them.
+     */
     @org.junit.jupiter.api.Test
-    void signupAndProvisioningRequestsHaveNoClientPlanStatusOrTrialField() {
-        for (Class<?> c : new Class<?>[]{TenantSignupRequest.class, com.example.perfume_budget.tenancy.ProvisioningRequest.class}) {
-            for (java.lang.reflect.RecordComponent rc : c.getRecordComponents()) {
-                org.assertj.core.api.Assertions.assertThat(rc.getName().toLowerCase(java.util.Locale.ROOT))
-                        .as(c.getSimpleName() + "." + rc.getName())
-                        .doesNotContain("plan").doesNotContain("status").doesNotContain("trial").doesNotContain("subscription");
+    void signupAndProvisioningRequestsHaveNoClientPriceStatusOrTrialField_onlyAPlanCodeAndAnInterval() {
+        java.util.List<String> signup = new java.util.ArrayList<>();
+        for (java.lang.reflect.RecordComponent rc : TenantSignupRequest.class.getRecordComponents()) {
+            signup.add(rc.getName());
+            if (!rc.getName().equals("plan")) {
+                org.assertj.core.api.Assertions.assertThat(rc.getName().toLowerCase(java.util.Locale.ROOT)).as("TenantSignupRequest." + rc.getName())
+                        .doesNotContain("plan").doesNotContain("status").doesNotContain("trial").doesNotContain("subscription")
+                        .doesNotContain("price").doesNotContain("amount");
             }
+            if (rc.getName().equals("plan") || rc.getName().equals("interval")) {
+                org.assertj.core.api.Assertions.assertThat(rc.getType()).as("a code, never a plan object or id").isEqualTo(String.class);
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(signup).contains("plan", "interval");
+        for (java.lang.reflect.RecordComponent rc : com.example.perfume_budget.tenancy.ProvisioningRequest.class.getRecordComponents()) {
+            org.assertj.core.api.Assertions.assertThat(rc.getName().toLowerCase(java.util.Locale.ROOT))
+                    .as("ProvisioningRequest." + rc.getName())
+                    .doesNotContain("plan").doesNotContain("status").doesNotContain("trial").doesNotContain("subscription");
         }
     }
 }

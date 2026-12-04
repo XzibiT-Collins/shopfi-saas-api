@@ -18,7 +18,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -50,7 +49,6 @@ import java.util.regex.Pattern;
  */
 @RestController
 @RequestMapping("/api/v1/theme")
-@RequiredArgsConstructor
 public class StoreThemeController {
 
     static final String CACHE_CONTROL = "public, max-age=60, s-maxage=300, stale-while-revalidate=600";
@@ -67,6 +65,19 @@ public class StoreThemeController {
     private static final ObjectMapper STRICT = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     private final ThemeService themeService;
+    /** PLAN-09: decides between the saved theme and the platform default (null only in unit tests: always the saved theme). */
+    private final com.example.perfume_budget.theme.StorefrontTheme storefront;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public StoreThemeController(ThemeService themeService, com.example.perfume_budget.theme.StorefrontTheme storefront) {
+        this.themeService = themeService;
+        this.storefront = storefront;
+    }
+
+    /** Unit tests of the headers: the saved theme is always served. */
+    public StoreThemeController(ThemeService themeService) {
+        this(themeService, null);
+    }
 
     @GetMapping
     public ResponseEntity<CustomApiResponse<JsonNode>> getTheme(
@@ -95,14 +106,18 @@ public class StoreThemeController {
     }
 
     ResponseEntity<CustomApiResponse<JsonNode>> getTheme(boolean tenantFromOrigin, String ifNoneMatch) {
-        ThemeSnapshot snapshot = themeService.getActiveTheme();
-        String etag = snapshot.etag();
-        ResponseEntity.BodyBuilder ok = ResponseEntity.status(matches(ifNoneMatch, snapshot.version())
-                        ? HttpStatus.NOT_MODIFIED : HttpStatus.OK)
+        // PLAN-09: a store whose plan lacks THEME_ADVANCED is served the platform default theme (its saved document stays stored)
+        com.example.perfume_budget.theme.StorefrontTheme.Served served = storefront != null ? storefront.current()
+                : new com.example.perfume_budget.theme.StorefrontTheme.Served(themeService.getActiveTheme(), false);
+        ThemeSnapshot snapshot = served.snapshot();
+        String etag = served.etag();
+        // the default's ETag (W/"default-<n>") never parses as a version, so it never matches a saved theme's ETag (no stale 304)
+        boolean notModified = !served.platformDefault() ? matches(ifNoneMatch, snapshot.version()) : matchesExactly(ifNoneMatch, etag);
+        ResponseEntity.BodyBuilder ok = ResponseEntity.status(notModified ? HttpStatus.NOT_MODIFIED : HttpStatus.OK)
                 .header(HttpHeaders.CACHE_CONTROL, tenantFromOrigin ? CACHE_CONTROL : CACHE_CONTROL_UNKEYED)
                 .header(HttpHeaders.VARY, VARY)
                 .eTag(etag);
-        if (matches(ifNoneMatch, snapshot.version())) {
+        if (notModified) {
             return ok.build();
         }
         return ok.body(CustomApiResponse.success(snapshot.theme()));
@@ -261,6 +276,20 @@ public class StoreThemeController {
 
     private static ThemeValidationException bad(String path, String code, String message) {
         return new ThemeValidationException(new ThemeFieldError(path, code, message));
+    }
+
+    /** PLAN-09: the served default matches only its own ETag (or {@code *}). */
+    static boolean matchesExactly(String ifNoneMatch, String etag) {
+        if (ifNoneMatch == null || ifNoneMatch.isBlank()) {
+            return false;
+        }
+        for (String raw : ifNoneMatch.split(",")) {
+            String t = raw.trim();
+            if (t.equals("*") || t.equals(etag) || ("W/" + t).equals(etag)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** True when If-None-Match lists the current ETag (weak comparison) or {@code *}. */

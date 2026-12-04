@@ -55,6 +55,8 @@ All are `ApiCodeException` bodies `{"description", "data": {"code", ...}}`.
 | 400 | `PLAN_INACTIVE` | | assigning an inactive plan to a tenant without `allowInactive: true` |
 | 400 | `TRIAL_NOT_STARTED` | | `trialEndsAt` sent for a tenant whose trial has not started (not provisioned yet, `trialEndsAt` null) |
 | 400 | `SUBSCRIPTION_NOT_STARTED` | | `subscriptionStatus` sent on the plan bridge for a tenant that is not provisioned yet (PLAN-08d) |
+| 400 | `SIGNUP_PLAN_UNAVAILABLE` | | PLAN-08h: `POST /platform/onboarding/signup` named a `plan` the sign-up does not offer (unknown, inactive, not public and not the default sign-up plan, malformed or blank); one answer for every case, nothing is created ([onboarding.md](onboarding.md) section 3) |
+| 400 | `SIGNUP_INTERVAL_INVALID` | | PLAN-08h: the signup's `interval` is not `MONTHLY` or `ANNUAL` (case-insensitive); nothing is created |
 
 402 is new in this API. Precedence on a tenant route: tenant resolution (400 / 404 / 423 suspended) -> 401 -> 403
 (including the service-level front-desk permission checks) -> 400 body parsing / bean validation (`@Valid` runs at

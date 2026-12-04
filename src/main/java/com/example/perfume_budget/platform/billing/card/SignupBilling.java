@@ -48,7 +48,7 @@ public class SignupBilling {
      * had one) and the plan is not free: the store is created LOCKED and opens when the member pays {@code firstChargePesewas}
      * (billing.md 5.2, 7.13).
      */
-    public record CardSetupView(Plan plan, boolean trialEligible, int trialDays, Instant trialEndsAtEstimate, long firstChargePesewas,
+    public record CardSetupView(Plan plan, String interval, boolean trialEligible, int trialDays, Instant trialEndsAtEstimate, long firstChargePesewas,
                                 long verificationAmountPesewas, String currency, boolean firstPaymentRequired) {
     }
 
@@ -60,7 +60,14 @@ public class SignupBilling {
         }
     }
 
-    private record PlanRow(String code, String name, int trialDays, long monthlyPricePesewas) {
+    /** The signup's plan (PLAN-08h: the chosen one) and the interval chosen at signup; {@link #price} is the catalog price for it. */
+    private record PlanRow(String code, String name, int trialDays, long monthlyPricePesewas, int annualDiscountPercent,
+                           BillingInterval interval) {
+        long price() {
+            return interval == BillingInterval.ANNUAL
+                    ? com.example.perfume_budget.platform.plan.PlanPricing.derive(monthlyPricePesewas, annualDiscountPercent).annualPricePesewas()
+                    : monthlyPricePesewas;
+        }
     }
 
     private final BillingSettingsService settings;
@@ -154,9 +161,9 @@ public class SignupBilling {
         }
         setups.upsertAwaiting(tenantId, CardHasher.sha256(token), expires, env, eligible, hasher.emailForCounters(ownerEmail));
         int trialDays = eligible ? plan.trialDays() : 0;
-        CardSetupView view = new CardSetupView(new Plan(plan.code(), plan.name()), eligible, trialDays,
-                clock.now().plus(Duration.ofDays(trialDays)), plan.monthlyPricePesewas(), cfg.cardVerificationAmountPesewas(), "GHS",
-                trialDays == 0 && plan.monthlyPricePesewas() > 0);
+        CardSetupView view = new CardSetupView(new Plan(plan.code(), plan.name()), plan.interval().name(), eligible, trialDays,
+                clock.now().plus(Duration.ofDays(trialDays)), plan.price(), cfg.cardVerificationAmountPesewas(), "GHS",
+                trialDays == 0 && plan.price() > 0);
         return Optional.of(new Opened(token, expires, view));
     }
 
@@ -172,9 +179,10 @@ public class SignupBilling {
     }
 
     private PlanRow plan(long tenantId) {
-        return jdbc.queryForObject("SELECT p.code, p.name, p.trial_days, p.monthly_price_pesewas FROM master.plans p "
-                + "JOIN master.tenants t ON t.plan_id = p.id WHERE t.id = ?",
-                (rs, i) -> new PlanRow(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getLong(4)), tenantId);
+        return jdbc.queryForObject("SELECT p.code, p.name, p.trial_days, p.monthly_price_pesewas, p.annual_discount_percent, "
+                + "t.signup_interval FROM master.plans p JOIN master.tenants t ON t.plan_id = p.id WHERE t.id = ?",
+                (rs, i) -> new PlanRow(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getLong(4), rs.getInt(5),
+                        BillingInterval.valueOf(rs.getString(6))), tenantId);
     }
 
     // ------------------------------------------------------------------------------------------------ provisioning complete
@@ -214,19 +222,20 @@ public class SignupBilling {
         Instant now = clock.now();
         if (trial) {
             Instant trialEnds = now.plus(Duration.ofDays(plan.trialDays()));
-            BillingEvent e = BillingEvent.of(BillingEventType.TRIAL_STARTED, now).withPlan(planId, BillingInterval.MONTHLY)
-                    .withTrialEndsAt(trialEnds).withNextBillingAt(trialEnds).withLockedPrice(plan.monthlyPricePesewas())
+            // PLAN-08h: the chosen interval and its catalog price (the first charge at the trial end buys one interval)
+            BillingEvent e = BillingEvent.of(BillingEventType.TRIAL_STARTED, now).withPlan(planId, plan.interval())
+                    .withTrialEndsAt(trialEnds).withNextBillingAt(trialEnds).withLockedPrice(plan.price())
                     .withEnvironment(env.name());
             state.startTrial(tenantId, e, BillingActor.SYSTEM);
             marks.mark(env, hasher.email(env, ownerEmail), authorizations.signatureHmac(s.authorizationId()).orElse(null));
             return true;
         }
         // pay first (PLAN-07a): no zero-length trial, no automatic charge; no marks (no trial started)
-        BillingEvent e = BillingEvent.of(BillingEventType.AWAITING_PAYMENT_STARTED, now).withPlan(planId, BillingInterval.MONTHLY)
-                .withLockedPrice(plan.monthlyPricePesewas()).withEnvironment(env.name());
+        BillingEvent e = BillingEvent.of(BillingEventType.AWAITING_PAYMENT_STARTED, now).withPlan(planId, plan.interval())
+                .withLockedPrice(plan.price()).withEnvironment(env.name());
         state.startAwaitingPayment(tenantId, e, BillingActor.SYSTEM);
-        if (plan.monthlyPricePesewas() <= 0) { // a free plan: nothing to pay, the store opens at once (E24 without a payment)
-            Instant end = com.example.perfume_budget.platform.billing.job.TrialEndService.addInterval(now, BillingInterval.MONTHLY);
+        if (plan.price() <= 0) { // a free plan: nothing to pay, the store opens at once (E24 without a payment)
+            Instant end = com.example.perfume_budget.platform.billing.job.TrialEndService.addInterval(now, plan.interval());
             state.submit(tenantId, BillingEvent.of(BillingEventType.FIRST_PAYMENT_SUCCEEDED, now).withPeriod(now, end).withNextBillingAt(end),
                     BillingActor.SYSTEM, null, "free plan, nothing to pay");
             return true;
@@ -234,7 +243,7 @@ public class SignupBilling {
         Map<String, String> vars = new LinkedHashMap<>();
         vars.put("shopName", String.valueOf(t.get("display_name")));
         vars.put("planName", plan.name());
-        vars.put("amount", Money.decimal(plan.monthlyPricePesewas()));
+        vars.put("amount", Money.decimal(plan.price()));
         authorizations.byId(s.authorizationId()).ifPresent(c -> vars.put("cardLast4", c.last4()));
         vars.put("reason", plan.trialDays() > 0 ? "TRIAL_ALREADY_USED" : "NO_TRIAL_ON_PLAN");
         vars.put("billingUrl", "/admin/settings/billing");

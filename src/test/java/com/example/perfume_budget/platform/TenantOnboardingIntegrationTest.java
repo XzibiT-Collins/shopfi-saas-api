@@ -89,7 +89,7 @@ class TenantOnboardingIntegrationTest extends AbstractPostgresIntegrationTest {
         return mvc.perform(post("/api/v1/platform/onboarding/signup").with(ip(ip))
                 .contentType("application/json")
                 .content("{\"slug\":\"" + slug + "\",\"displayName\":\"Shop " + slug + "\",\"ownerEmail\":\"" + email
-                        + "\",\"ownerFullName\":\"Owner\",\"password\":\"" + password + "\",\"plan\":\"FREE\"}"))
+                        + "\",\"ownerFullName\":\"Owner\",\"password\":\"" + password + "\"}")) // PLAN-08h: no plan sent -> the default sign-up plan
                 .andReturn();
     }
 

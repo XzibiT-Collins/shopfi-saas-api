@@ -62,7 +62,7 @@ groups appear in the order of their first feature.
 | `key` | `kind` | `label` | `group` | What it gates (PLAN-02 AC2) |
 |---|---|---|---|---|
 | `CUSTOM_DOMAIN` | BOOLEAN | Custom domain | Storefront | `PUT /api/v1/admin/custom-domain` and `POST .../verify` (GET and DELETE stay open; the platform custom-domain endpoints and the re-verification job are never gated). Boolean only, there is no domain-count limit |
-| `THEME_ADVANCED` | BOOLEAN | Advanced theme customisation | Storefront | `PUT /api/v1/theme`, defined as an **allowlist** (fails closed): without the feature a theme may use only the catalog theme (`themeId`) with its own tokens, logo and branding, and the section types `hero`, `featured-products`, `category-grid` and the basic footer (no `linkGroups`). Anything else that the request adds or changes, compared with the stored document on a canonical form, is gated: today `rich-text`, `story`, `banner`, footer `linkGroups`, colour/typography overrides beyond the catalog theme and a background image (O2), and **any section type added later** until it is put on the allowlist. Stored content that is not changed never triggers a 402, and neither does removing or hiding (`visible: false`) advanced content. Storefront `GET` never gated |
+| `THEME_ADVANCED` | BOOLEAN | Theme customisation | Storefront | PLAN-09 (owner request 2026-12-04, replaces the PLAN-02 allowlist): the **whole** theming / customisation feature. `PUT /api/v1/theme` that changes **anything**, compared with the stored document on the canonical form (theme-contract.md 5: `themeId` and so the colours and typography, the logo and branding, social links, sections added, removed, reordered, hidden or edited, the footer), or that carries **any image part** (a logo upload included), is gated (`402 PLAN_UPGRADE_REQUIRED`, `NOT_IN_PLAN`; `SUBSCRIPTION_INACTIVE` in read-only mode, 9). Re-sending the stored document unchanged (the server stamps `revision` and `updatedAt` ignored) is never a 402. The store name is not part of the theme document (it is the tenant's display name), so this gate never touches it. Storefront `GET /api/v1/theme` is never refused: without the feature it serves the **platform default theme** (ETag `W/"default-<n>"`, theme-contract.md 5) and the saved document is **kept untouched**, so it is served again as soon as the plan includes the feature (upgrade, trial, complimentary); a downgrade applies at once. No entitlement migration: the seed already has the feature on Growth and Scale only |
 | `MAX_PRODUCTS` | LIMIT | Products | Catalog | every write that moves a row into the counted set (section 15): product create, new family or variant into a family |
 | `PRODUCT_FAMILIES` | BOOLEAN | Product families and pack sizes | Catalog | `ProductFamilyController`, and `familyId` / `uomCode` / `conversionFactor` on product create and update (create: any of them sent; update: a value that differs from the stored product, so re-sending the stored values is never a 402, like the other content gates) |
 | `WALK_IN_POS` | BOOLEAN | Walk-in point of sale | Orders | starting new walk-in work: `POST /api/v1/admin/walk-in/order`, `POST /quote`, customer search (`POST` and `GET /customers/search`; a search is a read for both methods, so it is never blocked by read-only mode, PO 2026-11-28). **Never gated** (finishing work on existing orders, PO decision on Security L7): `GET /orders`, `GET /orders/{orderNumber}`, `PATCH .../receipt-printed`, `POST .../cancel`, `POST .../refund` |
@@ -112,7 +112,7 @@ meets a `kind` it does not know must drop the row (and log), not render it.
 | `trialDays` | integer | 0..365; 0 = no trial, valid on every plan including the default sign-up plan (PLAN-07a). A signup on a plan without a trial and a price above 0 is created locked: with the card step it opens at its first payment; without it (billing off, PLAN-08c) it waits for the platform admin to activate it, never read-only ([billing.md](billing.md) section 7.13). A FREE plan (`monthlyPricePesewas` 0) without a trial has nothing to pay (PLAN-08d): no card step, and the store opens `ACTIVE` with full access in every billing mode, never locked or read-only, never charged, no e-mail (7.13.1). A free plan WITH a trial keeps the trial rules; paid plans are unchanged | yes | yes |
 | `transactionFeeBps` | integer | 0..1,000 (at most 10%, Security L6); display-only until PLAN-06 collects it. A change applies from the next billing cycle, like a price change (15) | yes | yes |
 | `isPublic` | boolean | listed on the public pricing page (when also `active`) | yes | yes |
-| `isDefaultForSignup` | boolean | exactly one plan is the default; every new tenant gets it (O1). Rules in section 7 | yes | yes |
+| `isDefaultForSignup` | boolean | exactly one plan is the default; a new tenant gets it when the signup names no plan (O1, narrowed by PLAN-08h: the member may choose another offered plan). Rules in section 7 | yes | yes |
 | `highlighted` | boolean | card styling only | yes | yes |
 | `badgeLabel` | string \| null | <= 40; badge shown only when set | yes | yes |
 | `bulletsHeading` | string \| null | <= 80 | yes | yes |
@@ -386,7 +386,7 @@ catalog. Read-only transaction, no audit row.
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -958,7 +958,7 @@ Example: move `WALK_IN_POS` out of Growth (Scale already has it), give Starter 1
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -1273,14 +1273,14 @@ committed plan write never stores its old list back). Plan texts must contain a 
 `<meta>` tag, it must be serialised with `<` escaped.
 
 The default sign-up plan is the one with `isDefaultForSignup: true`; if it is not public it is absent from this list and
-the wizard simply hides the "you start on ..." line (PLAN-05 AC8). The trial line uses `trialDays` (hidden when 0). The
+the wizard simply hides the "you start on ..." line (PLAN-05 AC8). PLAN-08h: the sign-up page shows this list as its plan picker (name, monthly / annual price, trial days, key features), the default plan pre-selected when it is listed, and sends the chosen `code` and `interval` with `POST /signup`; a pricing card's "Get Started" links `/signup?plan=<code>&interval=<monthly|annual>`. The trial line uses `trialDays` (hidden when 0). The
 "Annual · Save X%" toggle label is computed by the client from the `annualDiscountPercent` values of the shown plans
 (same for all: "Save X%"; different: "Save up to X%" with the highest; all 0: no "Save"), a display rule, not money maths.
 
 CORS stays the onboarding zone: tenant origins are **not** allowed here, so the tenant admin shell never calls this
 endpoint from the browser; it gets the same list as `publicPlans` of `GET /admin/subscription` (13).
 
-**`data.cardRequired` (BILL-02, optional).** `true` only while the signup would go through the card step ([billing.md](billing.md) section 5.1: billing enabled, `cardRequiredAtSignup`, active credentials verified, and the default sign-up plan is not a free plan without a trial, PLAN-08d); the key is ABSENT otherwise, so with billing off the body is byte-identical to before and every example below stays valid. The pricing page states the card requirement exactly when the key is `true`. It is composed per request and never cached with the plan list (the 60 s cache holds the plans only).
+**`data.cardRequired` (BILL-02, optional).** `true` only while the signup would go through the card step ([billing.md](billing.md) section 5.1: billing enabled, `cardRequiredAtSignup`, active credentials verified, and the default sign-up plan is not a free plan without a trial, PLAN-08d); the key is ABSENT otherwise, so with billing off the body is byte-identical to before and every example below stays valid. The pricing page states the card requirement exactly when the key is `true`. PLAN-08h: the flag describes the default sign-up plan only; for a plan chosen at signup the same rule applies to that plan (a free plan without a trial never has a card step), and the verify response says whether the step applies ([billing.md](billing.md) section 5.2). It is composed per request and never cached with the plan list (the 60 s cache holds the plans only).
 
 `public-plans` is exactly the seed state (the same three plans as `platform-plans-list`, and the state every 402 and
 subscription example assumes):
@@ -1442,7 +1442,7 @@ subscription example assumes):
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -1650,7 +1650,7 @@ the seed ones, so they still agree with each other:
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -1807,7 +1807,7 @@ The frontend computes "N days left" from `trialEndsAt` (display only) and shows 
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -2088,7 +2088,7 @@ A Starter tenant whose trial ended (product count is at the limit; reads keep wo
       {
         "key": "THEME_ADVANCED",
         "kind": "BOOLEAN",
-        "label": "Advanced theme customisation",
+        "label": "Theme customisation",
         "group": "Storefront"
       },
       {"key": "MAX_PRODUCTS", "kind": "LIMIT", "label": "Products", "group": "Catalog"},
@@ -2401,11 +2401,13 @@ and update). Limit checks (15.2) run in the same place.
   gated write and every limit-checked create answers `402` reason `SUBSCRIPTION_INACTIVE`; core features (orders,
   checkout, storefront, products other than create, ...) are unaffected. The super-admin keeps a tenant going by
   extending the trial or setting it `ACTIVE` (11).
-- **Sign-up** (O1): every new tenant gets the `isDefaultForSignup` plan, `subscriptionStatus` `TRIALING`, and
-  `trialEndsAt` = the moment provisioning first completes (tenant becomes `ACTIVE`) + that plan's `trialDays` at that
-  moment (BILL-00: under `oneTrialPerCard` a repeat card or owner e-mail gets no trial and `trialEndsAt` is the provisioning instant itself, [billing.md](billing.md) section 5.7). It is set **only when it is `null`**: reactivate (`SUSPENDED -> ACTIVE`), reprovision and a re-approve never
-  reset it (Security L5). Any `plan` value in the signup body is ignored (onboarding.md). Until provisioning completes
-  `trialEndsAt` is `null`.
+- **Sign-up** (PLAN-08h, owner 2026-12-04; replaces O1 "always the default plan"): the member chooses the plan and the billing interval at signup ([onboarding.md](onboarding.md) section 3: `plan` code and `interval` `MONTHLY` | `ANNUAL`). The code must name a plan the sign-up offers, `active` and `isPublic` (the list of section 12) or the `isDefaultForSignup` plan; anything else is `400 SIGNUP_PLAN_UNAVAILABLE` and a bad interval `400 SIGNUP_INTERVAL_INVALID`, never a silent fall-back to another plan. Without `plan` the tenant gets the `isDefaultForSignup` plan, without `interval` `MONTHLY` (old clients). The new tenant is on the chosen plan, `subscriptionStatus` `TRIALING`, and
+  `trialEndsAt` = the moment provisioning first completes (tenant becomes `ACTIVE`) + the chosen plan's `trialDays` at that
+  moment (BILL-00: under `oneTrialPerCard` a repeat card or owner e-mail gets no trial, [billing.md](billing.md) section 5.7; PLAN-07a: a plan with `trialDays` 0, or a withheld trial, creates the store locked until its first payment, billing.md 7.13; PLAN-08d: a free plan without a trial opens at once). It is set **only when it is `null`**: reactivate (`SUSPENDED -> ACTIVE`), reprovision and a re-approve never
+  reset it (Security L5). Until provisioning completes `trialEndsAt` is `null`. Prices, trial days, the annual price
+  (`annualPricePesewas`, section 3.2) and every amount charged later (the card step's first charge, the first payment, the
+  locked price) come from this catalog for the chosen plan and interval, never from the client. A platform admin may still
+  move a signup to another plan before it is provisioned (section 11); the chosen interval is kept.
 - **Plan writes never block sign-ups.** Every plan write takes a catalog advisory lock (namespace `PLAN_CATALOG`) and then
   the row locks `SELECT ... FOR NO KEY UPDATE` on the plans (BILL-01c), never `FOR UPDATE` or a table lock. Writers serialise
   with each other; a sign-up inserting a tenant, a tenant plan change (foreign-key check, `FOR KEY SHARE`), the default-plan
@@ -2541,7 +2543,7 @@ Decided by the PO / orchestrator on the QA and Security review of PR #72 (2026-1
   `CUSTOM_DOMAIN` gate applies to a tenant admin's claim / verify only, never to platform admins or the re-verification
   job (2).
 - Returns and refunds are core for every plan; `RETURNS_REFUNDS` is dropped, the catalog has 16 keys (2).
-- `THEME_ADVANCED` is an allowlist; the legacy balance report / repair is core (2).
+- `THEME_ADVANCED` covers the whole theming feature (PLAN-09: any change or upload; the storefront serves the platform default without it); the legacy balance report / repair is core (2).
 - `transactionFeeBps` <= 1000; fee changes apply from the next cycle; `trialEndsAt` is set once (3.1, 15).
 - The default sign-up plan needs `trialDays >= 1` (7).
 - BILL-00 (2026-11-28, owner decisions D1-D5): subscription billing is specified in [billing.md](billing.md). It supersedes
@@ -2579,8 +2581,10 @@ Security sign-off of PLAN-01 and PLAN-02 checks every item (Security review of P
    separate public DTO, not a serializer filter on the platform DTO. A test asserts the exact key set: no `version`,
    `updatedBy`, `tenantCounts`, audit data, and no non-public or inactive plans in the public list or `publicPlans`.
    Public responses set no cookies.
-3. **Signup.** `TenantSignupRequest` / `ProvisioningRequest` have no plan, status or trial field the client can set; the
-   plan comes only from the `isDefaultForSignup` row at provisioning; `trialEndsAt` is set once (only when `null`).
+3. **Signup.** `TenantSignupRequest` / `ProvisioningRequest` have no status, trial, price or plan-id field the client can set;
+   PLAN-08h: the optional `plan` CODE and `interval` select only among the plans the sign-up offers (active and public, or
+   the `isDefaultForSignup` plan), validated in the transaction that creates the tenant (400 otherwise, never another plan);
+   without them the `isDefaultForSignup` plan, monthly; `trialEndsAt` is set once (only when `null`).
 4. **Input bounds.** Every bound of 3.1 enforced server-side (bean validation), including the plain-text rule of section 1
    (Cc / Cf / U+2028 / U+2029 rejected), `maxItems` on bullets (12) and matrix entitlements (16), and fractional numbers
    rejected for integer fields. Derived prices use `long` / `BigDecimal` with HALF_UP; unit tests at the bound (3.2).

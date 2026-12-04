@@ -14,8 +14,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * PLAN-02 THEME_ADVANCED allowlist (plans.md section 2): fails closed, compares canonical forms, fires only for an added
- * or changed advanced element.
+ * PLAN-09 (plans.md section 2): every change of the theme (or any image upload) needs THEME_ADVANCED; compared on the canonical
+ * form, so an unchanged resend is never gated.
  */
 class ThemePlanGateTest {
 
@@ -59,62 +59,57 @@ class ThemePlanGateTest {
     private static final String BANNER = "{\"id\":\"announcement\",\"type\":\"banner\",\"props\":{\"message\":\"Hi\"},\"visible\":true,\"order\":1}";
     private static final String STORY = "{\"id\":\"story\",\"type\":\"story\",\"props\":{\"heading\":\"Us\",\"body\":\"Text\"},\"visible\":true,\"order\":2}";
 
-    @Test
-    void basicContentOnly_neverFires_evenWhenEdited() {
-        ObjectNode s = stored(basic());
-        ObjectNode edited = basic();
-        ((ObjectNode) edited.get("pages").get("home").get(0).get("props")).put("heading", "New heading");
-        assertThat(gate.addsAdvancedContent(canonical(edited, s), s)).isFalse();
-        // switching to another catalog theme is basic too
-        edited.put("themeId", "ocean");
-        assertThat(gate.addsAdvancedContent(canonical(edited, s), s)).isFalse();
+    private boolean changes(ObjectNode submitted, ObjectNode storedResolved) {
+        return gate.changes(canonical(submitted, storedResolved), storedResolved);
+    }
+
+    private static ObjectNode props(ObjectNode doc, int homeIndex) {
+        return (ObjectNode) doc.get("pages").get("home").get(homeIndex).get("props");
     }
 
     @Test
-    void addingOrChangingABannerOrStoryFires_unchangedStoredAdvancedContentDoesNot() {
-        ObjectNode s0 = stored(basic());
-        assertThat(gate.addsAdvancedContent(canonical(with(basic(), BANNER), s0), s0)).as("add banner").isTrue();
-        assertThat(gate.addsAdvancedContent(canonical(with(basic(), STORY), s0), s0)).as("add story").isTrue();
+    void resendingTheStoredDocumentUnchanged_isNotAChange_evenWithTheServerStamps() {
+        ObjectNode s = stored(canonical(with(with(basic(), BANNER), STORY), stored(basic())));
+        assertThat(changes(s.deepCopy(), s)).as("verbatim resend").isFalse();
+        ObjectNode stamped = s.deepCopy().put("revision", 4).put("updatedAt", "2026-12-04T10:00:00Z");
+        ObjectNode resend = stamped.deepCopy();
+        resend.remove("revision");
+        resend.remove("updatedAt"); // the service strips them from a request (normalize)
+        assertThat(changes(resend, stamped)).as("stored with revision / updatedAt stamps").isFalse();
+    }
 
-        ObjectNode withBoth = stored(canonical(with(with(basic(), BANNER), STORY), s0));
-        assertThat(gate.addsAdvancedContent(canonical(withBoth.deepCopy(), withBoth), withBoth)).as("unchanged").isFalse();
-        ObjectNode changed = withBoth.deepCopy();
-        ((ObjectNode) changed.get("pages").get("home").get(1).get("props")).put("message", "Other text");
-        assertThat(gate.addsAdvancedContent(canonical(changed, withBoth), withBoth)).as("changed banner").isTrue();
-        // removing or hiding advanced content is never gated
-        assertThat(gate.addsAdvancedContent(canonical(basic(), withBoth), withBoth)).as("removed").isFalse();
-        ObjectNode hidden = withBoth.deepCopy();
+    @Test
+    void everyKindOfChangeIsAChange() {
+        ObjectNode s = stored(canonical(with(with(basic(), BANNER), STORY), stored(basic())));
+        ObjectNode heading = s.deepCopy();
+        props(heading, 0).put("heading", "New heading");
+        assertThat(changes(heading, s)).as("hero text").isTrue();
+        ObjectNode theme = s.deepCopy();
+        theme.put("themeId", "ocean");
+        assertThat(changes(theme, s)).as("another catalog theme (tokens, colours, typography)").isTrue();
+        ObjectNode logo = s.deepCopy();
+        ((ObjectNode) logo.get("assets")).set("logo", json("{\"url\":\"https://res.cloudinary.com/demo/image/upload/shopfi/acme/branding/logo.png\",\"alt\":\"New\"}"));
+        assertThat(changes(logo, s)).as("logo / branding").isTrue();
+        ObjectNode social = s.deepCopy();
+        social.set("social", json("{\"instagram\":\"https://instagram.com/acme\"}"));
+        assertThat(changes(social, s)).as("social links").isTrue();
+        assertThat(changes(with(basic(), BANNER), s)).as("a section removed (story)").isTrue();
+        ObjectNode hidden = s.deepCopy();
         ((ObjectNode) hidden.get("pages").get("home").get(1)).put("visible", false);
-        assertThat(gate.addsAdvancedContent(canonical(hidden, withBoth), withBoth)).as("hidden").isFalse();
-    }
-
-    @Test
-    void footerLinkGroupsAreAdvanced() {
-        ObjectNode s = stored(basic());
-        ObjectNode f = basic();
-        ((ArrayNode) f.get("pages").get("footer")).add(json("{\"id\":\"footer\",\"type\":\"footer\",\"props\":{\"linkGroups\":"
+        assertThat(changes(hidden, s)).as("a section hidden").isTrue();
+        ObjectNode banner = s.deepCopy();
+        props(banner, 1).put("message", "Other text");
+        assertThat(changes(banner, s)).as("a section edited").isTrue();
+        ObjectNode s0 = stored(basic());
+        assertThat(changes(with(basic(), STORY), s0)).as("a section added").isTrue();
+        ObjectNode footer = basic();
+        ((ArrayNode) footer.get("pages").get("footer")).add(json("{\"id\":\"footer\",\"type\":\"footer\",\"props\":{\"linkGroups\":"
                 + "[{\"title\":\"Help\",\"links\":[{\"label\":\"FAQ\",\"href\":\"/faq\"}]}]},\"visible\":true,\"order\":0}"));
-        assertThat(gate.addsAdvancedContent(canonical(f, s), s)).isTrue();
+        assertThat(changes(footer, s0)).as("the footer").isTrue();
     }
 
     @Test
-    void failsClosed_unknownSectionTypes_customTokens_andABackgroundAreAdvanced() {
-        ObjectNode base = (ObjectNode) canonical(basic(), stored(basic()));
-        assertThat(gate.advanced(base)).isEmpty();
-        ObjectNode later = base.deepCopy();
-        ((ArrayNode) later.get("pages").get("home")).add(json("{\"id\":\"t\",\"type\":\"testimonials\",\"props\":{},\"visible\":true,\"order\":1}"));
-        assertThat(gate.advanced(later)).as("a section type added later is gated until allowlisted").hasSize(1);
-        ObjectNode tokens = base.deepCopy();
-        ((ObjectNode) tokens.get("tokens").get("colors")).put("primary", "#123456");
-        assertThat(gate.advanced(tokens)).as("tokens that are not a catalog theme's").hasSize(1);
-        ObjectNode bg = base.deepCopy();
-        ((ObjectNode) bg.get("assets")).put("background", "https://res.cloudinary.com/x/bg.png");
-        assertThat(gate.advanced(bg)).hasSize(1);
-        assertThat(ThemePlanGate.BASIC_SECTION_TYPES).containsExactlyInAnyOrder("hero", "featured-products", "category-grid");
-    }
-
-    @Test
-    void aLegacyCustomThemeKeptAsItIsNeverFires() {
+    void aLegacyCustomThemeResentAsItIs_isNotAChange() {
         ObjectNode legacy = ThemeTestDocs.defaults(); // its tokens match no catalog theme: kept as the legacy theme
         legacy.remove("themeId");
         ((ObjectNode) legacy.get("tokens").get("colors")).put("primary", "#123456");
@@ -122,15 +117,19 @@ class ThemePlanGateTest {
         assertThat(s.get("themeId").asText()).isEqualTo(ThemeCatalog.LEGACY_ID);
         ObjectNode resend = s.deepCopy();
         resend.remove("themeId"); // the editor keeps the stored theme
-        assertThat(gate.addsAdvancedContent(canonical(resend, s), s)).isFalse();
+        assertThat(changes(resend, s)).isFalse();
     }
 
     @Test
-    void checkCallsTheEntitlementOnlyWhenItFires() {
+    void checkCallsTheEntitlementForAnyChangeOrUpload_neverForAnUnchangedResend() {
         ObjectNode s = stored(basic());
-        gate.check(canonical(basic(), s), s);
+        gate.check(canonical(basic(), s), s, false);
         verify(entitlements, never()).requireWrite(PlanFeature.THEME_ADVANCED);
-        gate.check(canonical(with(basic(), BANNER), s), s);
-        verify(entitlements).requireWrite(PlanFeature.THEME_ADVANCED);
+        gate.check(canonical(basic(), s), s, true); // an image part (logo, background, hero) is always a change
+        verify(entitlements, org.mockito.Mockito.times(1)).requireWrite(PlanFeature.THEME_ADVANCED);
+        ObjectNode edited = basic();
+        props(edited, 0).put("heading", "Edited");
+        gate.check(canonical(edited, s), s, false);
+        verify(entitlements, org.mockito.Mockito.times(2)).requireWrite(PlanFeature.THEME_ADVANCED);
     }
 }

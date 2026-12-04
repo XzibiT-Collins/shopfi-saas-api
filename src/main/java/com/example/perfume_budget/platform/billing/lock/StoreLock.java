@@ -5,7 +5,6 @@ import com.example.perfume_budget.entitlement.TenantAccessStateReader;
 import com.example.perfume_budget.exception.ApiCodeException;
 import com.example.perfume_budget.platform.billing.member.MemberBillingGate;
 import com.example.perfume_budget.platform.billing.settings.BillingSettingsData;
-import com.example.perfume_budget.platform.billing.state.BillingMode;
 import com.example.perfume_budget.platform.billing.state.LifecycleStatus;
 import com.example.perfume_budget.platform.billing.state.SubState;
 import org.springframework.http.HttpStatus;
@@ -44,14 +43,16 @@ public class StoreLock {
     }
 
     /**
-     * Billing off, or a MANUAL store (created without the card step): ACTIVATION_REQUIRED. Billing on but our keys not VERIFIED:
-     * PAYMENTS_UNAVAILABLE (back to PAYMENT_REQUIRED as soon as billing works). Otherwise PAYMENT_REQUIRED.
+     * Billing off: ACTIVATION_REQUIRED (only the platform admin opens the store). Billing on but our keys not VERIFIED:
+     * PAYMENTS_UNAVAILABLE (back to PAYMENT_REQUIRED as soon as billing works). Otherwise PAYMENT_REQUIRED, whatever the billing mode:
+     * PLAN-08g (owner request 2026-12-03, billing.md 7.13.2) a MANUAL store created without the card step is payable by its owner
+     * too (add a card, then first-payment at the row's locked price, which converts it to PAYSTACK).
      */
     public static LockReason reason(SubState s, boolean billingEnabled, boolean billingUsable) {
         if (s == null || s.lifecycle() != LifecycleStatus.AWAITING_PAYMENT) {
             return null;
         }
-        if (!billingEnabled || s.mode() != BillingMode.PAYSTACK) {
+        if (!billingEnabled) {
             return LockReason.ACTIVATION_REQUIRED;
         }
         return billingUsable ? LockReason.PAYMENT_REQUIRED : LockReason.PAYMENTS_UNAVAILABLE;

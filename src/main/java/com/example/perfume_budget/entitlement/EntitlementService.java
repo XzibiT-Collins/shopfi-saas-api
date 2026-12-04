@@ -142,6 +142,19 @@ public class EntitlementService implements TenantAccessStateReader {
         return cache.tenant(tenantId, () -> loadState(tenantId)).map(TenantPlanState::accessState).orElse(AccessState.FULL);
     }
 
+    /**
+     * PLAN-09: whether the request's tenant's plan (TenantContext only) includes the BOOLEAN {@code feature}, through the same
+     * generation-guarded cache as the gate (a plan change is seen by the next request). Not a plan check: never answers 402, allowed
+     * inside a never-gated request (the storefront theme GET serves the platform default theme when this is false). Read-only mode
+     * does not matter here (the plan decides, not the subscription status).
+     */
+    public boolean planIncludes(PlanFeature feature) {
+        if (feature.kind() != FeatureKind.BOOLEAN) {
+            throw new IllegalArgumentException(feature + " is a LIMIT feature");
+        }
+        return current().enabled(feature);
+    }
+
     /** Codes of public active plans that would allow {@code feature} (plans.md 14.3), display order. */
     public List<String> requiredPlans(PlanFeature feature, long used) {
         return publicPlans.get().plans().stream()

@@ -204,11 +204,13 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
     }
 
     /**
-     * PLAN-08c AC1: a store created without the card step (MANUAL) and no trial is LOCKED, never read-only or open, even while billing
-     * works: lockReason ACTIVATION_REQUIRED, nothing to pay (only the platform admin opens it), the same 402 and exemptions.
+     * PLAN-08c AC1 as amended by PLAN-08g (owner request 2026-12-03): a store created without the card step (MANUAL) and no trial is
+     * LOCKED, never read-only or open. While billing is on and the keys are VERIFIED its owner can pay it (lockReason PAYMENT_REQUIRED,
+     * canMakeFirstPayment with a card on file); keys not verified give PAYMENTS_UNAVAILABLE and billing off ACTIVATION_REQUIRED, both
+     * with nothing to pay (409 BILLING_NOT_CONFIGURED) and nothing written. The billing round never charges it.
      */
     @Test
-    void aManualStoreAwaitingActivation_isLocked_withBillingOn_nothingToPay_neverCharged() throws Exception {
+    void aManualStoreAwaitingItsFirstPayment_isLocked_payableOnlyWhileBillingWorks_neverChargedByTheRound() throws Exception {
         putAwaitingManual();
         assertLocked(at(adminCookie2, ADMIN_ROUTE));
         assertLocked(as(adminCookie2, post("/api/v1/category/add-category"), "{\"name\":\"X\"}", null));
@@ -220,23 +222,40 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
         JsonNode s = summary();
         assertThat(s.get("billingMode").asText()).isEqualTo("MANUAL");
         assertThat(s.at("/state/accessState").asText()).isEqualTo("LOCKED");
-        assertThat(lockReason(s)).isEqualTo("ACTIVATION_REQUIRED");
-        assertThat(s.at("/actions/canMakeFirstPayment").asBoolean()).as("a card is on file, still nothing to pay").isFalse();
+        assertThat(lockReason(s)).as("PLAN-08g: payable by its owner").isEqualTo("PAYMENT_REQUIRED");
+        assertThat(s.at("/actions/canMakeFirstPayment").asBoolean()).as("a card is on file").isTrue();
         assertThat(s.at("/actions/canSubscribe").asBoolean()).isFalse();
         assertThat(s.at("/banners/0/kind").asText()).isEqualTo("FIRST_PAYMENT_REQUIRED");
-        MockHttpServletResponse refused = pay(idem());
-        assertThat(refused.getStatus()).isEqualTo(409);
-        assertThat(body(refused).at("/data/code").asText()).as("cannot be paid now: the same answer as billing off").isEqualTo("BILLING_NOT_CONFIGURED");
-        conforms("CodeErrorEnvelope", refused);
-        assertThat(subscriptionField("payment_status")).as("nothing written").isEqualTo("NONE");
-        assertThat(fake.requests("POST", "/transaction/charge_authorization")).isEmpty();
         round.runOnce(billingClock.now().plus(Duration.ofDays(40)));
         assertThat(subscriptionField("lifecycle_status")).isEqualTo("AWAITING_PAYMENT");
-        assertThat(subscriptionField("access_state")).isEqualTo("LOCKED");
-        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND purpose <> 'CARD_VERIFY'", tenantId)).isZero();
+        assertThat(subscriptionField("billing_mode")).isEqualTo("MANUAL");
+        assertThat(fake.requests("POST", "/transaction/charge_authorization")).as("never charged by the round").isEmpty();
+        // keys not verified: a platform fault, nothing to pay
+        exec("UPDATE master.billing_paystack_credentials SET status = 'FAILED', failure_code = 'KEY_REJECTED' WHERE environment = 'TEST'");
+        JsonNode fault = summary();
+        assertThat(lockReason(fault)).isEqualTo("PAYMENTS_UNAVAILABLE");
+        assertThat(fault.at("/actions/canMakeFirstPayment").asBoolean()).isFalse();
+        MockHttpServletResponse refused = pay(idem());
+        assertThat(refused.getStatus()).isEqualTo(409);
+        assertThat(body(refused).at("/data/code").asText()).isEqualTo("BILLING_NOT_CONFIGURED");
+        conforms("CodeErrorEnvelope", refused);
+        exec("UPDATE master.billing_paystack_credentials SET status = 'VERIFIED', failure_code = NULL WHERE environment = 'TEST'");
+        // billing off: only the platform admin opens it
         setting("billingEnabled", false);
         assertLocked(at(adminCookie2, ADMIN_ROUTE));
-        assertThat(lockReason(summary())).isEqualTo("ACTIVATION_REQUIRED");
+        JsonNode off = summary();
+        assertThat(lockReason(off)).isEqualTo("ACTIVATION_REQUIRED");
+        assertThat(off.at("/actions/canMakeFirstPayment").asBoolean()).isFalse();
+        MockHttpServletResponse offPay = pay(idem());
+        assertThat(offPay.getStatus()).isEqualTo(409);
+        assertThat(body(offPay).at("/data/code").asText()).isEqualTo("BILLING_NOT_CONFIGURED");
+        assertThat(subscriptionField("payment_status")).as("nothing written").isEqualTo("NONE");
+        assertThat(subscriptionField("billing_mode")).isEqualTo("MANUAL");
+        assertThat(subscriptionField("environment")).isNull();
+        assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND purpose <> 'CARD_VERIFY'", tenantId)).isZero();
+        assertThat(fake.requests("POST", "/transaction/charge_authorization")).isEmpty();
+        setting("billingEnabled", true);
+        assertThat(lockReason(summary())).isEqualTo("PAYMENT_REQUIRED");
     }
 
     /** PLAN-07a review L3 (R04): the PLAN-01 bridge never rewrites a store awaiting its first payment, PAYSTACK or MANUAL. */
@@ -268,7 +287,7 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
     @Test
     void theLockBanner_isShownForEveryReason_toAdminAndFrontDesk() throws Exception {
         Cookie fd = frontDeskCookie();
-        String[] reasons = {"PAYMENT_REQUIRED", "PAYMENTS_UNAVAILABLE", "ACTIVATION_REQUIRED", "ACTIVATION_REQUIRED"};
+        String[] reasons = {"PAYMENT_REQUIRED", "PAYMENTS_UNAVAILABLE", "ACTIVATION_REQUIRED", "PAYMENT_REQUIRED"}; // PLAN-08g: MANUAL, billing on
         for (int i = 0; i < reasons.length; i++) {
             if (i == 3) {
                 setting("billingEnabled", true);
@@ -295,7 +314,7 @@ class FirstPaymentLockIntegrationTest extends AbstractMemberBillingIntegrationTe
             assertThat(f.at("/banners/0/kind").asText()).as("FRONT_DESK, " + reasons[i]).isEqualTo("FIRST_PAYMENT_REQUIRED");
             assertThat(f.has("actions")).as("FRONT_DESK gets no reason").isFalse();
             assertThat(f.toString()).doesNotContain("lockReason");
-            if (i > 0) {
+            if (i == 1 || i == 2) {
                 MockHttpServletResponse r = pay(idem());
                 assertThat(r.getStatus()).as(reasons[i]).isEqualTo(409);
                 assertThat(body(r).at("/data/code").asText()).as(reasons[i]).isEqualTo("BILLING_NOT_CONFIGURED");
