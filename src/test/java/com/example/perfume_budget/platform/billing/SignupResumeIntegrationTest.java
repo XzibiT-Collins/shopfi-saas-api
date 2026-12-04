@@ -525,7 +525,8 @@ class SignupResumeIntegrationTest extends AbstractCardIntegrationTest {
             assertThat(resume(changedDetails(s, s.slug()), otp).getStatus()).isEqualTo(202);
             String text = logs.text();
             assertThat(text).doesNotContain(PASSWORD).doesNotContain(NEW_PASSWORD).doesNotContain(hash).doesNotContain(token)
-                    .doesNotContain(tToken).doesNotContain("otp=" + otp);
+                    .doesNotContain(tToken).doesNotContain("otp=" + otp)
+                    .as("no BCrypt hash at all (the new one is only known to the server)").doesNotContainPattern("\\$2[aby]\\$\\d\\d\\$");
         }
         awaitActive(s.slug());
     }
