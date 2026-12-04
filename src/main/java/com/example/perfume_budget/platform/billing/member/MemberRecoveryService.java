@@ -202,7 +202,8 @@ public class MemberRecoveryService {
      * outcome comes from {@code verify} only. Success: E24 (ACTIVE / FULL, the lock is gone at once); a decline: E23 (still LOCKED, no
      * grace) and {@code 409 PAYMENT_FAILED}; unknown: {@code PAYMENT_PENDING}. Never a second attempt while one is in flight (also a
      * flagged one: {@code 409 PAYMENT_PENDING} reason PAYMENT_UNDER_REVIEW), never anything once the store is open. PLAN-08c: a store
-     * that cannot be paid now (lockReason ACTIVATION_REQUIRED or PAYMENTS_UNAVAILABLE) is {@code 409 BILLING_NOT_CONFIGURED}.
+     * that cannot be paid now (lockReason ACTIVATION_REQUIRED or PAYMENTS_UNAVAILABLE) is {@code 409 BILLING_NOT_CONFIGURED}. PLAN-08g: a
+     * MANUAL store is paid the same way (E19 converts it to PAYSTACK first, in the same transaction).
      */
     public SubscribeResult firstPayment(MemberCaller.Caller caller) {
         BillingSettingsData cfg = gate.require();
@@ -212,10 +213,10 @@ public class MemberRecoveryService {
             if (sub == null || sub.lifecycle() != LifecycleStatus.AWAITING_PAYMENT) {
                 throw BillingErrors.changeNotAllowed("NOTHING_DUE");
             }
-            if (sub.mode() != BillingMode.PAYSTACK) { // PLAN-08c: created without the card step (ACTIVATION_REQUIRED): only the platform admin opens it
-                throw BillingErrors.billingNotConfigured(); // the one answer of a store that cannot be paid now (7.13.3)
-            }
-            BillingEnvironment env = sub.environment() != null ? BillingEnvironment.valueOf(sub.environment()) : cfg.activeEnvironment();
+            // PLAN-08g (billing.md 7.13.3): a MANUAL store (created without the card step) is payable too: gate.require() above already
+            // refused billing off / keys not verified (409 BILLING_NOT_CONFIGURED); its card lives in the ACTIVE environment
+            boolean manual = sub.mode() != BillingMode.PAYSTACK;
+            BillingEnvironment env = !manual && sub.environment() != null ? BillingEnvironment.valueOf(sub.environment()) : cfg.activeEnvironment();
             Optional<Long> inFlight = payments.inFlightId(tenantId);
             if (inFlight.isPresent()) {
                 throw BillingErrors.paymentPending(inFlight.get(), payments);
@@ -230,6 +231,11 @@ public class MemberRecoveryService {
             long amount = TrialEndService.withTax(price, cfg);
             if (amount > ChangeMath.MAX_CHARGE_PESEWAS) { // the same cap as subscribe (PLAN-07a review L2)
                 throw BillingErrors.changeNotAllowed("PLAN_NOT_PURCHASABLE");
+            }
+            if (manual) { // E19 under the same row lock, before the payment row: PAYSTACK in the active environment, locked price kept
+                state.submit(tenantId, com.example.perfume_budget.platform.billing.state.BillingEvent.of(
+                        com.example.perfume_budget.platform.billing.state.BillingEventType.CARD_ATTACHED, clock.now()).withEnvironment(env.name()),
+                        caller.actor(), null, "PLAN-08g: first payment of a MANUAL store, converted to PAYSTACK mode");
             }
             int[] ref = payments.nextSubscribeReference(tenantId, env);
             String reference = BillingReferences.charge(env, tenantId, "sb", ref[0], ref[1]);

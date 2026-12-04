@@ -192,6 +192,14 @@ public final class SubscriptionTransitions {
                 return from.withDates(from.periodStart(), from.periodEnd(), e.trialEndsAt() != null ? e.trialEndsAt() : from.trialEndsAt(),
                         from.graceEndsAt(), from.mode() == BillingMode.PAYSTACK && e.trialEndsAt() != null ? e.trialEndsAt() : from.nextBillingAt());
             case CARD_ATTACHED: { // E19
+                if (l == LifecycleStatus.AWAITING_PAYMENT) {
+                    // PLAN-08g (billing.md 7.13.3): the member's first payment of a MANUAL store awaiting it: PAYSTACK in the active
+                    // environment, still AWAITING_PAYMENT / NONE / LOCKED, plan, interval and locked price kept (E22 follows at once)
+                    require(from.mode() == BillingMode.MANUAL && from.payment() == PaymentStatus.NONE && e.environment() != null
+                            && from.lockedPricePesewas() != null && from.lockedPricePesewas() > 0, t, from);
+                    return from.withFlags(from.cancelAtPeriodEnd(), from.complimentary(), from.manualRestriction(), BillingMode.PAYSTACK)
+                            .withEnvironment(e.environment());
+                }
                 require((l == LifecycleStatus.TRIALING || l == LifecycleStatus.ACTIVE) && from.mode() == BillingMode.MANUAL, t, from);
                 PaymentStatus p = from.payment() == PaymentStatus.NONE && !from.complimentary() ? PaymentStatus.CURRENT : from.payment();
                 SubState r = from.with(l, p, from.access()).withFlags(from.cancelAtPeriodEnd(), from.complimentary(), from.manualRestriction(), BillingMode.PAYSTACK);
