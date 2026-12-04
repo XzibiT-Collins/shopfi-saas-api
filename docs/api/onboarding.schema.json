@@ -66,6 +66,49 @@
         "email": { "$ref": "#/$defs/Email" }
       }
     },
+    "TenantResumeRequest": {
+      "description": "SIGNUP-RESUME-01 (onboarding.md 3c): the signup body plus the e-mailed code. The details replace the stored ones only when the code is correct. Field rules as TenantSignupRequest.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slug", "displayName", "ownerEmail", "ownerFullName", "password", "otp"],
+      "properties": {
+        "slug": { "$ref": "#/$defs/Slug" },
+        "displayName": { "$ref": "#/$defs/NoControlChars" },
+        "ownerEmail": { "$ref": "#/$defs/Email" },
+        "ownerFullName": { "$ref": "#/$defs/NoControlChars" },
+        "password": { "type": "string", "minLength": 8, "maxLength": 72 },
+        "plan": { "type": ["string", "null"], "pattern": "^[A-Za-z][A-Za-z0-9_]{1,31}$" },
+        "interval": { "type": ["string", "null"], "pattern": "^([Mm][Oo][Nn][Tt][Hh][Ll][Yy]|[Aa][Nn][Nn][Uu][Aa][Ll])$" },
+        "otp": { "type": "string", "minLength": 1, "maxLength": 16, "description": "The 6-digit code from the latest e-mail." }
+      }
+    },
+    "TenantAbandonRequest": {
+      "description": "SIGNUP-RESUME-01 (onboarding.md 3d): the owner e-mail and EXACTLY ONE proof (otherwise 400).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["email"],
+      "properties": {
+        "email": { "$ref": "#/$defs/Email" },
+        "otp": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "signupToken": { "type": "string", "pattern": "^sst_[A-Za-z0-9_-]{32}$" },
+        "cardSetupToken": { "type": "string", "pattern": "^cst_[A-Za-z0-9_-]{20,64}$" }
+      },
+      "oneOf": [
+        { "required": ["otp"], "not": { "anyOf": [{ "required": ["signupToken"] }, { "required": ["cardSetupToken"] }] } },
+        { "required": ["signupToken"], "not": { "anyOf": [{ "required": ["otp"] }, { "required": ["cardSetupToken"] }] } },
+        { "required": ["cardSetupToken"], "not": { "anyOf": [{ "required": ["otp"] }, { "required": ["signupToken"] }] } }
+      ]
+    },
+    "AbandonEnvelope": {
+      "description": "SIGNUP-RESUME-01: POST /abandon success (200).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description", "data"],
+      "properties": {
+        "description": { "const": "Signup cancelled. You can start again." },
+        "data": { "type": "null" }
+      }
+    },
     "StoreLookupRequest": {
       "type": "object",
       "required": ["slug"],
@@ -93,7 +136,8 @@
         "status": { "enum": ["PENDING", "PROVISIONING", "ACTIVE", "FAILED"] },
         "storefrontUrl": { "type": "string", "pattern": "^https?://" },
         "adminLoginUrl": { "type": "string", "pattern": "^https?://" },
-        "phase": { "description": "BILL-00 (billing.md section 5), implemented by BILL-02: present only when the card step applies to this signup (absent otherwise, never null).", "enum": ["AWAITING_CARD", "PROVISIONING", "READY"] },
+        "phase": { "description": "BILL-00 (billing.md section 5), implemented by BILL-02: present only when the card step applies to this signup (absent otherwise, never null). SIGNUP-RESUME-01: RESUME_REQUIRED only in the 200 answer of POST /signup for an e-mail with an unfinished signup (never from /status).", "enum": ["AWAITING_CARD", "PROVISIONING", "READY", "RESUME_REQUIRED"] },
+        "signupToken": { "description": "SIGNUP-RESUME-01: only in the 201 of a fresh POST /signup. Single-use proof for POST /abandon until the code is verified; stored only as SHA-256.", "type": "string", "pattern": "^sst_[A-Za-z0-9_-]{32}$" },
         "cardRequired": { "description": "BILL-00: present only when the card step applies; true only while phase is AWAITING_CARD.", "type": "boolean" },
         "cardSetupToken": { "description": "BILL-00: verify response only, while phase is AWAITING_CARD; never returned by GET /status. Single use, expires in at most 30 minutes.", "type": "string", "pattern": "^[A-Za-z0-9_-]{32,128}$" },
         "cardSetupExpiresAt": { "description": "BILL-00: expiry of cardSetupToken (UTC instant).", "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$" },
@@ -120,7 +164,7 @@
       "else": { "not": { "anyOf": [{ "required": ["storefrontUrl"] }, { "required": ["adminLoginUrl"] }] } }
     },
     "StatusEnvelope": {
-      "description": "Success envelope for signup (201), verify (202) and status (200).",
+      "description": "Success envelope for signup (201, or 200 RESUME_REQUIRED), verify and resume (202) and status (200).",
       "type": "object",
       "additionalProperties": false,
       "required": ["description", "data"],
@@ -140,7 +184,7 @@
       }
     },
     "ErrorEnvelope": {
-      "description": "Every non-2xx body. description is human readable and NOT a stable machine code; branch on the HTTP status. data is null, except for bean-validation failures (400) where it maps field name to message.",
+      "description": "Every non-2xx body. description is human readable and NOT a stable machine code; branch on the HTTP status and, where documented, on data.code. data is null, a field map for bean-validation failures (400), or {code} for the coded answers (SIGNUP_EMAIL_REGISTERED, SIGNUP_SLUG_TAKEN, SIGNUP_PROVISIONING_STARTED, OTP_LOCKED, ...).",
       "type": "object",
       "additionalProperties": false,
       "required": ["description", "data"],

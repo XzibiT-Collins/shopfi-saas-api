@@ -201,6 +201,9 @@
           "phase" : {
             "type" : "string"
           },
+          "signupToken" : {
+            "type" : "string"
+          },
           "slug" : {
             "type" : "string"
           },
@@ -345,6 +348,32 @@
         "required" : [ "slug" ],
         "type" : "object"
       },
+      "TenantAbandonRequest" : {
+        "properties" : {
+          "cardSetupToken" : {
+            "maxLength" : 100,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "email" : {
+            "maxLength" : 255,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "otp" : {
+            "maxLength" : 16,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "signupToken" : {
+            "maxLength" : 100,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "email" ],
+        "type" : "object"
+      },
       "TenantResendRequest" : {
         "properties" : {
           "email" : {
@@ -359,6 +388,50 @@
           }
         },
         "required" : [ "email", "slug" ],
+        "type" : "object"
+      },
+      "TenantResumeRequest" : {
+        "properties" : {
+          "displayName" : {
+            "maxLength" : 255,
+            "minLength" : 0,
+            "pattern" : "^[^\\p{Cntrl}]*$",
+            "type" : "string"
+          },
+          "interval" : {
+            "type" : "string"
+          },
+          "otp" : {
+            "maxLength" : 16,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "ownerEmail" : {
+            "maxLength" : 255,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "ownerFullName" : {
+            "maxLength" : 255,
+            "minLength" : 0,
+            "pattern" : "^[^\\p{Cntrl}]*$",
+            "type" : "string"
+          },
+          "password" : {
+            "maxLength" : 72,
+            "minLength" : 8,
+            "type" : "string"
+          },
+          "plan" : {
+            "type" : "string"
+          },
+          "slug" : {
+            "maxLength" : 40,
+            "minLength" : 3,
+            "type" : "string"
+          }
+        },
+        "required" : [ "displayName", "otp", "ownerEmail", "ownerFullName", "password", "slug" ],
         "type" : "object"
       },
       "TenantSignupRequest" : {
@@ -456,6 +529,44 @@
   },
   "openapi" : "3.1.0",
   "paths" : {
+    "/api/v1/platform/onboarding/abandon" : {
+      "post" : {
+        "operationId" : "abandon",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TenantAbandonRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CustomApiResponseVoid"
+                }
+              }
+            },
+            "description" : "Signup deleted; its e-mail and slug are free at once"
+          },
+          "400" : {
+            "description" : "Not exactly one proof, or the proof is wrong or expired, or no signup (generic)"
+          },
+          "409" : {
+            "description" : "SIGNUP_PROVISIONING_STARTED: the proof is valid but the shop is already being set up"
+          },
+          "429" : {
+            "description" : "OTP_LOCKED or rate limited (Retry-After)"
+          }
+        },
+        "summary" : "Abandon an unfinished signup (Start over) with one proof: signupToken, cardSetupToken or the e-mailed code",
+        "tags" : [ "Tenant onboarding" ]
+      }
+    },
     "/api/v1/platform/onboarding/card/callback-verify" : {
       "get" : {
         "operationId" : "callbackVerify",
@@ -648,6 +759,44 @@
         "tags" : [ "Tenant onboarding" ]
       }
     },
+    "/api/v1/platform/onboarding/resume" : {
+      "post" : {
+        "operationId" : "resume",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TenantResumeRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "202" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CustomApiResponseOnboardingStatusResponse"
+                }
+              }
+            },
+            "description" : "Code accepted: provisioning queued, or the card step with a new card session (as /verify)"
+          },
+          "400" : {
+            "description" : "Invalid, expired or used code, no unfinished signup for the e-mail (generic); validation, plan or interval codes"
+          },
+          "409" : {
+            "description" : "SIGNUP_SLUG_TAKEN: the code is correct but the slug is taken; the code is not used up"
+          },
+          "429" : {
+            "description" : "OTP_LOCKED, ONBOARDING_BUSY or rate limited (Retry-After)"
+          }
+        },
+        "summary" : "Resume an unfinished signup: the e-mailed code plus the signup details, which replace the stored ones only when the code is correct",
+        "tags" : [ "Tenant onboarding" ]
+      }
+    },
     "/api/v1/platform/onboarding/signup" : {
       "post" : {
         "operationId" : "signup",
@@ -662,6 +811,16 @@
           "required" : true
         },
         "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CustomApiResponseOnboardingStatusResponse"
+                }
+              }
+            },
+            "description" : "SIGNUP-RESUME-01: the e-mail has an unfinished signup; phase RESUME_REQUIRED, continue with /resume and the e-mailed code"
+          },
           "201" : {
             "content" : {
               "*/*" : {
@@ -670,19 +829,19 @@
                 }
               }
             },
-            "description" : "Signup accepted, status PENDING"
+            "description" : "Signup accepted, status PENDING, with the signupToken (proof for /abandon)"
           },
           "400" : {
             "description" : "Validation failure, bad or reserved slug, weak password"
           },
           "409" : {
-            "description" : "Slug or owner e-mail already registered"
+            "description" : "SIGNUP_EMAIL_REGISTERED (the e-mail has a shop) or SIGNUP_SLUG_TAKEN"
           },
           "429" : {
             "description" : "Rate limited (Retry-After)"
           }
         },
-        "summary" : "Start onboarding: create a PENDING tenant and e-mail a 6-digit code",
+        "summary" : "Start onboarding: create a PENDING tenant and e-mail a 6-digit code, or find the e-mail's unfinished signup",
         "tags" : [ "Tenant onboarding" ]
       }
     },

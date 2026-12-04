@@ -206,8 +206,8 @@ class TenantOnboardingIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(dup.getResponse().getStatus()).isEqualTo(409);
         assertThat(OtpCapture.OTPS).doesNotContainKey("dup2@onb.test");
         assertThat(OtpCapture.OTPS.get("dup1@onb.test")).isEqualTo(firstOtp);
-        // same owner email with another slug is also refused
-        assertThat(signup("onb-dup-b", "dup1@onb.test", PASSWORD, "10.0.0.2").getResponse().getStatus()).isEqualTo(409);
+        // SIGNUP-RESUME-01: the same owner e-mail with another slug is the resume answer (200), never a second tenant
+        assertThat(signup("onb-dup-b", "dup1@onb.test", PASSWORD, "10.0.0.2").getResponse().getStatus()).isEqualTo(200);
         assertThat(count("SELECT count(*) FROM master.tenants WHERE slug IN ('onb-dup-b')")).isZero();
     }
 
@@ -270,7 +270,7 @@ class TenantOnboardingIntegrationTest extends AbstractPostgresIntegrationTest {
     void perEmailRateLimit_secondSignupAllowedThirdIs429() throws Exception {
         // capacity 2 per email: attempts 1 and 2 reach the service (duplicate or not), the 3rd is limited
         assertThat(signup("onb-rl-a", "rl@onb.test", PASSWORD, "10.0.1.1").getResponse().getStatus()).isEqualTo(201);
-        assertThat(signup("onb-rl-b", "rl@onb.test", PASSWORD, "10.0.1.2").getResponse().getStatus()).isEqualTo(409);
+        assertThat(signup("onb-rl-b", "rl@onb.test", PASSWORD, "10.0.1.2").getResponse().getStatus()).isEqualTo(200); // SIGNUP-RESUME-01
         MvcResult limited = signup("onb-rl-c", "rl@onb.test", PASSWORD, "10.0.1.3");
         assertThat(limited.getResponse().getStatus()).isEqualTo(429);
         assertThat(limited.getResponse().getHeader("Retry-After")).isNotNull();

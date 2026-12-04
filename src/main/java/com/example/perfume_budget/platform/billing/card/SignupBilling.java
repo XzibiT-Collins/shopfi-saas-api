@@ -178,6 +178,18 @@ public class SignupBilling {
         return setups.byTenant(tenantId);
     }
 
+    /** SIGNUP-RESUME-01: the setup row under a row lock (resume and abandon decide on it in the caller's transaction). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<CardSetupRepository.Setup> lockSetup(long tenantId) {
+        return setups.lockByTenant(tenantId);
+    }
+
+    /** SIGNUP-RESUME-01 abandon: the card session of the signup dies with it (an open checkout reference is abandoned too). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void discard(long tenantId) {
+        jdbc.update("DELETE FROM master.billing_card_setups WHERE tenant_id = ?", tenantId);
+    }
+
     private PlanRow plan(long tenantId) {
         return jdbc.queryForObject("SELECT p.code, p.name, p.trial_days, p.monthly_price_pesewas, p.annual_discount_percent, "
                 + "t.signup_interval FROM master.plans p JOIN master.tenants t ON t.plan_id = p.id WHERE t.id = ?",

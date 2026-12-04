@@ -14,15 +14,27 @@ import java.time.Instant;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record OnboardingStatusResponse(String slug, String status, String storefrontUrl, String adminLoginUrl, String phase,
                                        Boolean cardRequired, String cardSetupToken, Instant cardSetupExpiresAt,
-                                       SignupBilling.CardSetupView cardSetup) {
+                                       SignupBilling.CardSetupView cardSetup, String signupToken) {
 
     public OnboardingStatusResponse(String slug, String status, String storefrontUrl, String adminLoginUrl) {
-        this(slug, status, storefrontUrl, adminLoginUrl, null, null, null, null, null);
+        this(slug, status, storefrontUrl, adminLoginUrl, null, null, null, null, null, null);
+    }
+
+    public OnboardingStatusResponse(String slug, String status, String storefrontUrl, String adminLoginUrl, String phase,
+                                    Boolean cardRequired, String cardSetupToken, Instant cardSetupExpiresAt,
+                                    SignupBilling.CardSetupView cardSetup) {
+        this(slug, status, storefrontUrl, adminLoginUrl, phase, cardRequired, cardSetupToken, cardSetupExpiresAt, cardSetup, null);
+    }
+
+    /** SIGNUP-RESUME-01: the fresh signup's 201 carries the single-use {@code signupToken} (proof for POST /abandon). */
+    public OnboardingStatusResponse withSignupToken(String token) {
+        return new OnboardingStatusResponse(slug, status, storefrontUrl, adminLoginUrl, phase, cardRequired, cardSetupToken,
+                cardSetupExpiresAt, cardSetup, token);
     }
 
     public OnboardingStatusResponse withPhase(String phase, boolean cardRequired) {
         return new OnboardingStatusResponse(slug, status, storefrontUrl, adminLoginUrl, phase, cardRequired, cardSetupToken,
-                cardSetupExpiresAt, cardSetup);
+                cardSetupExpiresAt, cardSetup, signupToken);
     }
 
     @Override

@@ -15,8 +15,16 @@ public class OnboardingProperties {
     private int otpValidMinutes = 10;
     private int maxOtpAttempts = 5;
     private int lockoutMinutes = 15;
-    /** PENDING signups older than this are purged when someone signs up with the same slug or email. */
+    /**
+     * PENDING signups that were verified (the owner proved the e-mail; still in the card step, or a crashed provisioning queue)
+     * and are older than this are purged when someone signs up with the same slug or email.
+     */
     private int pendingTtlHours = 24;
+    /**
+     * SIGNUP-RESUME-01 AC4: a PENDING signup whose code was NEVER verified (no proof the e-mail is the signer's) holds its slug and
+     * e-mail for this long only; after it the next signup with the same slug or e-mail purges it.
+     */
+    private int unverifiedPendingTtlMinutes = 60;
     /** Scheme and admin path used to build the ACTIVE-status URLs from {@code tenant.base-domain}. */
     private String publicScheme = "https";
     private String adminLoginPath = "/admin/login";
