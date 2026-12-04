@@ -104,7 +104,7 @@ meets a `kind` it does not know must drop the row (and log), not render it.
 | `tagline` | string \| null | <= 40 (card eyebrow, e.g. `FOR YOUR FIRST SALES`; shown as stored) | yes | yes |
 | `description` | string \| null | <= 280 | yes | yes |
 | `monthlyPricePesewas` | integer | 0..100,000,000 (GHS 0 to 1,000,000) | yes | yes |
-| `annualDiscountPercent` | integer | 0..100 (owner O5; seed 20) | yes | yes |
+| `annualDiscountPercent` | integer | 0..99 (owner O5; seed 20). 100 is refused (owner B1, 2026-12-04: a paid plan must never have an annual price of 0): `400` `annualDiscountPercent`: `must be less than or equal to 99` (`plans[i].plan.annualDiscountPercent` in a matrix write); the database refuses it too (`ck_plans_annual_discount`, V64) | yes | yes |
 | `annualPricePesewas` | integer | **derived**, read-only (3.2) | yes | ignored |
 | `annualMonthlyEquivalentPesewas` | integer | **derived**, read-only (3.2) | yes | ignored |
 | `annualSavingPesewas` | integer | **derived**, read-only (3.2) | yes | ignored |
@@ -157,7 +157,8 @@ Worked values (the PLAN-01 unit test pins every row):
 | 14902 | 23 | 137694.48 | 137694 | **11474.5** | **11475** | 41130 | per-month lands on .5: HALF_UP gives 11475 (HALF_EVEN would give 11474) |
 | 1 | 50 | 6 | 6 | **0.5** | **1** | 6 | smallest .5 case |
 | 14900 | 0 | 178800 | 178800 | 14900 | 14900 | 0 | no discount |
-| 14900 | 100 | 0 | 0 | 0 | 0 | 178800 | free annual |
+| 14900 | 99 | 1788 | 1788 | 149 | 149 | 177012 | the highest discount a plan can have (B1) |
+| 14900 | 100 | 0 | 0 | 0 | 0 | 178800 | the function only: no plan can store 100 (B1) |
 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | free plan |
 | 100000000 | 0 | 1200000000 | 1200000000 | 100000000 | 100000000 | 0 | bound; intermediate 120,000,000,000 overflows `int` |
 | 100000000 | 1 | 1188000000 | 1188000000 | 99000000 | 99000000 | 12000000 | bound; intermediate 118,800,000,000 |
@@ -625,7 +626,7 @@ Errors of both (and of the matrix):
 
 <!-- example: plan-validation-error response ValidationErrorEnvelope 400 -->
 ```json
-{ "description": "Validation failed", "data": { "annualDiscountPercent": "must be less than or equal to 100" } }
+{ "description": "Validation failed", "data": { "annualDiscountPercent": "must be less than or equal to 99" } }
 ```
 
 <!-- example: plan-rule-error response ValidationErrorEnvelope 400 -->
@@ -650,9 +651,9 @@ Rejected request examples (each fails the schema and the server answers `400`):
 { "code": "growth", "name": "Growth", "monthlyPricePesewas": 39900, "annualDiscountPercent": 20, "trialDays": 14, "transactionFeeBps": 100, "isPublic": true, "isDefaultForSignup": false, "highlighted": false, "marketingBullets": [], "sortOrder": 20, "active": true }
 ```
 
-<!-- example: plan-create-discount-over-100 invalid PlanCreateRequest 400 -->
+<!-- example: plan-create-discount-100 invalid PlanCreateRequest 400 -->
 ```json
-{ "code": "BIG_SALE", "name": "Big sale", "monthlyPricePesewas": 39900, "annualDiscountPercent": 101, "trialDays": 14, "transactionFeeBps": 100, "isPublic": true, "isDefaultForSignup": false, "highlighted": false, "marketingBullets": [], "sortOrder": 20, "active": true }
+{ "code": "BIG_SALE", "name": "Big sale", "monthlyPricePesewas": 39900, "annualDiscountPercent": 100, "trialDays": 14, "transactionFeeBps": 100, "isPublic": true, "isDefaultForSignup": false, "highlighted": false, "marketingBullets": [], "sortOrder": 20, "active": true }
 ```
 
 <!-- example: plan-create-fractional-price invalid PlanCreateRequest 400 -->

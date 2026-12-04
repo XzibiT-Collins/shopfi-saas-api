@@ -31,6 +31,9 @@ public final class PlanPricing {
         if (monthlyPricePesewas < 0 || monthlyPricePesewas > MAX_MONTHLY_PESEWAS) {
             throw new IllegalArgumentException("monthly price out of range");
         }
+        // The function stays total over 0..100 on purpose: the 0..99 policy (owner B1, 2026-12-04) lives in PlanWriteRequest and
+        // ck_plans_annual_discount (V64); this is called on read paths (public pricing page, signup, billing) where a guard
+        // tighter than the stored data could only turn a row into a 500, never protect anything.
         if (annualDiscountPercent < 0 || annualDiscountPercent > 100) {
             throw new IllegalArgumentException("annual discount out of range");
         }

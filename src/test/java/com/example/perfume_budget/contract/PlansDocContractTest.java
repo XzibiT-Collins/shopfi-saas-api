@@ -113,7 +113,7 @@ class PlansDocContractTest extends AbstractPlansIntegrationTest {
         assertMatches("plan-created", asAdmin(post(PLANS), req("plan-create-request")), true);
 
         // ---- errors of sections 6, 7, 8, 9
-        assertMatches("plan-validation-error", asAdmin(post(PLANS), req("plan-create-discount-over-100")), false);
+        assertMatches("plan-validation-error", asAdmin(post(PLANS), req("plan-create-discount-100")), false);
         assertMatches("plan-rule-error", asAdmin(put(PLANS + "/1"), planBody(1).put("active", false).toString()), false);
         ObjectNode taken = (ObjectNode) docs.get("plan-create-request").json().deepCopy();
         taken.put("code", "STARTER");
