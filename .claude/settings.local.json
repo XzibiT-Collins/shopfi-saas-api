@@ -5,9 +5,9 @@
   "permissions": {
     "allow": [
       "Bash(./mvnw compile *)",
-      "Bash(ls \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/enums/SalesAnalytics\"*)",
-      "Bash(ls \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/dto/analytics/\"*)",
-      "Bash(ls \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/projection/RevenueAndCOGS\"* \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/projection/ExpenseBucket\"* \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/projection/OnlineOrderStatus\"* \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/projection/WalkInOrderStatus\"*)"
+      "Bash(ls \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/app/enums/SalesAnalytics\"*)",
+      "Bash(ls \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/app/dto/analytics/\"*)",
+      "Bash(ls \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/app/projection/RevenueAndCOGS\"* \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/app/projection/ExpenseBucket\"* \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/app/projection/OnlineOrderStatus\"* \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/app/projection/WalkInOrderStatus\"*)"
     ],
     "deny": [
       "Read(**/.env)",

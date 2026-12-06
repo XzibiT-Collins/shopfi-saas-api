@@ -63,21 +63,21 @@ The main implementation centers on these concepts:
 
 Primary implementation files:
 
-- `src/main/java/com/example/perfume_budget/service/InventoryManagementServiceImpl.java`
-- `src/main/java/com/example/perfume_budget/service/interfaces/InventoryManagementService.java`
-- `src/main/java/com/example/perfume_budget/controller/InventoryManagementController.java`
-- `src/main/java/com/example/perfume_budget/model/InventoryLayer.java`
-- `src/main/java/com/example/perfume_budget/model/InventoryMovement.java`
-- `src/main/java/com/example/perfume_budget/model/InventoryAllocation.java`
+- `src/main/java/com/app/service/InventoryManagementServiceImpl.java`
+- `src/main/java/com/app/service/interfaces/InventoryManagementService.java`
+- `src/main/java/com/app/controller/InventoryManagementController.java`
+- `src/main/java/com/app/model/InventoryLayer.java`
+- `src/main/java/com/app/model/InventoryMovement.java`
+- `src/main/java/com/app/model/InventoryAllocation.java`
 
 Key integration files:
 
-- `src/main/java/com/example/perfume_budget/service/ProductServiceImpl.java`
-- `src/main/java/com/example/perfume_budget/service/OrderServiceImpl.java`
-- `src/main/java/com/example/perfume_budget/service/WebhookProcessorImpl.java`
-- `src/main/java/com/example/perfume_budget/service/WalkInOrderServiceImpl.java`
-- `src/main/java/com/example/perfume_budget/service/StockConversionServiceImpl.java`
-- `src/main/java/com/example/perfume_budget/service/BookkeepingService.java`
+- `src/main/java/com/app/service/ProductServiceImpl.java`
+- `src/main/java/com/app/service/OrderServiceImpl.java`
+- `src/main/java/com/app/service/WebhookProcessorImpl.java`
+- `src/main/java/com/app/service/WalkInOrderServiceImpl.java`
+- `src/main/java/com/app/service/StockConversionServiceImpl.java`
+- `src/main/java/com/app/service/BookkeepingService.java`
 
 ## Data Model And Meaning
 
@@ -210,7 +210,7 @@ This is one of the most important guardrails in the implementation.
 
 Controller:
 
-- `src/main/java/com/example/perfume_budget/controller/InventoryManagementController.java`
+- `src/main/java/com/app/controller/InventoryManagementController.java`
 
 Endpoints:
 

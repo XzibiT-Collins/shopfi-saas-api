@@ -127,7 +127,7 @@ the platform `IllegalTenantTransitionException` / `TenantProvisioningFailedExcep
 stays `data: null`. Team and tax routes use it ([team-staff.md](team-staff.md), [tax.md](tax.md)); status and
 `description` of every case are unchanged.
 
-Also kept: `IllegalArgumentException` thrown by our own code (top stack frame in `com.example.perfume_budget`, no cause;
+Also kept: `IllegalArgumentException` thrown by our own code (top stack frame in `com.app`, no cause;
 e.g. `Invalid or expired token`, `Malformed ETag`); bean-validation messages (`ConstraintViolationException`,
 `HandlerMethodValidationException`, `BindException` validation errors: annotation texts); Spring Security's
 `BadCredentialsException` / `DisabledException` (our constants or Spring's fixed `Bad credentials` /

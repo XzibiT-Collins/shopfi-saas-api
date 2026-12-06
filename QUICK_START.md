@@ -79,7 +79,7 @@ if (params.get('success') === 'true') {
 ## 📂 Project Structure
 
 ```
-src/main/java/com/example/perfume_budget/
+src/main/java/com/app/
 ├── enums/
 │   └── AuthProvider.java ← NEW (LOCAL, GOOGLE)
 ├── security/
@@ -244,7 +244,7 @@ You'll know it's working when:
 
 ## Multi-tenant boot and Flyway verification (Stage-1 gate checks)
 
-Tests extending `AbstractPostgresIntegrationTest` (`src/test/java/com/example/perfume_budget/support`) boot the
+Tests extending `AbstractPostgresIntegrationTest` (`src/test/java/com/app/support`) boot the
 full app on a real PostgreSQL with `ddl-auto=validate`, migrate `master` + `tenant_template` first, mock Redis,
 and use `TenantAwareCacheManager` over an in-memory delegate. Autowire `TestTenants` to get the `acme` and `bravo`
 tenants (migrated with `TenantSchemaMigrator`, seeded with `TenantSeeder`; admins are `admin@<slug>.test`).
@@ -440,7 +440,7 @@ and the mount then fails). Prometheus trims the file's trailing newline. With no
 
 ## Real-stack launcher (INTEG-01, test scope)
 
-`com.example.perfume_budget.integration.IntegrationServer` (src/test) boots the real backend against a dedicated
+`com.app.integration.IntegrationServer` (src/test) boots the real backend against a dedicated
 PostgreSQL database with in-memory Redis, captured mail, a stub Paystack and fake DNS, seeded tenants `acme` / `bravo`
 (admin `admin@<slug>.test` / `Passw0rd!test`, customer `customer@<slug>.test` / `Passw0rd!cust`, coupon `SAVE10`).
 Tenants resolve from the browser Origin (`http://acme.localhost:3910`); the `X-Tenant-ID` header is off.
@@ -448,7 +448,7 @@ Tenants resolve from the browser Origin (`http://acme.localhost:3910`); the `X-T
 ```bash
 ./mvnw -q test-compile dependency:build-classpath -Dmdep.outputFile=target/integ.cp -Dmdep.includeScope=test
 SHOPFI_TEST_DB_URL=jdbc:postgresql://localhost:5432/<dedicated db> \
-  java -cp target/test-classes:target/classes:$(cat target/integ.cp) com.example.perfume_budget.integration.IntegrationServer
+  java -cp target/test-classes:target/classes:$(cat target/integ.cp) com.app.integration.IntegrationServer
 ```
 
 The API binds to 127.0.0.1 only (`server.address`): it runs with the fixed test JWT secret and published fixture

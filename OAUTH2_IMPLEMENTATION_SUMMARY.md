@@ -7,29 +7,29 @@ OAuth2 authentication with Google has been successfully implemented in your Perf
 ## 📁 New Files Created
 
 ### 1. Enums
-- `src/main/java/com/example/perfume_budget/enums/AuthProvider.java`
+- `src/main/java/com/app/enums/AuthProvider.java`
   - Defines authentication providers: LOCAL, GOOGLE
 
 ### 2. OAuth2 Package (7 new files)
-- `src/main/java/com/example/perfume_budget/security/oauth2/OAuth2UserInfo.java`
+- `src/main/java/com/app/security/oauth2/OAuth2UserInfo.java`
   - Abstract base class for OAuth2 user information
 
-- `src/main/java/com/example/perfume_budget/security/oauth2/GoogleOAuth2UserInfo.java`
+- `src/main/java/com/app/security/oauth2/GoogleOAuth2UserInfo.java`
   - Google-specific OAuth2 user info implementation
 
-- `src/main/java/com/example/perfume_budget/security/oauth2/OAuth2UserInfoFactory.java`
+- `src/main/java/com/app/security/oauth2/OAuth2UserInfoFactory.java`
   - Factory pattern for creating OAuth2UserInfo instances
 
-- `src/main/java/com/example/perfume_budget/security/oauth2/CustomOAuth2User.java`
+- `src/main/java/com/app/security/oauth2/CustomOAuth2User.java`
   - Wrapper class implementing Spring's OAuth2User interface
 
-- `src/main/java/com/example/perfume_budget/security/oauth2/CustomOAuth2UserService.java`
+- `src/main/java/com/app/security/oauth2/CustomOAuth2UserService.java`
   - Service handling OAuth2 user registration and updates
 
-- `src/main/java/com/example/perfume_budget/security/oauth2/OAuth2AuthenticationSuccessHandler.java`
+- `src/main/java/com/app/security/oauth2/OAuth2AuthenticationSuccessHandler.java`
   - Handles successful OAuth2 authentication, generates JWT tokens
 
-- `src/main/java/com/example/perfume_budget/security/oauth2/OAuth2AuthenticationFailureHandler.java`
+- `src/main/java/com/app/security/oauth2/OAuth2AuthenticationFailureHandler.java`
   - Handles failed OAuth2 authentication
 
 ### 3. Database Migration

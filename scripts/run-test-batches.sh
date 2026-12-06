@@ -6,8 +6,8 @@
 # usage: scripts/run-test-batches.sh [extra mvn args]        DRY_RUN=1 prints the four -Dtest selections and exits.
 set -u
 cd "$(dirname "$0")/.." || exit 2
-P='**/com/example/perfume_budget'
-TESTDIR=src/test/java/com/example/perfume_budget
+P='**/com/app'
+TESTDIR=src/test/java/com/app
 
 selection() {
   case $1 in

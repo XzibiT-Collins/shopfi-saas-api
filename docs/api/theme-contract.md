@@ -8,7 +8,7 @@ Status: **v1 (amended by SF-BE-01: curated theme catalog and light branding, see
 | JSON Schema (draft 2020-12), canonical | `backend/docs/api/theme.schema.json` |
 | Frontend-consumable copy (byte-identical, asserted by the contract test) | `backend/docs/api/frontend/theme.schema.json` |
 | Theme catalog (single source of truth for the selectable themes; the frontend vendors it byte-identical with a sha pin) | `backend/docs/api/frontend/theme-catalog.json` |
-| Contract test | `backend/src/test/java/com/example/perfume_budget/contract/ThemeContractTest.java` |
+| Contract test | `backend/src/test/java/com/app/contract/ThemeContractTest.java` |
 
 The frontend repo should vendor `docs/api/frontend/theme.schema.json` and `docs/api/frontend/theme-catalog.json` (or generate TypeScript types from it, for example with `json-schema-to-typescript`). Never hand-edit the copy; edit the canonical file and the test fails until the copy is refreshed.
 

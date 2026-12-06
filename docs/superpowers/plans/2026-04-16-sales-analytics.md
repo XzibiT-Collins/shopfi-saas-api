@@ -14,7 +14,7 @@
 
 **New files:**
 ```
-src/main/java/com/example/perfume_budget/
+src/main/java/com/app/
   enums/SalesAnalyticsSource.java
   enums/SalesAnalyticsGranularity.java
   dto/analytics/SalesAnalyticsResponse.java
@@ -27,14 +27,14 @@ src/main/java/com/example/perfume_budget/
   projection/OnlineOrderStatusProjection.java
   projection/WalkInOrderStatusProjection.java
 
-src/test/java/com/example/perfume_budget/
+src/test/java/com/app/
   service/SalesAnalyticsServiceTest.java
   controller/SalesAnalyticsControllerTest.java
 ```
 
 **Modified files:**
 ```
-src/main/java/com/example/perfume_budget/
+src/main/java/com/app/
   repository/JournalEntryRepository.java       — Query A (revenue+COGS) + Query B (expenses)
   repository/OrderRepository.java              — count + status queries
   repository/WalkInOrderRepository.java        — count + status queries
@@ -48,13 +48,13 @@ src/main/java/com/example/perfume_budget/
 ### Task 1: Create enums
 
 **Files:**
-- Create: `src/main/java/com/example/perfume_budget/enums/SalesAnalyticsSource.java`
-- Create: `src/main/java/com/example/perfume_budget/enums/SalesAnalyticsGranularity.java`
+- Create: `src/main/java/com/app/enums/SalesAnalyticsSource.java`
+- Create: `src/main/java/com/app/enums/SalesAnalyticsGranularity.java`
 
 - [ ] **Step 1: Create SalesAnalyticsSource**
 
 ```java
-package com.example.perfume_budget.enums;
+package com.app.enums;
 
 public enum SalesAnalyticsSource {
     ALL,
@@ -66,7 +66,7 @@ public enum SalesAnalyticsSource {
 - [ ] **Step 2: Create SalesAnalyticsGranularity**
 
 ```java
-package com.example.perfume_budget.enums;
+package com.app.enums;
 
 public enum SalesAnalyticsGranularity {
     DAY,
@@ -86,16 +86,16 @@ Expected: BUILD SUCCESS
 ### Task 2: Create DTOs
 
 **Files:**
-- Create: `src/main/java/com/example/perfume_budget/dto/analytics/SalesAnalyticsResponse.java`
-- Create: `src/main/java/com/example/perfume_budget/dto/analytics/RevenueDataPointResponse.java`
-- Create: `src/main/java/com/example/perfume_budget/dto/analytics/ProfitDataPointResponse.java`
-- Create: `src/main/java/com/example/perfume_budget/dto/analytics/MiniStatResponse.java`
-- Create: `src/main/java/com/example/perfume_budget/dto/analytics/OrderStatusSliceResponse.java`
+- Create: `src/main/java/com/app/dto/analytics/SalesAnalyticsResponse.java`
+- Create: `src/main/java/com/app/dto/analytics/RevenueDataPointResponse.java`
+- Create: `src/main/java/com/app/dto/analytics/ProfitDataPointResponse.java`
+- Create: `src/main/java/com/app/dto/analytics/MiniStatResponse.java`
+- Create: `src/main/java/com/app/dto/analytics/OrderStatusSliceResponse.java`
 
 - [ ] **Step 1: Create RevenueDataPointResponse**
 
 ```java
-package com.example.perfume_budget.dto.analytics;
+package com.app.dto.analytics;
 
 import java.math.BigDecimal;
 
@@ -108,7 +108,7 @@ public record RevenueDataPointResponse(
 - [ ] **Step 2: Create ProfitDataPointResponse**
 
 ```java
-package com.example.perfume_budget.dto.analytics;
+package com.app.dto.analytics;
 
 import java.math.BigDecimal;
 
@@ -122,7 +122,7 @@ public record ProfitDataPointResponse(
 - [ ] **Step 3: Create MiniStatResponse**
 
 ```java
-package com.example.perfume_budget.dto.analytics;
+package com.app.dto.analytics;
 
 public record MiniStatResponse(
         String label,
@@ -135,7 +135,7 @@ public record MiniStatResponse(
 - [ ] **Step 4: Create OrderStatusSliceResponse**
 
 ```java
-package com.example.perfume_budget.dto.analytics;
+package com.app.dto.analytics;
 
 public record OrderStatusSliceResponse(
         String name,
@@ -146,7 +146,7 @@ public record OrderStatusSliceResponse(
 - [ ] **Step 5: Create SalesAnalyticsResponse**
 
 ```java
-package com.example.perfume_budget.dto.analytics;
+package com.app.dto.analytics;
 
 import java.util.List;
 
@@ -168,15 +168,15 @@ Expected: BUILD SUCCESS
 ### Task 3: Create projections
 
 **Files:**
-- Create: `src/main/java/com/example/perfume_budget/projection/RevenueAndCOGSBucketProjection.java`
-- Create: `src/main/java/com/example/perfume_budget/projection/ExpenseBucketProjection.java`
-- Create: `src/main/java/com/example/perfume_budget/projection/OnlineOrderStatusProjection.java`
-- Create: `src/main/java/com/example/perfume_budget/projection/WalkInOrderStatusProjection.java`
+- Create: `src/main/java/com/app/projection/RevenueAndCOGSBucketProjection.java`
+- Create: `src/main/java/com/app/projection/ExpenseBucketProjection.java`
+- Create: `src/main/java/com/app/projection/OnlineOrderStatusProjection.java`
+- Create: `src/main/java/com/app/projection/WalkInOrderStatusProjection.java`
 
 - [ ] **Step 1: Create RevenueAndCOGSBucketProjection**
 
 ```java
-package com.example.perfume_budget.projection;
+package com.app.projection;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -191,7 +191,7 @@ public interface RevenueAndCOGSBucketProjection {
 - [ ] **Step 2: Create ExpenseBucketProjection**
 
 ```java
-package com.example.perfume_budget.projection;
+package com.app.projection;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -205,9 +205,9 @@ public interface ExpenseBucketProjection {
 - [ ] **Step 3: Create OnlineOrderStatusProjection**
 
 ```java
-package com.example.perfume_budget.projection;
+package com.app.projection;
 
-import com.example.perfume_budget.enums.OrderProcessingStatus;
+import com.app.enums.OrderProcessingStatus;
 
 public interface OnlineOrderStatusProjection {
     OrderProcessingStatus getDeliveryStatus();
@@ -218,9 +218,9 @@ public interface OnlineOrderStatusProjection {
 - [ ] **Step 4: Create WalkInOrderStatusProjection**
 
 ```java
-package com.example.perfume_budget.projection;
+package com.app.projection;
 
-import com.example.perfume_budget.enums.WalkInOrderStatus;
+import com.app.enums.WalkInOrderStatus;
 
 public interface WalkInOrderStatusProjection {
     WalkInOrderStatus getStatus();
@@ -238,7 +238,7 @@ Expected: BUILD SUCCESS
 ### Task 4: Add JournalEntryRepository queries
 
 **Files:**
-- Modify: `src/main/java/com/example/perfume_budget/repository/JournalEntryRepository.java`
+- Modify: `src/main/java/com/app/repository/JournalEntryRepository.java`
 
 Add Query A (revenue + COGS per bucket, source-filtered) and Query B (operating expenses per bucket, no source filter). Both use native SQL with `DATE_TRUNC` and a `:granularity` string parameter (`'day'`, `'week'`, `'month'`, `'year'`).
 
@@ -246,8 +246,8 @@ Add Query A (revenue + COGS per bucket, source-filtered) and Query B (operating 
 
 Add these imports alongside the existing ones:
 ```java
-import com.example.perfume_budget.projection.RevenueAndCOGSBucketProjection;
-import com.example.perfume_budget.projection.ExpenseBucketProjection;
+import com.app.projection.RevenueAndCOGSBucketProjection;
+import com.app.projection.ExpenseBucketProjection;
 import java.util.List;
 ```
 
@@ -321,13 +321,13 @@ Expected: BUILD SUCCESS
 ### Task 5: Add OrderRepository queries
 
 **Files:**
-- Modify: `src/main/java/com/example/perfume_budget/repository/OrderRepository.java`
+- Modify: `src/main/java/com/app/repository/OrderRepository.java`
 
 - [ ] **Step 1: Add imports**
 
 Add these imports alongside the existing ones:
 ```java
-import com.example.perfume_budget.projection.OnlineOrderStatusProjection;
+import com.app.projection.OnlineOrderStatusProjection;
 ```
 
 - [ ] **Step 2: Add countCompletedOnlineOrders**
@@ -338,7 +338,7 @@ Append to `OrderRepository` interface body:
 @Query("""
         SELECT COUNT(o.id)
         FROM Order o
-        WHERE o.status = com.example.perfume_budget.enums.PaymentStatus.COMPLETED
+        WHERE o.status = com.app.enums.PaymentStatus.COMPLETED
           AND o.createdAt BETWEEN :start AND :end
         """)
 long countCompletedOnlineOrders(
@@ -372,14 +372,14 @@ Expected: BUILD SUCCESS
 ### Task 6: Add WalkInOrderRepository queries
 
 **Files:**
-- Modify: `src/main/java/com/example/perfume_budget/repository/WalkInOrderRepository.java`
+- Modify: `src/main/java/com/app/repository/WalkInOrderRepository.java`
 
 - [ ] **Step 1: Add required imports**
 
 Add these imports:
 ```java
-import com.example.perfume_budget.enums.WalkInOrderStatus;
-import com.example.perfume_budget.projection.WalkInOrderStatusProjection;
+import com.app.enums.WalkInOrderStatus;
+import com.app.projection.WalkInOrderStatusProjection;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.time.LocalDateTime;
@@ -394,7 +394,7 @@ Append to `WalkInOrderRepository` interface body:
 @Query("""
         SELECT COUNT(w.id)
         FROM WalkInOrder w
-        WHERE w.status = com.example.perfume_budget.enums.WalkInOrderStatus.COMPLETED
+        WHERE w.status = com.app.enums.WalkInOrderStatus.COMPLETED
           AND w.createdAt BETWEEN :start AND :end
         """)
 long countCompletedWalkInOrders(
@@ -428,16 +428,16 @@ Expected: BUILD SUCCESS
 ### Task 7: Update service interface and add stub
 
 **Files:**
-- Modify: `src/main/java/com/example/perfume_budget/service/interfaces/AdminMetricService.java`
-- Modify: `src/main/java/com/example/perfume_budget/service/AdminMetricServiceImpl.java`
+- Modify: `src/main/java/com/app/service/interfaces/AdminMetricService.java`
+- Modify: `src/main/java/com/app/service/AdminMetricServiceImpl.java`
 
 - [ ] **Step 1: Add method to AdminMetricService interface**
 
 Add these imports to `AdminMetricService.java`:
 ```java
-import com.example.perfume_budget.dto.analytics.SalesAnalyticsResponse;
-import com.example.perfume_budget.enums.SalesAnalyticsGranularity;
-import com.example.perfume_budget.enums.SalesAnalyticsSource;
+import com.app.dto.analytics.SalesAnalyticsResponse;
+import com.app.enums.SalesAnalyticsGranularity;
+import com.app.enums.SalesAnalyticsSource;
 ```
 
 Add this method signature to the interface body:
@@ -453,12 +453,12 @@ SalesAnalyticsResponse getSalesAnalytics(
 
 Add these imports to `AdminMetricServiceImpl.java`:
 ```java
-import com.example.perfume_budget.dto.analytics.*;
-import com.example.perfume_budget.enums.SalesAnalyticsGranularity;
-import com.example.perfume_budget.enums.SalesAnalyticsSource;
-import com.example.perfume_budget.projection.*;
-import com.example.perfume_budget.repository.JournalEntryRepository;
-import com.example.perfume_budget.repository.WalkInOrderRepository;
+import com.app.dto.analytics.*;
+import com.app.enums.SalesAnalyticsGranularity;
+import com.app.enums.SalesAnalyticsSource;
+import com.app.projection.*;
+import com.app.repository.JournalEntryRepository;
+import com.app.repository.WalkInOrderRepository;
 ```
 
 Add two new repository fields to the class (after the existing fields):
@@ -489,17 +489,17 @@ Expected: BUILD SUCCESS
 ### Task 8: Write service unit tests (failing)
 
 **Files:**
-- Create: `src/test/java/com/example/perfume_budget/service/SalesAnalyticsServiceTest.java`
+- Create: `src/test/java/com/app/service/SalesAnalyticsServiceTest.java`
 
 - [ ] **Step 1: Create the test class**
 
 ```java
-package com.example.perfume_budget.service;
+package com.app.service;
 
-import com.example.perfume_budget.dto.analytics.*;
-import com.example.perfume_budget.enums.*;
-import com.example.perfume_budget.projection.*;
-import com.example.perfume_budget.repository.*;
+import com.app.dto.analytics.*;
+import com.app.enums.*;
+import com.app.projection.*;
+import com.app.repository.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -902,7 +902,7 @@ Expected: Tests FAIL with `UnsupportedOperationException`
 ### Task 9: Implement service — helpers and main method
 
 **Files:**
-- Modify: `src/main/java/com/example/perfume_budget/service/AdminMetricServiceImpl.java`
+- Modify: `src/main/java/com/app/service/AdminMetricServiceImpl.java`
 
 Replace the stub `getSalesAnalytics()` method with the full implementation and add all private helpers.
 
@@ -1359,16 +1359,16 @@ Expected: All tests PASS
 ### Task 10: Write controller tests (failing)
 
 **Files:**
-- Create: `src/test/java/com/example/perfume_budget/controller/SalesAnalyticsControllerTest.java`
+- Create: `src/test/java/com/app/controller/SalesAnalyticsControllerTest.java`
 
 - [ ] **Step 1: Create the test class**
 
 ```java
-package com.example.perfume_budget.controller;
+package com.app.controller;
 
-import com.example.perfume_budget.dto.analytics.*;
-import com.example.perfume_budget.enums.*;
-import com.example.perfume_budget.service.interfaces.AdminMetricService;
+import com.app.dto.analytics.*;
+import com.app.enums.*;
+import com.app.service.interfaces.AdminMetricService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -1486,16 +1486,16 @@ Expected: Tests FAIL (endpoint does not exist → 404 / compile errors)
 ### Task 11: Add controller endpoint
 
 **Files:**
-- Modify: `src/main/java/com/example/perfume_budget/controller/AdminMetricController.java`
+- Modify: `src/main/java/com/app/controller/AdminMetricController.java`
 
 - [ ] **Step 1: Add imports**
 
 Add to `AdminMetricController.java`:
 ```java
-import com.example.perfume_budget.dto.analytics.SalesAnalyticsResponse;
-import com.example.perfume_budget.enums.SalesAnalyticsGranularity;
-import com.example.perfume_budget.enums.SalesAnalyticsSource;
-import com.example.perfume_budget.exception.BadRequestException;
+import com.app.dto.analytics.SalesAnalyticsResponse;
+import com.app.enums.SalesAnalyticsGranularity;
+import com.app.enums.SalesAnalyticsSource;
+import com.app.exception.BadRequestException;
 ```
 
 - [ ] **Step 2: Add the endpoint**

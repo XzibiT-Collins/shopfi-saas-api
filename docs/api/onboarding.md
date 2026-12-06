@@ -13,7 +13,7 @@ Status: **v1, documents the behaviour of PROV-02 / PROV-02b as merged on `featur
 | This document | `backend/docs/api/onboarding.md` |
 | JSON Schema (draft 2020-12) for request and response bodies | `backend/docs/api/onboarding.schema.json` |
 | Generated OpenAPI (springdoc) for the onboarding controller | `backend/docs/api/openapi-onboarding.json` |
-| Contract test | `backend/src/test/java/com/example/perfume_budget/contract/OnboardingContractTest.java` |
+| Contract test | `backend/src/test/java/com/app/contract/OnboardingContractTest.java` |
 
 Every example below tagged `<!-- example: <name> <kind> <Schema> [status] -->` is extracted by the contract test, validated against `onboarding.schema.json`, and exercised against the real controller on PostgreSQL: `valid` request examples must be accepted (and are used as the payload of the happy path), `invalid` request examples must be rejected with the stated HTTP status, and `response` examples must equal (description, data keys, data values where deterministic) what the server actually returns for the named scenario. Changing code, schema or doc out of step breaks the build.
 

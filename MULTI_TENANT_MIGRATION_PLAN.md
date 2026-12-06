@@ -50,8 +50,8 @@ Consequences (these supersede the pre-correction wording in Decision 6, the Corr
 - Flyway runs **programmatically**, split locations: `db/migrations/master`, `db/migrations/tenant` (the moved V1..V6 + new). Run at boot for master + template + all active tenants, and at runtime provisioning. `EntityManagerFactoryDependsOnPostProcessor` forces EMF to wait for migration (boot-order defense).
 
 New packages:
-- `com.example.perfume_budget.tenancy` — context, providers, resolver, JPA config, migrator, provisioning, runner, cache manager, task decorator.
-- `com.example.perfume_budget.platform` — master-scoped: `Tenant`/`PlatformAdmin` entities, repos, enums, onboarding + platform-admin controllers/services.
+- `com.app.tenancy` — context, providers, resolver, JPA config, migrator, provisioning, runner, cache manager, task decorator.
+- `com.app.platform` — master-scoped: `Tenant`/`PlatformAdmin` entities, repos, enums, onboarding + platform-admin controllers/services.
 
 ## Risk register (address explicitly)
 
