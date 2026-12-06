@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://shopfi.example/schemas/onboarding.schema.json",
-  "title": "Shopfi tenant onboarding API (PROV-03)",
+  "$id": "https://platform.example/schemas/onboarding.schema.json",
+  "title": "Tenant onboarding API (PROV-03)",
   "description": "Request and response bodies of /api/v1/platform/onboarding/*. Every response body is the CustomApiResponse envelope {description, data}. Validated against the documented examples by OnboardingContractTest. Server-side rules that JSON Schema cannot express (reserved slugs beyond the listed ones, e-mail deliverability, byte length of the password) are documented in onboarding.md.",
   "$defs": {
     "Slug": {

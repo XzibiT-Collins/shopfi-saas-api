@@ -439,7 +439,7 @@ The seed (migration) is the **Default** column; identity fields are `null` until
         "failureCode": null,
         "lastWebhookAt": null,
         "lastWebhookOkAt": null,
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/test",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/test",
         "version": 0,
         "updatedAt": null,
         "updatedBy": null
@@ -454,7 +454,7 @@ The seed (migration) is the **Default** column; identity fields are `null` until
         "failureCode": null,
         "lastWebhookAt": null,
         "lastWebhookOkAt": null,
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/live",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/live",
         "version": 0,
         "updatedAt": null,
         "updatedBy": null
@@ -573,7 +573,7 @@ The seed (migration) is the **Default** column; identity fields are `null` until
     },
     "version": 4,
     "updatedAt": "2026-11-29T09:10:00Z",
-    "updatedBy": "admin@shopfi.test",
+    "updatedBy": "admin@example.test",
     "credentials": [
       {
         "environment": "TEST",
@@ -585,10 +585,10 @@ The seed (migration) is the **Default** column; identity fields are `null` until
         "failureCode": null,
         "lastWebhookAt": "2026-11-29T08:05:12Z",
         "lastWebhookOkAt": "2026-11-29T08:05:12Z",
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/test",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/test",
         "version": 2,
         "updatedAt": "2026-11-29T07:58:30Z",
-        "updatedBy": "admin@shopfi.test"
+        "updatedBy": "admin@example.test"
       },
       {
         "environment": "LIVE",
@@ -600,7 +600,7 @@ The seed (migration) is the **Default** column; identity fields are `null` until
         "failureCode": null,
         "lastWebhookAt": null,
         "lastWebhookOkAt": null,
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/live",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/live",
         "version": 0,
         "updatedAt": null,
         "updatedBy": null
@@ -721,7 +721,7 @@ While billing is paused by a platform fault the settings view carries the loud i
     },
     "version": 6,
     "updatedAt": "2027-01-12T08:00:00Z",
-    "updatedBy": "admin@shopfi.test",
+    "updatedBy": "admin@example.test",
     "credentials": [
       {
         "environment": "TEST",
@@ -733,10 +733,10 @@ While billing is paused by a platform fault the settings view carries the loud i
         "failureCode": null,
         "lastWebhookAt": "2026-11-29T08:05:12Z",
         "lastWebhookOkAt": "2026-11-29T08:05:12Z",
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/test",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/test",
         "version": 2,
         "updatedAt": "2026-11-29T07:58:30Z",
-        "updatedBy": "admin@shopfi.test"
+        "updatedBy": "admin@example.test"
       },
       {
         "environment": "LIVE",
@@ -748,7 +748,7 @@ While billing is paused by a platform fault the settings view carries the loud i
         "failureCode": null,
         "lastWebhookAt": null,
         "lastWebhookOkAt": null,
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/live",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/live",
         "version": 0,
         "updatedAt": null,
         "updatedBy": null
@@ -963,7 +963,7 @@ While billing is paused by a platform fault the settings view carries the loud i
     },
     "version": 5,
     "updatedAt": "2026-11-29T09:20:00Z",
-    "updatedBy": "admin@shopfi.test",
+    "updatedBy": "admin@example.test",
     "credentials": [
       {
         "environment": "TEST",
@@ -975,10 +975,10 @@ While billing is paused by a platform fault the settings view carries the loud i
         "failureCode": null,
         "lastWebhookAt": "2026-11-29T08:05:12Z",
         "lastWebhookOkAt": "2026-11-29T08:05:12Z",
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/test",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/test",
         "version": 2,
         "updatedAt": "2026-11-29T07:58:30Z",
-        "updatedBy": "admin@shopfi.test"
+        "updatedBy": "admin@example.test"
       },
       {
         "environment": "LIVE",
@@ -990,7 +990,7 @@ While billing is paused by a platform fault the settings view carries the loud i
         "failureCode": null,
         "lastWebhookAt": null,
         "lastWebhookOkAt": null,
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/live",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/live",
         "version": 0,
         "updatedAt": null,
         "updatedBy": null
@@ -1607,10 +1607,10 @@ One row per environment: `public_key`, `secret_key` (AES-GCM with a **versioned 
     "failureCode": null,
     "lastWebhookAt": null,
     "lastWebhookOkAt": null,
-    "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/test",
+    "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/test",
     "version": 1,
     "updatedAt": "2026-11-29T07:58:30Z",
-    "updatedBy": "admin@shopfi.test"
+    "updatedBy": "admin@example.test"
   }
 }
 ```
@@ -1654,10 +1654,10 @@ One row per environment: `public_key`, `secret_key` (AES-GCM with a **versioned 
     "failureCode": null,
     "lastWebhookAt": "2026-11-29T08:05:12Z",
     "lastWebhookOkAt": "2026-11-29T08:05:12Z",
-    "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/test",
+    "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/test",
     "version": 2,
     "updatedAt": "2026-11-29T07:58:30Z",
-    "updatedBy": "admin@shopfi.test"
+    "updatedBy": "admin@example.test"
   }
 }
 ```
@@ -1676,10 +1676,10 @@ One row per environment: `public_key`, `secret_key` (AES-GCM with a **versioned 
     "failureCode": "KEY_REJECTED",
     "lastWebhookAt": null,
     "lastWebhookOkAt": null,
-    "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/live",
+    "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/live",
     "version": 1,
     "updatedAt": "2026-11-29T09:30:00Z",
-    "updatedBy": "admin@shopfi.test"
+    "updatedBy": "admin@example.test"
   }
 }
 ```
@@ -1722,10 +1722,10 @@ One row per environment: `public_key`, `secret_key` (AES-GCM with a **versioned 
         "failureCode": null,
         "lastWebhookAt": "2026-11-29T08:05:12Z",
         "lastWebhookOkAt": "2026-11-29T08:05:12Z",
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/test",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/test",
         "version": 2,
         "updatedAt": "2026-11-29T07:58:30Z",
-        "updatedBy": "admin@shopfi.test"
+        "updatedBy": "admin@example.test"
       },
       {
         "environment": "LIVE",
@@ -1737,7 +1737,7 @@ One row per environment: `public_key`, `secret_key` (AES-GCM with a **versioned 
         "failureCode": null,
         "lastWebhookAt": null,
         "lastWebhookOkAt": null,
-        "webhookUrl": "https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/live",
+        "webhookUrl": "https://api.example.test/api/v1/platform/billing/webhooks/paystack/live",
         "version": 0,
         "updatedAt": null,
         "updatedBy": null
@@ -1767,7 +1767,7 @@ There is no separate webhook secret: Paystack signs with the SECRET KEY itself (
         "id": 41,
         "occurredAt": "2026-11-29T09:20:00Z",
         "actorId": 1,
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "settingsVersion": 5,
         "changes": [
           {
@@ -1805,7 +1805,7 @@ There is no separate webhook secret: Paystack signs with the SECRET KEY itself (
         "id": 40,
         "occurredAt": "2026-11-29T07:58:30Z",
         "actorId": 1,
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "settingsVersion": 4,
         "changes": [
           {
@@ -1832,7 +1832,7 @@ There is no separate webhook secret: Paystack signs with the SECRET KEY itself (
 ## 5. Signup: the card step (D1, FR-06, FR-09, M10)
 
 **Card REQUIRED before the trial** (D1). The card is authorized by Paystack's hosted checkout after the e-mail is verified and before provisioning (O3 default): no store exists for an unverified or card-less signup, `trial_ends_at` is
-still set ONCE when provisioning completes ([plans.md](plans.md) section 15, PLAN-02 AC9), and **no raw card data ever reaches Shopfi** (S1): the browser is redirected to `https://checkout.paystack.com/...` (or the fake checkout in tests) and returns to our callback with a `reference`.
+still set ONCE when provisioning completes ([plans.md](plans.md) section 15, PLAN-02 AC9), and **no raw card data ever reaches the platform** (S1): the browser is redirected to `https://checkout.paystack.com/...` (or the fake checkout in tests) and returns to our callback with a `reference`.
 Everything in this section is **additive** to [onboarding.md](onboarding.md): the existing status values (`PENDING | PROVISIONING | ACTIVE | FAILED`) never change (the wizard parses them), a client that ignores the new keys behaves as today, and with billing off the responses are byte-identical to before.
 
 ### 5.1 When the card step applies
@@ -1953,8 +1953,8 @@ A repeat owner (`oneTrialPerCard`, 5.7), or a default plan with `trialDays` 0 (t
     "status": "ACTIVE",
     "phase": "READY",
     "cardRequired": false,
-    "storefrontUrl": "https://acme-store.shopfi.test",
-    "adminLoginUrl": "https://acme-store.shopfi.test/admin/login"
+    "storefrontUrl": "https://acme-store.example.test",
+    "adminLoginUrl": "https://acme-store.example.test/admin/login"
   }
 }
 ```
@@ -2137,7 +2137,7 @@ Without a rule a member could cancel during the trial (no charge, 7.3) and sign 
 
 ### 5.8 Card-step abuse limits (Security L3)
 
-The public card step is a GHS 1.00 card authorization oracle behind only an e-mail OTP, so it has velocity controls beyond the per-IP and per-token buckets of section 18: (a) a **per-owner-e-mail daily cap** (`cardAttemptsPerEmailPerDay`, default 5 checkout initializations per UTC day, across tokens and resends: `429` with `Retry-After`), (b) a **platform-wide decline-velocity alert** when more than `cardDeclineAlertThresholdPerHour` card **declines** happen in an hour (metric `shopfi.billing.card.declines` per decline, `shopfi.billing.card.decline.alert` above the threshold), and (c) a **platform-wide stop**: above `cardSetupStopThresholdPerHour` card **declines** in an hour no new card setup token or checkout is issued (`503 CARD_SETUP_PAUSED`, also at `POST /verify` before the OTP is consumed); the stop is a metric, an alert and an audit row (`CARD_SETUP_PAUSED`).
+The public card step is a GHS 1.00 card authorization oracle behind only an e-mail OTP, so it has velocity controls beyond the per-IP and per-token buckets of section 18: (a) a **per-owner-e-mail daily cap** (`cardAttemptsPerEmailPerDay`, default 5 checkout initializations per UTC day, across tokens and resends: `429` with `Retry-After`), (b) a **platform-wide decline-velocity alert** when more than `cardDeclineAlertThresholdPerHour` card **declines** happen in an hour (metric `app.billing.card.declines` per decline, `app.billing.card.decline.alert` above the threshold), and (c) a **platform-wide stop**: above `cardSetupStopThresholdPerHour` card **declines** in an hour no new card setup token or checkout is issued (`503 CARD_SETUP_PAUSED`, also at `POST /verify` before the OTP is consumed); the stop is a metric, an alert and an audit row (`CARD_SETUP_PAUSED`).
 **What counts (Security BILL-00 low, BILL-02):** (b) and (c) count ONLY a Paystack decline or an authorization that cannot be used for recurring charges (reasons `DECLINED`, `NOT_REUSABLE`, `NOT_CARD`). Initializations, abandoned checkouts, tampering, e-mail mismatches and provider outages do NOT count, so a flood of throw-away e-mail addresses that never pay cannot stop the signup of everyone else; the per-e-mail cap and the IP / token buckets are what limit initializations.
 **Resume:** the stop is latched until a SUPER_ADMIN lifts it (it does not lift itself when the rate falls, so a human looks at the declines): `GET /api/v1/platform/billing/card-setup` returns `{paused, since, resumedAt}` and `POST /api/v1/platform/billing/card-setup/resume` with `{ "reason": "5..500 characters" }` resumes it (audit `CARD_SETUP_RESUMED` with actor and reason, throttled per admin like every platform action). Declines recorded before the resume are not counted again. Counters are database-backed (not in-JVM) so several instances share them; the e-mail is stored only as a keyed hash.
 
@@ -2788,7 +2788,7 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
       "amountPesewas": 10000,
       "status": "COMPLETED",
       "reason": "Customer overcharged during onboarding",
-      "requestedBy": "admin@shopfi.test",
+      "requestedBy": "admin@example.test",
       "requestedAt": "2026-12-30T10:00:00Z",
       "completedAt": "2026-12-30T10:00:05Z",
       "adjustmentId": 7001,
@@ -2847,7 +2847,7 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
       "amountPesewas": 5000,
       "status": "PENDING",
       "reason": "Goodwill refund after the failed renewal",
-      "requestedBy": "admin@shopfi.test",
+      "requestedBy": "admin@example.test",
       "requestedAt": "2027-01-13T08:00:00Z",
       "completedAt": null,
       "adjustmentId": null,
@@ -3074,7 +3074,7 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
     "tenant": {
       "id": 12,
       "slug": "acme",
-      "displayName": "Acme Perfumes",
+      "displayName": "Acme Widgets",
       "ownerEmail": "owner@acme.example"
     },
     "plan": {
@@ -3331,7 +3331,7 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
         "amountPesewas": -10000,
         "paymentId": 9001,
         "reason": "Customer overcharged during onboarding",
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "createdAt": "2026-12-30T10:00:05Z"
       }
     ],
@@ -3363,7 +3363,7 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
         "occurredAt": "2026-12-30T10:00:05Z",
         "actorType": "PLATFORM_ADMIN",
         "actorId": 1,
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "tenantId": 12,
         "tenantSlug": "acme",
         "action": "REFUND_COMPLETED",
@@ -3398,7 +3398,7 @@ The refund goes to Paystack with our deterministic refund key `sub-rf-<t|l>-<ref
     "tenant": {
       "id": 12,
       "slug": "acme",
-      "displayName": "Acme Perfumes",
+      "displayName": "Acme Widgets",
       "ownerEmail": "owner@acme.example"
     },
     "plan": {
@@ -3714,7 +3714,7 @@ The console lists the state with its own filter value and facet (11.1). Legal ac
 - **Paying.** The member pays with `POST /api/v1/admin/billing/first-payment` (7.13.3) at the locked price, with the card on file (a free store without a card adds one first with the card endpoints, which the lock never blocks). E24 then opens the store `ACTIVE` / `FULL` with its first period.
 - **An admin restriction is kept (review S-M1).** A store restricted by a platform admin (`RESTRICT`, `manualRestriction`) keeps the flag through the move and the first payment: E24 opens it `ACTIVE` / `READ_ONLY` with `manualRestriction` still set, until an admin lifts it with `RESTORE` (7.11). Every other flag is cleared by the move.
 - **Audit.** One transition row `PAID_PLAN_ASSIGNED` (actor the platform admin, `before` / `after` state), one billing audit row with action `PLAN_CHANGED_TO_PAID`, the plan audit row `TENANT_PLAN_UPDATE` whose `changes` hold `planCode`, `subscriptionStatus` (to `PAST_DUE`) and `accessState` (to `LOCKED`), and the tenant audit row `CHANGE_PLAN`.
-- **The billing console's `CHANGE_PLAN` is not locked (review S-4, owner decision 2026-12-03).** Only the PLAN-01 bridge locks a free store moved onto a paid plan. The billing console's `CHANGE_PLAN` without `charge` (7.11) that moves a FREE store onto a PAID plan keeps FULL access and charges nothing, on purpose: it is a deliberate, audited super-admin override (for example a free upgrade the platform gives a store), recorded as `ADMIN_PLAN_CHANGED` with the admin's reason like every console action; no `PAID_PLAN_ASSIGNED`, no lock and no e-mail. The console warns the admin before confirming such a change (shopfi-frontend#87); the backend needs no field for it (the same free/paid comparison as above).
+- **The billing console's `CHANGE_PLAN` is not locked (review S-4, owner decision 2026-12-03).** Only the PLAN-01 bridge locks a free store moved onto a paid plan. The billing console's `CHANGE_PLAN` without `charge` (7.11) that moves a FREE store onto a PAID plan keeps FULL access and charges nothing, on purpose: it is a deliberate, audited super-admin override (for example a free upgrade the platform gives a store), recorded as `ADMIN_PLAN_CHANGED` with the admin's reason like every console action; no `PAID_PLAN_ASSIGNED`, no lock and no e-mail. The console warns the admin before confirming such a change (frontend PR #87); the backend needs no field for it (the same free/paid comparison as above).
 - **Unchanged.** Free to free, paid to paid and paid to free stay the bridge of PLAN-01 (a plan-only move is recorded as `PLAN_CHANGED`; `BRIDGE_ACTIVATED` / `BRIDGE_CANCELED` only when the status changes); a free store in a `MANUAL` trial (`TRIALING`, a free plan with a trial) moved onto a paid plan stays in its trial on the new plan (no lock, review L2); like every `MANUAL` trial it has no locked price after the move and pays the new plan's catalog price of the moment a card converts it (E19) or of the NO_CARD-grace charge after the trial ends (8.7, review Q-2); a store already awaiting its first payment, or a `PAYSTACK` store, is `409 BILLING_MANAGED` as before; a complimentary store is never locked (the bridge refuses its plan change with `409 ACTION_NOT_ALLOWED` as before: end the grant first, 7.9); a move together with `subscriptionStatus CANCELED` cancels as before (no lock); a store not provisioned yet records the plan only (plans.md 11, PLAN-08d); a member's own `POST /subscribe` from a free store keeps the normal charge rules (7.5). Another tenant is never affected. An explicit `subscriptionStatus ACTIVE` with the paid plan does not keep the store open: the lock wins. Retries (review L3): the same request without a status is idempotent (the second answers `200` and writes nothing), but repeated WITH `subscriptionStatus ACTIVE` the second answers `409 BILLING_MANAGED` (the store is now awaiting its first payment), still writing nothing.
 - **Console.** No new field: before the move the console knows the store is free from its tenant summary (`billingStatus ACTIVE`, `billingMode MANUAL`) and its subscription detail (11.2: `lockedPricesPesewas[interval]` is 0 for the row's own `interval`, not `complimentary`; since review Q-1 an `ACTIVE` `MANUAL` row always has its own locked price; a legacy tenant without a row answers with its plan's catalog price, which is exactly the price its row is created with, review Q-3), and that the target plan's `monthlyPricePesewas` is above 0, and confirms "The store will be locked until the owner pays". A `409 PAYMENT_PENDING` answer means the member is paying right now: show it and let the admin retry later. A complimentary store is never locked: its plan change is refused (`409 ACTION_NOT_ALLOWED`, as before), so the console need not warn when the subscription detail (11.2) shows `complimentary`. The answer of `PUT .../plan` already carries the new state (`subscriptionStatus PAST_DUE`, `billingStatus AWAITING_PAYMENT`, `accessState LOCKED`), so the store appears under "Awaiting first payment" (11.1).
 
@@ -5165,7 +5165,7 @@ An `authorization_code` is a live, reusable token that can charge the member's c
 | the subscription has ENDED (`CANCELED` / `EXPIRED`) | `cardTokenRetentionDaysAfterEnd` days after the end (default 7, setting; 0 = immediately). A member who subscribes again inside the window reuses the card; the window then stops. A `MANUAL` conversion or a new subscription restarts nothing |
 | the tenant is purged | at once (also for an abandoned signup whose tenant is purged) |
 
-Procedure: call Paystack `customer/deactivate_authorization` for the code (an "already inactive" answer counts as success), then null the ciphertext (crypto-erase) and set the status `DEACTIVATED` in ONE step after the provider answered; a failed deactivation leaves the row as it is and **the billing round retries it with backoff**, raising a metric and alert after repeated failures (`shopfi.billing.authorization.cleanup.failed`). Audit: `CARD_DEACTIVATED`, `CARD_DEACTIVATION_FAILED`. Required tests (BILL-02, BILL-03, BILL-05 implementers, section 21): after each trigger no ciphertext of that authorization exists in the database, the display data and reference survive, the history and documents still render, and a charge with a deactivated authorization is impossible (`CARD_REQUIRED`).
+Procedure: call Paystack `customer/deactivate_authorization` for the code (an "already inactive" answer counts as success), then null the ciphertext (crypto-erase) and set the status `DEACTIVATED` in ONE step after the provider answered; a failed deactivation leaves the row as it is and **the billing round retries it with backoff**, raising a metric and alert after repeated failures (`app.billing.authorization.cleanup.failed`). Audit: `CARD_DEACTIVATED`, `CARD_DEACTIVATION_FAILED`. Required tests (BILL-02, BILL-03, BILL-05 implementers, section 21): after each trigger no ciphertext of that authorization exists in the database, the display data and reference survive, the history and documents still render, and a charge with a deactivated authorization is impossible (`CARD_REQUIRED`).
 
 ### 9.6 Plan changes: preview, then apply (FR-10, FR-11, FR-12)
 
@@ -6236,7 +6236,7 @@ Errors of `POST /changes` (precedence: 401, 403, 400 body and `Idempotency-Key`,
         },
         "business": {},
         "member": {
-          "shopName": "Acme Perfumes",
+          "shopName": "Acme Widgets",
           "ownerEmail": "owner@acme.example"
         }
       },
@@ -6276,7 +6276,7 @@ Errors of `POST /changes` (precedence: 401, 403, 400 body and `Idempotency-Key`,
         },
         "business": {},
         "member": {
-          "shopName": "Acme Perfumes",
+          "shopName": "Acme Widgets",
           "ownerEmail": "owner@acme.example"
         }
       },
@@ -6316,7 +6316,7 @@ Errors of `POST /changes` (precedence: 401, 403, 400 body and `Idempotency-Key`,
         },
         "business": {},
         "member": {
-          "shopName": "Acme Perfumes",
+          "shopName": "Acme Widgets",
           "ownerEmail": "owner@acme.example"
         }
       },
@@ -6356,7 +6356,7 @@ Errors of `POST /changes` (precedence: 401, 403, 400 body and `Idempotency-Key`,
         },
         "business": {},
         "member": {
-          "shopName": "Acme Perfumes",
+          "shopName": "Acme Widgets",
           "ownerEmail": "owner@acme.example"
         }
       }
@@ -6399,7 +6399,7 @@ In the story: `SUB-2026-000001` / `REC-2026-000001` for the first charge, `SUB-2
 ### 10.3 Immutable snapshot, identity, tax
 
 A document is immutable (a trigger refuses `UPDATE` and `DELETE`, S6; a tenant purge never deletes documents) and carries snapshots taken AT ISSUE: the plan (code, name, interval), the period, the line items, the amounts (`netPesewas`, `taxPesewas`, `totalPesewas`, `taxRateBps`, `taxInclusive`, `taxLabel`), the **business identity** (settings `businessName`, `businessAddress`, `businessTin`, `businessEmail`, `businessPhone`, `invoiceFooterText`) and the **member identity** (shop name, owner name, owner e-mail, billing address if any).
-The member `billingAddress` is part of the snapshot only when the platform holds one for the tenant; today no stored address exists, so it is absent (the key is reserved by the contract and rendered when present). A document number collision (impossible with the validated formats unless the database was edited by hand) never blocks a payment: the document insert runs under a savepoint, the colliding number stays consumed, the next number is taken, and a `DOCUMENT_NUMBER_COLLISION` audit row and the metric `shopfi.billing.document.number.collision` record it. `ownerName` is never stored today (no master data source; the tenant schema is not read inside the money transaction).
+The member `billingAddress` is part of the snapshot only when the platform holds one for the tenant; today no stored address exists, so it is absent (the key is reserved by the contract and rendered when present). A document number collision (impossible with the validated formats unless the database was edited by hand) never blocks a payment: the document insert runs under a savepoint, the colliding number stays consumed, the next number is taken, and a `DOCUMENT_NUMBER_COLLISION` audit row and the metric `app.billing.document.number.collision` record it. `ownerName` is never stored today (no master data source; the tenant schema is not read inside the money transaction).
 A **line description** is `<plan> plan, <monthly|annual>, <d MMM yyyy> to <d MMM yyyy>` for a charge, `Upgrade from <old plan> to <plan>, prorated <paid date> to <period end>` for an upgrade (`Upgrade to <plan>` when there is no earlier invoice or the plan is unchanged), `Refund of invoice <number>` / `Refund of part of invoice <number>` for a credit note, at most 200 characters; dates are UTC. The plan snapshot is the subscription's plan at the moment the payment settles. A credit note takes plan, period, `taxRateBps`, `taxInclusive` and `taxLabel` from the invoice it credits (a refund of a payment that has no invoice gets a stand-alone credit note without tax) and its business and member snapshots from the moment it is issued.
 Later setting or member edits never alter an issued document. **Empty identity fields are ABSENT** from `business` (not `null`, not an empty string) and are rendered as absent in the PDF: no blank labels, no `TIN:` line when there is no TIN. The tax line (and `taxRateBps`, `taxInclusive`, `taxLabel` non-null) exists only when `taxRateBps` was set at issue; amounts follow 6.6 (`net + tax = total`).
 
@@ -6443,7 +6443,7 @@ Later setting or member edits never alter an issued document. **Empty identity f
     },
     "business": {},
     "member": {
-      "shopName": "Acme Perfumes",
+      "shopName": "Acme Widgets",
       "ownerEmail": "owner@acme.example"
     }
   }
@@ -6490,7 +6490,7 @@ Later setting or member edits never alter an issued document. **Empty identity f
     },
     "business": {},
     "member": {
-      "shopName": "Acme Perfumes",
+      "shopName": "Acme Widgets",
       "ownerEmail": "owner@acme.example"
     }
   }
@@ -6597,7 +6597,7 @@ A credit note for the partial refund of section 7.10 (negative amounts, referenc
     },
     "business": {},
     "member": {
-      "shopName": "Acme Perfumes",
+      "shopName": "Acme Widgets",
       "ownerEmail": "owner@acme.example"
     }
   }
@@ -6741,7 +6741,7 @@ Quick filters of the console map onto these: All (none), Trialing (`trialing=tru
         "tenant": {
           "id": 12,
           "slug": "acme",
-          "displayName": "Acme Perfumes",
+          "displayName": "Acme Widgets",
           "ownerEmail": "owner@acme.example"
         },
         "plan": {
@@ -6866,7 +6866,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
     "tenant": {
       "id": 12,
       "slug": "acme",
-      "displayName": "Acme Perfumes",
+      "displayName": "Acme Widgets",
       "ownerEmail": "owner@acme.example"
     },
     "plan": {
@@ -7144,7 +7144,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         "amountPesewas": -10000,
         "paymentId": 9001,
         "reason": "Customer overcharged during onboarding",
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "createdAt": "2026-12-30T10:00:05Z"
       }
     ],
@@ -7176,7 +7176,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         "occurredAt": "2026-12-30T10:00:05Z",
         "actorType": "PLATFORM_ADMIN",
         "actorId": 1,
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "tenantId": 12,
         "tenantSlug": "acme",
         "action": "REFUND_COMPLETED",
@@ -7249,7 +7249,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
     "tenant": {
       "id": 12,
       "slug": "acme",
-      "displayName": "Acme Perfumes",
+      "displayName": "Acme Widgets",
       "ownerEmail": "owner@acme.example"
     },
     "plan": {
@@ -7286,7 +7286,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
       "since": "2027-01-11T10:00:00Z",
       "until": "2027-06-30T23:59:59Z",
       "reason": "Launch partner, six months free",
-      "grantedBy": "admin@shopfi.test"
+      "grantedBy": "admin@example.test"
     },
     "card": {
       "brand": "visa",
@@ -7509,7 +7509,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         "amountPesewas": -10000,
         "paymentId": 9001,
         "reason": "Customer overcharged during onboarding",
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "createdAt": "2026-12-30T10:00:05Z"
       }
     ],
@@ -7541,7 +7541,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         "occurredAt": "2026-12-30T10:00:05Z",
         "actorType": "PLATFORM_ADMIN",
         "actorId": 1,
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "tenantId": 12,
         "tenantSlug": "acme",
         "action": "REFUND_COMPLETED",
@@ -7580,7 +7580,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
     "tenant": {
       "id": 12,
       "slug": "acme",
-      "displayName": "Acme Perfumes",
+      "displayName": "Acme Widgets",
       "ownerEmail": "owner@acme.example"
     },
     "plan": {
@@ -7858,7 +7858,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         "amountPesewas": -10000,
         "paymentId": 9001,
         "reason": "Customer overcharged during onboarding",
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "createdAt": "2026-12-30T10:00:05Z"
       }
     ],
@@ -7890,7 +7890,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         "occurredAt": "2026-12-30T10:00:05Z",
         "actorType": "PLATFORM_ADMIN",
         "actorId": 1,
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "tenantId": 12,
         "tenantSlug": "acme",
         "action": "REFUND_COMPLETED",
@@ -8030,7 +8030,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         "occurredAt": "2026-12-30T10:00:05Z",
         "actorType": "PLATFORM_ADMIN",
         "actorId": 1,
-        "actorEmail": "admin@shopfi.test",
+        "actorEmail": "admin@example.test",
         "tenantId": 12,
         "tenantSlug": "acme",
         "action": "REFUND_COMPLETED",
@@ -8067,7 +8067,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
 - Nothing else changes: the payment keeps its status and its flag, the subscription does not move, and a release (11.10) stays a separate decision. So `cancelSubscription: true` is refused (BILL-07c, PO decision 2026-12-01): `400` with the field `cancelSubscription`, checked right after the payment is found and BEFORE the `Idempotency-Key` is taken, the verify, any row or any audit; nothing is sent and the key stays free. The console's flagged-refund dialog never sends the field. A second charge for the same period never makes the first one non-refundable; both can be refunded.
 - There is still NO automatic refund and NO member-triggered refund or release. `AdminPaymentView.refundableRemainingPesewas` stays `0` for such a payment (the remote amount is only known after the verify); the console offers the refund for `flagged: true` payments and shows the server's answer.
 
-**Paystack accepted, applying failed (L3).** When Paystack answered the refund call but applying its answer fails here (for example a database error while issuing the credit note), the request stays `PENDING` and the answer is `202` with `refund.status PENDING`. That answer is stored with the `Idempotency-Key`, so a retry with the same key replays it and never sends a second refund. The counter `shopfi.billing.refund.unresolved` is incremented (as for an unknown outcome), and the webhook or reconciliation applies the refund later.
+**Paystack accepted, applying failed (L3).** When Paystack answered the refund call but applying its answer fails here (for example a database error while issuing the credit note), the request stays `PENDING` and the answer is `202` with `refund.status PENDING`. That answer is stored with the `Idempotency-Key`, so a retry with the same key replays it and never sends a second refund. The counter `app.billing.refund.unresolved` is incremented (as for an unknown outcome), and the webhook or reconciliation applies the refund later.
 
 **Paystack accepted, reading the answer failed (BILL-07b QA-L1).** When the refund was sent and the reads that build the answer (the refund and the payment's admin view) fail afterwards, the answer is still `202` with `refund.status PENDING`, built from the request itself (id, payment id, amount, reason, requester, `requestedAt`); `payment` is the admin view when it can be read, otherwise `null` (the console reloads the payment). The answer is stored with the `Idempotency-Key` like any other, so a retry never creates a second request. The `PENDING` of this answer can be stale (BILL-07c, PR #87 L6): Paystack may already have answered `processed` and the refund be `COMPLETED` (or `failed` and `FAILED`) in the ledger; the console reloads the payment and its refunds after a `202` and shows the ledger. When Paystack REFUSED the refund (a `4xx`, no refund exists), a failed read is an error answer instead (`500`), not stored, so the key is free; the request row is already `FAILED`.
 
@@ -8082,7 +8082,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
       "amountPesewas": 3000,
       "status": "PENDING",
       "reason": "Customer overcharged during onboarding",
-      "requestedBy": "admin@shopfi.test",
+      "requestedBy": "admin@example.test",
       "requestedAt": "2026-12-30T10:00:00Z",
       "completedAt": null,
       "adjustmentId": null,
@@ -8100,10 +8100,10 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
 
 **Refunds that stay PENDING (L2), resolved by reconciliation (13).** Every reconciliation run, incremental or full (BILL-07b QA-L4), looks up each local `PENDING` refund request older than `reconcileIntervalMinutes` in ONE complete Paystack refund listing that starts 10 minutes before the oldest of them (every page read):
 - **Listed** `processed` / `failed`: applied through the shared path (12.5 match rule). Listed `pending`: left alone.
-- **Not listed:** the absence is audited (`REFUND_UNCONFIRMED`, actor SYSTEM, `after {refundId, at}`). The request becomes `FAILED` (audit `REFUND_FAILED` reason `NOT_RECEIVED`, counter `shopfi.billing.refund.released`), which frees its amount, only when it is older than 1 hour and at least 2 complete listings did not contain it, at least one of them after the hour. The listing counts only when it is PROVEN complete: every page is read (newest first, 100 per page) until the refunds read reach Paystack's `meta.total`; a page that is unavailable, an answer without `meta.total`, a short page before the total, or more than 50 pages proves nothing and counts nothing.
+- **Not listed:** the absence is audited (`REFUND_UNCONFIRMED`, actor SYSTEM, `after {refundId, at}`). The request becomes `FAILED` (audit `REFUND_FAILED` reason `NOT_RECEIVED`, counter `app.billing.refund.released`), which frees its amount, only when it is older than 1 hour and at least 2 complete listings did not contain it, at least one of them after the hour. The listing counts only when it is PROVEN complete: every page is read (newest first, 100 per page) until the refunds read reach Paystack's `meta.total`; a page that is unavailable, an answer without `meta.total`, a short page before the total, or more than 50 pages proves nothing and counts nothing.
 - **Still `PENDING` after 24 hours**, for any reason: a `STATUS_MISMATCH` finding with `finding_key refund-unresolved:<refundKey>` (local status `PENDING`, remote `unconfirmed`; the key tells it is a refund), resolved by ops in the console.
 - **A refund Paystack processes after we hold it as `FAILED`** (for example released as `NOT_RECEIVED`): nothing moves back; a `STATUS_MISMATCH` finding with `finding_key refund-processed-after-failed:<refundKey>` (reference = the transaction, local status `FAILED`).
-- **Gauge** `shopfi.billing.refund.pending.stale{env}`: the number of `PENDING` refund requests older than 1 hour, read from the database when it is scraped (BILL-07b QA-L3: every instance reports the same value, so a former reconciliation leader never keeps a stale one; an unreadable database reports `NaN`). Alerts: `BillingRefundPendingStale` (gauge above 0 for 1 hour, critical) and `BillingRefundUnresolved` (any increase of `shopfi.billing.refund.unresolved`, warning).
+- **Gauge** `app.billing.refund.pending.stale{env}`: the number of `PENDING` refund requests older than 1 hour, read from the database when it is scraped (BILL-07b QA-L3: every instance reports the same value, so a former reconciliation leader never keeps a stale one; an unreadable database reports `NaN`). Alerts: `BillingRefundPendingStale` (gauge above 0 for 1 hour, critical) and `BillingRefundUnresolved` (any increase of `app.billing.refund.unresolved`, warning).
 
 ### 11.7 Documents of every tenant (BILL-05 AC7)
 
@@ -8200,7 +8200,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         },
         "business": {},
         "member": {
-          "shopName": "Acme Perfumes",
+          "shopName": "Acme Widgets",
           "ownerEmail": "owner@acme.example"
         }
       },
@@ -8240,7 +8240,7 @@ The detail: the three state fields, `manualRestriction`, the schedule (`currentP
         },
         "business": {},
         "member": {
-          "shopName": "Acme Perfumes",
+          "shopName": "Acme Widgets",
           "ownerEmail": "owner@acme.example"
         }
       }
@@ -8263,7 +8263,7 @@ Sections 12.7 (`GET /webhook-events`, `POST /webhook-events/{id}/retry`) and 13 
 
 ### 11.10 Releasing a payment held in flight (BILL-06; 8.4, 21 item 44)
 
-A subscription has ONE in-flight payment slot (invariant 5). Two things can hold it for ever: a payment FLAGGED by a verified mismatch (a wrong amount, currency or customer on a first charge or renewal; nothing retries, re-sends or re-verifies it, the member's retry and card update answer `409 PAYMENT_PENDING` with `reason PAYMENT_UNDER_REVIEW`), and a charge Paystack keeps `pending` for ever (the billing round restricts access anyway after the 24-hour cap and raises the `grace-expiry-forced` finding and the metric `shopfi.billing.grace.expiry-forced`, which has an alert rule). `POST /api/v1/platform/billing/payments/{id}/release` `{reason}` + `Idempotency-Key` (SUPER_ADMIN, throttled with the actions) is the audited decision of the platform, taken after it looked at the payment at Paystack, that the payment will not settle. It makes NO provider call. In one transaction (the subscription row, then the payment row, locked): the payment becomes `FAILED` (`failureCode VERIFICATION_MISMATCH` for a flagged payment, `UNKNOWN` otherwise; the flag stays for ever), what a failed charge of its kind does is applied by the failure handler (a first charge or renewal enters the failure policy, a retry takes the next attempt, an upgrade puts its marker back; a FLAGGED payment schedules no automatic retry, so the member retries or updates the card), the open reconciliation findings of its reference are resolved with the reason, and `PAYMENT_RELEASED` is audited with the real SUPER_ADMIN. A flagged payment that left flight no longer blocks a member retry; a flagged payment that is still in flight, or that SUCCEEDED, still does. A late verified success of the released reference still settles through the normal apply path (a flagged one stays flagged and changes no state, a finding asks for refund review). A flagged payment that moved money at Paystack stays refundable from the console before and after its release, also after a second charge for the same period (BILL-06b, 11.6.1). The answer is the payment's admin view (`AdminPaymentView`). Not releasable: `409 PAYMENT_NOT_RELEASABLE` with `reason` `NOT_IN_FLIGHT` (the payment is not `INITIATED` or `PENDING`), `CARD_VERIFY` (a verification hold belongs to the signup) or `TOO_RECENT` (not flagged and in flight for less than 24 hours: the jobs resolve it). Unknown payment: the identical `404`.
+A subscription has ONE in-flight payment slot (invariant 5). Two things can hold it for ever: a payment FLAGGED by a verified mismatch (a wrong amount, currency or customer on a first charge or renewal; nothing retries, re-sends or re-verifies it, the member's retry and card update answer `409 PAYMENT_PENDING` with `reason PAYMENT_UNDER_REVIEW`), and a charge Paystack keeps `pending` for ever (the billing round restricts access anyway after the 24-hour cap and raises the `grace-expiry-forced` finding and the metric `app.billing.grace.expiry-forced`, which has an alert rule). `POST /api/v1/platform/billing/payments/{id}/release` `{reason}` + `Idempotency-Key` (SUPER_ADMIN, throttled with the actions) is the audited decision of the platform, taken after it looked at the payment at Paystack, that the payment will not settle. It makes NO provider call. In one transaction (the subscription row, then the payment row, locked): the payment becomes `FAILED` (`failureCode VERIFICATION_MISMATCH` for a flagged payment, `UNKNOWN` otherwise; the flag stays for ever), what a failed charge of its kind does is applied by the failure handler (a first charge or renewal enters the failure policy, a retry takes the next attempt, an upgrade puts its marker back; a FLAGGED payment schedules no automatic retry, so the member retries or updates the card), the open reconciliation findings of its reference are resolved with the reason, and `PAYMENT_RELEASED` is audited with the real SUPER_ADMIN. A flagged payment that left flight no longer blocks a member retry; a flagged payment that is still in flight, or that SUCCEEDED, still does. A late verified success of the released reference still settles through the normal apply path (a flagged one stays flagged and changes no state, a finding asks for refund review). A flagged payment that moved money at Paystack stays refundable from the console before and after its release, also after a second charge for the same period (BILL-06b, 11.6.1). The answer is the payment's admin view (`AdminPaymentView`). Not releasable: `409 PAYMENT_NOT_RELEASABLE` with `reason` `NOT_IN_FLIGHT` (the payment is not `INITIATED` or `PENDING`), `CARD_VERIFY` (a verification hold belongs to the signup) or `TOO_RECENT` (not flagged and in flight for less than 24 hours: the jobs resolve it). Unknown payment: the identical `404`.
 
 <!-- example: release-request valid ReleasePaymentRequest -->
 ```json
@@ -8350,7 +8350,7 @@ The per-shop webhook (`POST /api/v1/webhook/{token}`, the shop's own secret, ord
 
 ### 12.2 Signature
 
-Header `x-paystack-signature` = lower-case hex of `HMAC-SHA512(rawBody, secretKey)` where `secretKey` is the secret of the environment in the PATH (Paystack has no separate webhook secret, M6). The comparison is constant-time (`MessageDigest.isEqual` on the decoded bytes). A missing, malformed or wrong signature, or a signature made with the secret of the OTHER environment, is `401` with ONLY a counter incremented (`shopfi.billing.webhook.invalid`): no event row, no DB write beyond the counter, no body logged. An environment with NO stored keys answers the SAME `401 Invalid signature` as a wrong signature (nothing to compare against, and an unauthenticated caller must not learn which environments are configured); only an environment segment other than `test` / `live` is `404`.
+Header `x-paystack-signature` = lower-case hex of `HMAC-SHA512(rawBody, secretKey)` where `secretKey` is the secret of the environment in the PATH (Paystack has no separate webhook secret, M6). The comparison is constant-time (`MessageDigest.isEqual` on the decoded bytes). A missing, malformed or wrong signature, or a signature made with the secret of the OTHER environment, is `401` with ONLY a counter incremented (`app.billing.webhook.invalid`): no event row, no DB write beyond the counter, no body logged. An environment with NO stored keys answers the SAME `401 Invalid signature` as a wrong signature (nothing to compare against, and an unauthenticated caller must not learn which environments are configured); only an environment segment other than `test` / `live` is `404`.
 Worked example (documentation values; the fake Paystack signs with the secret configured for the fake): the raw body is exactly the single line below, the signature is the HMAC-SHA512 hex of those bytes with the secret shown.
 
 ```text
@@ -8633,7 +8633,7 @@ The field checks of a verified charge (any mismatch: the payment is **flagged** 
 
 ### 12.8 Metrics and alerts (BILL-01b AC11)
 
-`shopfi.billing.webhook.received|invalid|duplicate|failed`, `shopfi.billing.job.lag|failures`, `shopfi.billing.reconcile.findings`, outbox depth; alert rules in `prometheus-alerts.yml`: invalid-signature bursts, failed events, job lag (a billing-managed trial overdue), stuck reconciliation, open findings, and (BILL-06) `shopfi.billing.grace.expiry-forced` (access was restricted while a payment stayed pending: release or resolve it in the console, 11.10) with `shopfi.billing.payment.released`, and (BILL-06b, 11.6.1) `shopfi.billing.refund.unresolved` and the gauge `shopfi.billing.refund.pending.stale` (plus the counters `shopfi.billing.refund.released` and `shopfi.billing.refund.flagged-verify{outcome}`).
+`app.billing.webhook.received|invalid|duplicate|failed`, `app.billing.job.lag|failures`, `app.billing.reconcile.findings`, outbox depth; alert rules in `prometheus-alerts.yml`: invalid-signature bursts, failed events, job lag (a billing-managed trial overdue), stuck reconciliation, open findings, and (BILL-06) `app.billing.grace.expiry-forced` (access was restricted while a payment stayed pending: release or resolve it in the console, 11.10) with `app.billing.payment.released`, and (BILL-06b, 11.6.1) `app.billing.refund.unresolved` and the gauge `app.billing.refund.pending.stale` (plus the counters `app.billing.refund.released` and `app.billing.refund.flagged-verify{outcome}`).
 
 ## 13. Reconciliation (FR-15, 4.3; BILL-01b)
 
@@ -8704,7 +8704,7 @@ A finding is `OPEN` or `RESOLVED`; resolving needs a reason (5..500 characters) 
         "detectedAt": "2027-01-18T10:15:00Z",
         "runId": 85,
         "resolvedAt": "2027-01-18T12:00:00Z",
-        "resolvedBy": "admin@shopfi.test",
+        "resolvedBy": "admin@example.test",
         "resolution": "Paystack confirmed the remote amount was a test charge"
       }
     ],
@@ -8749,7 +8749,7 @@ A finding is `OPEN` or `RESOLVED`; resolving needs a reason (5..500 characters) 
     "detectedAt": "2027-01-20T10:15:00Z",
     "runId": null,
     "resolvedAt": "2027-01-20T11:00:00Z",
-    "resolvedBy": "admin@shopfi.test",
+    "resolvedBy": "admin@example.test",
     "resolution": "Checked in the Paystack dashboard, charge belongs to another product"
   }
 }
@@ -9075,12 +9075,12 @@ Performance (BILL-07 AC4): indexed queries or a daily rollup refreshed by the bi
 - **CSV.** Rows are ordered by `occurredAt`, then `kind`, then `id`; lines end with CRLF; the file name uses compact UTC instants (`billing-20261130T000000Z-20270104T000000Z.csv`); the body is streamed from a cursor.
 - **Refunds of a payment that is not `SUCCESS` (BILL-07b AC1, owner decision 2026-12-01).** A flagged payment that is not `SUCCESS` (still in flight, or released as `FAILED`, 11.10) can be refunded after a Paystack verify (11.6.1). Its money is never in `gross`, so its refund is in no figure either: not in `refunded`, net revenue, revenue by plan, the `REVENUE` series or the CSV. Only refunds of `SUCCESS` payments other than `CARD_VERIFY` count. Such a refund is still a ledger row (adjustment, credit note, audit) and is visible in the console. If the payment later becomes `SUCCESS` (a late verified success), the payment and its refund both count from then on, each in the range of its own instant.
 - **Valid instants (BILL-07b AC2).** `from` and `to` must lie between `1970-01-01T00:00:00Z` and `9999-12-31T23:59:59Z`; outside (a negative or five-digit year) is `400` with the field (`must be between 1970-01-01T00:00:00Z and 9999-12-31T23:59:59Z`), on the summary, the time series and the CSV alike.
-- **Statement timeout (BILL-07b AC4).** Each report runs in one read-only transaction under `SET LOCAL statement_timeout` (`shopfi.billing.reports.statement-timeout-ms`, env `SHOPFI_BILLING_REPORTS_STATEMENT_TIMEOUT_MS`, default 15000). A report past it is `503 REPORT_TIMEOUT` (a JSON error on every route; the CSV sends no partial file as long as nothing of it has been sent). **Precision (BILL-07c, PR #87 L4):** PostgreSQL applies the timeout to each cursor fetch of the CSV. If it fires after the first buffer of rows went out, the response is already committed with status `200`: the download is aborted (an incomplete chunked transfer, not a clean file and not a `503`), and the client must treat a CSV without its complete transfer as failed. This is unlikely, because the `ORDER BY` sort runs before the first row is sent. Later option, not built: a daily rollup refreshed by the billing scheduler once the subscription history passes about 1M rows (`asAt` and the MRR series read every history row before `to`).
+- **Statement timeout (BILL-07b AC4).** Each report runs in one read-only transaction under `SET LOCAL statement_timeout` (`app.billing.reports.statement-timeout-ms`, env `APP_BILLING_REPORTS_STATEMENT_TIMEOUT_MS`, default 15000). A report past it is `503 REPORT_TIMEOUT` (a JSON error on every route; the CSV sends no partial file as long as nothing of it has been sent). **Precision (BILL-07c, PR #87 L4):** PostgreSQL applies the timeout to each cursor fetch of the CSV. If it fires after the first buffer of rows went out, the response is already committed with status `200`: the download is aborted (an incomplete chunked transfer, not a clean file and not a `503`), and the client must treat a CSV without its complete transfer as failed. This is unlikely, because the `ORDER BY` sort runs before the first row is sent. Later option, not built: a daily rollup refreshed by the billing scheduler once the subscription history passes about 1M rows (`asAt` and the MRR series read every history row before `to`).
 - **Past ranges that can still move (BILL-07b AC3).** The figures of a past range are stable except in three documented cases, each of which settles once processing catches up: (1) failed payments count the CURRENT status of attempts created in the range, and the ledger allows `FAILED -> SUCCESS` (a late verified success), so such an attempt leaves `failed` of its range and its money enters `gross` of the range of its `paidAt`; (2) a trial's exit row, and so its place in `trialsEnded` / `converted`, is written when the subscription leaves `TRIALING`, which can be after `to` (the billing round has not run yet); (3) a history row is dated at its event instant, and some events are applied after that instant (a price change applied at the renewal instant, `renewalAt`), so the row can land in a range that was already reported.
 
 ## 15. Scheduled jobs (S8, M9)
 
-All billing jobs are MASTER-level (`TenantScope.PLATFORM`): they never iterate tenant schemas, never inherit or leave a `TenantContext` (cleared in `finally`), never call `EntitlementService` or any plan-gated service (a call outside HTTP is treated as a write and would be refused), run on their own `SmartLifecycle` thread so a failing round never stops the scheduler (precedent `OutboxDrainScheduler`, `CustomDomainReverifyScheduler`), use bounded batches, one transaction per subscription with `SELECT ... FOR UPDATE SKIP LOCKED` on the subscription row, and take a two-key advisory leader lock (`pg_advisory_xact_lock(int4, int4)`, namespaces defined in one place, BILL-01c) so a second instance is safe. Every round is metered (`shopfi.billing.job.lag|failures`).
+All billing jobs are MASTER-level (`TenantScope.PLATFORM`): they never iterate tenant schemas, never inherit or leave a `TenantContext` (cleared in `finally`), never call `EntitlementService` or any plan-gated service (a call outside HTTP is treated as a write and would be refused), run on their own `SmartLifecycle` thread so a failing round never stops the scheduler (precedent `OutboxDrainScheduler`, `CustomDomainReverifyScheduler`), use bounded batches, one transaction per subscription with `SELECT ... FOR UPDATE SKIP LOCKED` on the subscription row, and take a two-key advisory leader lock (`pg_advisory_xact_lock(int4, int4)`, namespaces defined in one place, BILL-01c) so a second instance is safe. Every round is metered (`app.billing.job.lag|failures`).
 
 | Job | Interval | Does |
 |---|---|---|
@@ -9366,7 +9366,7 @@ A PDF library is added: **Apache PDFBox 3.0.x** (picked by BILL-05; Apache-2.0, 
 22. **BILL-04 (non-retryable declines).** The verified transaction does not carry Paystack's gateway response, so a decline such as an expired or revoked card is not distinguished from any other decline: the remaining retries run (each fails fast) and the dunning mail asks for a new card. Detecting `AUTHORIZATION_REVOKED` / `CARD_EXPIRED` is a follow-up that needs the gateway response summarised by the client.
 23. **BILL-04 (no card at a renewal).** A billed subscription found without a usable authorization at its renewal enters the failure policy with no attempt (E5, no schedule, `PAYMENT_FAILED` mail) instead of being skipped silently; a card added during the grace is charged once (8.6).
 25. **BILL-06 (`PAYMENT_UNDER_REVIEW`).** The 409 for a flagged first charge is the existing code `PAYMENT_PENDING` with the extra key `reason: PAYMENT_UNDER_REVIEW` (an old client that only knows `PAYMENT_PENDING` keeps working; a new one stops polling). OWNER DECISION 2026-11-30 (Option A): there is no automatic refund-then-retry and no member-triggered release; the member side is humane, not actionable: the member gets an immediate in-app banner `PAYMENT_UNDER_REVIEW` and one e-mail (the `PAYMENT_FAILED` variant `underReview`, once per flagged payment) saying the payment is under review, no action is needed, contact support; the console release stays the ops tool and a refund that is slow or unknown stays blocked with that path. 26. **BILL-06 (release).** The audited console `release` of a payment held in flight is `POST /payments/{id}/release` (11.10), with `RELEASE_PAYMENT` in `allowedActions`; it makes no provider call, a flagged payment stays flagged and no longer blocks the member once released. 27. **BILL-06 (REACTIVATE).** E10 names the admin as a raiser, so the admin action `REACTIVATE` (the reverse of `CANCEL_AT_PERIOD_END`) is added to 7.11. 28. **BILL-06 (complimentary).** `allowedActions` of a complimentary subscription is `GRANT_COMPLIMENTARY`, `END_COMPLIMENTARY`; the granted plan and its price lock stay at the end; the end with a card is a renewal due at the end instant, the end without a card makes the end instant the billed point of the `NO_CARD` grace (7.9, 8.7). 29. **BILL-06 (manual term).** A fixed `ACTIVATE` term is stored as `next_billing_at` of a `MANUAL` subscription and ended by the billing round (E12). 30. **BILL-06 (timeline).** The console timeline reads the insert-only table `billing_subscription_transitions` (both full states and the event code, written with every transition). 31. **BILL-06 (refund answers).** A refund Paystack refuses or fails answers `200` with `refund.status FAILED`; `cancelSubscription` is applied with the request (7.10, 11.6), except on a FLAGGED payment that is not `SUCCESS`, where it is a `400` on the field (BILL-07c, PO decision 2026-12-01). 32. **BILL-06 (idempotency scope).** The replay store of the console is the member store with the scope `(platform admin, endpoint)`; an answer that is an error is not stored (the key is freed).
-24. **BILL-04 (alerts).** An in-flight payment that blocks a renewal raises a `STATUS_MISMATCH` finding with the key `in-flight-blocks-renewal` (once per blocking payment) and the metric `shopfi.billing.renewal.blocked`.
+24. **BILL-04 (alerts).** An in-flight payment that blocks a renewal raises a `STATUS_MISMATCH` finding with the key `in-flight-blocks-renewal` (once per blocking payment) and the metric `app.billing.renewal.blocked`.
 26. **PLAN-07a (optional trial, pay first; owner decision 2026-12-02).** (a) A new lifecycle `AWAITING_PAYMENT` and access `LOCKED` instead of reusing `PAST_DUE` / `READ_ONLY`: no grace, dunning, retry, report or job rule applies to a store that never paid, and the lock is stronger than read-only (owner: "no admin access except a Complete your payment screen"). The legacy projection maps it to `PAST_DUE` (3.4). (b) The lock is enforced by one server-side check before every tenant controller, not by `readOnly`. PLAN-08c (owner decision 2026-12-02, "go with the locked approach"): the lock is enforced in every billing mode (billing off, no card step, a platform fault); `actions.lockReason` tells the lock screen whether the member can pay (`PAYMENT_REQUIRED`), must wait for activation (`ACTIVATION_REQUIRED`) or must retry later (`PAYMENTS_UNAVAILABLE`); a store that already paid keeps full access during a platform fault (20.6). (c) `402` (payment required) with ONE code `FIRST_PAYMENT_REQUIRED`; the lock is checked before method-level `@PreAuthorize`, so a locked FRONT_DESK gets `402` where an unlocked one would get `403`. (d) The first payment reuses the new-subscription charge (`sb` reference, purpose `RENEWAL`, 7.5), so the ledger, verify, webhook, reconciliation, release and receipt paths are unchanged; its period starts at the payment instant (a charge resolved late by the webhook keeps the instant of the attempt, as `subscribe` does). (e) The same name `FIRST_PAYMENT_REQUIRED` is the error code, the banner and the e-mail kind. (f) A plan priced 0 without a trial opens at once (nothing to pay). (g) PLAN-08c: without the card step (billing off, keys not verified, card not required, a store created by the platform admin), a plan with 0 trial days and a price above 0 creates the store `AWAITING_PAYMENT` / `LOCKED` as a `MANUAL` row (E21 without an environment, `lockReason` `ACTIVATION_REQUIRED`), never the read-only manual store of the pre-billing rule; the platform admin opens it with `ACTIVATE` or `GRANT_COMPLIMENTARY`. (h) PLAN-08d (owner decision 2026-12-02): a free plan (price 0) without a trial has no card step and opens `ACTIVE` at provisioning in every billing mode: a `MANUAL` `ACTIVE` / `FULL` row with no trial, period or billing date, so no job selects it, nothing is charged and no e-mail is sent (7.13.1). A `MANUAL` row was chosen over the former `PAYSTACK` E21 + E24 so that the renewal job never picks it up and no card is asked for; a free plan with a trial is unchanged. (i) PLAN-08d (review D-L1): before provisioning the plan bridge records the plan only (no subscription row), so provisioning applies these rules to the new plan in both billing modes; `subscriptionStatus` is refused then (`400 SUBSCRIPTION_NOT_STARTED`, plans.md 11). (j) PLAN-08f (owner decision 2026-12-03): a free store moved onto a paid plan by the platform admin is locked until its first payment (7.13.7) with its own event `PAID_PLAN_ASSIGNED` outside the E-table (so the table and its digest are unchanged), the price locked at the move, `lockReason` by billing mode as for a signup, and the e-mail `reason` `PLAN_CHANGED_TO_PAID`; the console needs no new field (it compares the price the store pays and the target plan price). Review of PR #91: "free" is the row's locked price, which is authoritative on `ACTIVE` `MANUAL` rows (written at creation and at every bridge plan move, V62 backfills older rows; the catalog only for a row without one; a row-less legacy tenant gets its row under the lock before the decision, review Q-3), `MANUAL` trials and NO_CARD graces keep no frozen price and follow the catalog until their first paid period (review Q-2), the decision and the in-flight check run under the subscription row lock (race-free against a member charge), the move is refused with `409 PAYMENT_PENDING` while a member charge is in flight, and an admin restriction survives the lock and the first payment (E24 opens it `READ_ONLY`).
 
 ### 20.4 O9: tax treatment (STILL PENDING; kept: prices are tax-inclusive with an optional configurable tax line, empty until supplied)
@@ -9447,7 +9447,7 @@ Security signs off each billing ticket against this list (the board's S1-S10), t
 30. **BILL-02 (Security Low 4): verify before failing.** A `Rejected` answer to `charge_authorization` (for example 400 "Duplicate Transaction Reference") does not prove the charge failed: the caller must `verify` the reference before it marks a payment FAILED.
 31. **BILL-03 (Security Low 5): always send a refund amount.** `RefundCommand.amountPesewas == null` is a FULL refund at Paystack; refund callers always pass the bounded amount computed by the server.
 
-32. **Refund rows before the provider call (Security, BILL-03 / BILL-06).** A refund inserts its `billing_refunds` row with the deterministic key `sub-rf-<t|l>-<refundId>` BEFORE Paystack is called, sends the key as `merchant_note` and ALWAYS sends an explicit bounded amount (never a full refund by omission, item 31). The row is immutable except `PENDING` to `COMPLETED` or `FAILED` (database trigger). A card verification hold refund still `PENDING` (older than 60 seconds) is retried by the billing round only after its key is looked up in the refund listing from 10 minutes before the request row (the earlier of its `created_at` and the billing clock): found, it is applied from Paystack's answer; requested again ONLY when that listing is PROVEN complete (13, "Refund listings", BILL-07b) and does not hold the key; a listing that is unavailable or not proven complete sends nothing (the counter `shopfi.billing.card.refund.pending` is incremented and reconciliation's 11.6.1 rules still apply).
+32. **Refund rows before the provider call (Security, BILL-03 / BILL-06).** A refund inserts its `billing_refunds` row with the deterministic key `sub-rf-<t|l>-<refundId>` BEFORE Paystack is called, sends the key as `merchant_note` and ALWAYS sends an explicit bounded amount (never a full refund by omission, item 31). The row is immutable except `PENDING` to `COMPLETED` or `FAILED` (database trigger). A card verification hold refund still `PENDING` (older than 60 seconds) is retried by the billing round only after its key is looked up in the refund listing from 10 minutes before the request row (the earlier of its `created_at` and the billing clock): found, it is applied from Paystack's answer; requested again ONLY when that listing is PROVEN complete (13, "Refund listings", BILL-07b) and does not hold the key; a listing that is unavailable or not proven complete sends nothing (the counter `app.billing.card.refund.pending` is incremented and reconciliation's 11.6.1 rules still apply).
 33. **Sole writer (Security).** `SubscriptionStateService` stays the only writer of `tenant_subscriptions` and of the projection columns; `SoleWriterScanTest` must stay green and any new writer needs a contract change first.
 34. **Database-level immutability for every money table (Security).** A new table that records money (payments, refunds, adjustments, documents, counters of issued numbers) gets its triggers in the migration that creates it, and a test attempts every forbidden update, delete and truncate through JDBC.
 35. **Card fingerprint (Security).** The card `signature` / fingerprint is stored only as a keyed hash (`billing_authorizations.signature_hmac`, HMAC-SHA256 hex, its own key `billing.card-fingerprint.key`, startup refusal of the dev default) and is set to `NULL` when the authorization is deactivated; no plaintext fingerprint column may exist (a migration scan test enforces it).
@@ -9457,7 +9457,7 @@ Security signs off each billing ticket against this list (the board's S1-S10), t
 38. **Backfilled trials (QA, BILL-02).** Existing tenants are backfilled as `MANUAL` with their legacy status: a trial that had already expired stays `TRIALING` / `FULL` under the pre-billing rule. The `MANUAL` trial-end job (E20) must pick these rows up on its first run.
 39. **Provider 404 is a finding, not an outage (BILL-03/04/05).** A refund or transaction that Paystack says does not exist ends the event `FAILED / UNKNOWN_REFERENCE` with a finding; only unavailable, timeout and rate-limit answers are retried.
 40. **Authorizations (BILL-03).** `signature_hmac` is written only through the keyed HMAC; deactivation clears the code and the hash in the same UPDATE; `DEACTIVATED` is terminal (trigger). A credit note references the adjustment row, never the refund response.
-41. **Never print secret-holding objects.** No logging of cache snapshots, entities or Paystack response objects; any record holding a decrypted secret declares a redacting `toString` (a scan test enforces it). The allow-list check fails CLOSED with the metric `shopfi.billing.webhook.allowlist.error`.
+41. **Never print secret-holding objects.** No logging of cache snapshots, entities or Paystack response objects; any record holding a decrypted secret declares a redacting `toString` (a scan test enforces it). The allow-list check fails CLOSED with the metric `app.billing.webhook.allowlist.error`.
 42. **Ops notes.** (a) After a key rotation another instance may use the old secret for up to `billing.webhook.config-cache-seconds` (default 30): rotate, then wait at least that long before revoking the old key at Paystack (single instance today; publish the invalidation through Redis when going multi-instance). (b) Never run `org.hibernate`, `org.postgresql` or `org.springframework.jdbc` at DEBUG or TRACE in production: Hibernate's entity printer logs the credential ciphertext and drivers log bound values.
 
 43. **Every success settles or is flagged (QA).** A verified success of a `TRIAL_CONVERSION`, `RENEWAL` or `RETRY` payment either advances the subscription through a legal transition or is recorded, flagged with exactly one reason (`ENVIRONMENT_MISMATCH`, `PERIOD_MISMATCH`, `DUPLICATE_PERIOD` for a period that was already paid, `STALE_PERIOD` for an older one, `STATE_MISMATCH`), audited with that reason (never a reason the row does not carry) and given a `STATUS_MISMATCH` reconciliation finding for refund review; a sweep test enumerates every payment kind against every legal subscription state. A charge kind always stores both period bounds (CHECK), a flag reason exists iff the payment is flagged (CHECK), and a null period can never be set once the payment left flight (trigger). BILL-04: a flagged duplicate-period payment must be refundable from the console.

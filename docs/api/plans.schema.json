@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://shopfi.example/schemas/plans.schema.json",
-  "title": "Shopfi plans, entitlements, subscription and 402 contract (PLAN-03)",
+  "$id": "https://platform.example/schemas/plans.schema.json",
+  "title": "Plans, entitlements, subscription and 402 contract (PLAN-03)",
   "description": "Request and response bodies of /api/v1/platform/plans/**, PUT /api/v1/platform/tenants/{slug}/plan, GET /api/v1/platform/onboarding/plans, GET /api/v1/admin/subscription and the 402 bodies of every gated tenant route. Every body is the CustomApiResponse envelope {description, data}. The examples in plans.md and the PLAN-03 examples of platform-tenants.md are validated against this file. Rules JSON Schema cannot express (derived money maths, cross-plan rules, catalog order) are in plans.md.",
   "$defs": {
     "Timestamp": {

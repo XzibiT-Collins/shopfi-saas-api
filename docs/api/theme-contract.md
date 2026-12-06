@@ -270,7 +270,7 @@ Response headers (200 and 304): `Cache-Control: public, max-age=60, s-maxage=300
 
 **Cookies of another tenant (AUTH-01).** `GET /theme` is public, so an `accessToken` cookie issued for another tenant (or expired/invalid) is ignored as anonymous: the response is `200` with only the requesting tenant's public theme, identical to the cookie-less response (same body and ETag), and no identity is established (a `PUT` with that cookie is `401`). It is not a `401` on this endpoint.
 
-**Multipart upload spool directory (THEME-04d).** Tomcat spools every multipart part to disk (`file-size-threshold=0`) under `spring.servlet.multipart.location` (`MULTIPART_TMP_DIR`, default `${java.io.tmpdir}/shopfi-multipart`). Each JVM instance uses its OWN subdirectory `<location>/instance-<pid>-<uuid>`, so a second JVM sharing the base (blue/green, rolling deploy) never empties another instance's in-flight parts; at startup only subdirectories of processes that no longer exist are removed and the own subdirectory is removed on shutdown. Startup FAILS (it never empties anything) when the base is a symlink, is not owned by the service user, or is not recognised as ours: its last path segment must be `shopfi-multipart` or it must contain the marker file `.shopfi-multipart` (an empty directory is adopted); `/`, the home directory and the system temp directory itself are always refused. The base and instance directories are forced to mode `0700`. A deployment should give each service user its own base. **Deployment requirement (THEME-07 AC3):** outside local development set `MULTIPART_TMP_DIR` to a directory owned by the service user (the Dockerfile sets `/app/shopfi-multipart`, created `0700` for the service user). The default `${java.io.tmpdir}/shopfi-multipart` sits in the shared, predictable `/tmp`: any other local user can `mkdir /tmp/shopfi-multipart` first and then startup fails closed (the directory is refused, never adopted), which is safe but an availability risk. **PID 1 (THEME-07 AC1):** a container's JVM is PID 1 before and after a kill, so a leftover `instance-1-*` directory looks alive by pid alone. Each instance therefore holds an exclusive OS file lock on `<instance>/.lock` for its whole life; at startup a sibling with the OWN pid is removed when that lock can be taken (or the lock file is missing: no live instance can lack it), and kept when the lock is held.
+**Multipart upload spool directory (THEME-04d).** Tomcat spools every multipart part to disk (`file-size-threshold=0`) under `spring.servlet.multipart.location` (`MULTIPART_TMP_DIR`, default `${java.io.tmpdir}/app-multipart`). Each JVM instance uses its OWN subdirectory `<location>/instance-<pid>-<uuid>`, so a second JVM sharing the base (blue/green, rolling deploy) never empties another instance's in-flight parts; at startup only subdirectories of processes that no longer exist are removed and the own subdirectory is removed on shutdown. Startup FAILS (it never empties anything) when the base is a symlink, is not owned by the service user, or is not recognised as ours: its last path segment must be `app-multipart` or it must contain the marker file `.app-multipart` (an empty directory is adopted); `/`, the home directory and the system temp directory itself are always refused. The base and instance directories are forced to mode `0700`. A deployment should give each service user its own base. **Deployment requirement (THEME-07 AC3):** outside local development set `MULTIPART_TMP_DIR` to a directory owned by the service user (the Dockerfile sets `/app/app-multipart`, created `0700` for the service user). The default `${java.io.tmpdir}/app-multipart` sits in the shared, predictable `/tmp`: any other local user can `mkdir /tmp/app-multipart` first and then startup fails closed (the directory is refused, never adopted), which is safe but an availability risk. **PID 1 (THEME-07 AC1):** a container's JVM is PID 1 before and after a kill, so a leftover `instance-1-*` directory looks alive by pid alone. Each instance therefore holds an exclusive OS file lock on `<instance>/.lock` for its whole life; at startup a sibling with the OWN pid is removed when that lock can be taken (or the lock file is missing: no live instance can lack it), and kept when the lock is held.
 
 **Multipart `boundary` (THEME-04d).** A `PUT /theme` multipart request whose `Content-Type` has a `boundary` parameter that is empty, quoted-empty, blank, longer than 70 characters, contains characters outside the RFC 2046 set (`0-9A-Za-z'()+_,-./:=?`, plus an inner space when the value is quoted; an unquoted comma is also refused), ends in a space, or is given more than once (parameter names are case-insensitive) is answered `400` `INVALID_FORMAT` (path `$`). A missing boundary is `400 INVALID_FORMAT` as well.
 
@@ -328,7 +328,7 @@ Uses the existing envelope with `data` as a list of field errors (this is a deli
 
 ## 6. Versioning and forward compatibility
 
-- `schemaVersion` is a positive integer; this document and `theme.schema.json` define **1**. The schema pins `"const": 1`; a future v2 ships as a new `$id` (`urn:shopfi:theme:v2`) and file, v1 is kept.
+- `schemaVersion` is a positive integer; this document and `theme.schema.json` define **1**. The schema pins `"const": 1`; a future v2 ships as a new `$id` (`urn:app:theme:v2`) and file, v1 is kept.
 - **Non-breaking (no bump):** new optional props on a section, new optional tokens, new section types, new enum values for non-token props, new allowed slots. Schema is updated in place; this document's changelog records it.
 - **Breaking (bump):** removing/renaming a prop or type, new required prop, changed meaning or tightened limits of a stored value, new required token.
 - **Server (write path):** `PUT` accepts the current version and the previous one (N-1) migrated up through registered pure functions `migrate(vN -> vN+1)`; anything else is `400 UNSUPPORTED_SCHEMA_VERSION` (path `schemaVersion`). The stored document always carries its version; **GET migrates stored older documents in memory to the current version** (and lazily persists on next write), so the frontend never sees an old version from a current server.
@@ -358,14 +358,14 @@ Uses the existing envelope with `data` as a list of field errors (this is a deli
 
 - Allowed types: **PNG, JPEG, WebP** (declared Content-Type AND magic-byte sniffing must agree; filename extension is ignored). **SVG is rejected in v1** (script vector); GIF/AVIF/PDF/others are rejected (`400 FILE_TYPE_NOT_ALLOWED`).
 - Size limits: `logo` <= 2 MB; `background` <= 5 MB; `image.<id>` <= 5 MB; whole multipart request <= 12 MB. Exceeding: `413`. Max pixel dimensions 4096x4096 (`400`). The current global `spring.servlet.multipart.max-file-size=20MB` is looser than this contract; THEME-02 enforces the stricter limits in the service and sets request-size handling for this endpoint.
-- Storage: Cloudinary folder `shopfi/<tenantSlug>/branding/`, `resource_type=image`, public ids `logo-<16 hex>`, `background-<16 hex>`, `section-<sectionId>-<16 hex>`: **every upload gets a brand-new random id and nothing is ever overwritten**, so a stale (`412`), conflicting or failed update cannot alter an asset the live theme references; assets this request created are deleted if it fails, and assets no longer referenced are deleted after a successful commit. The `If-Match` version is compared with the stored version before any upload is attempted. The folder is derived from the resolved tenant, never from client input. `CloudinaryFileUploadUtil` currently hard-codes folder `images`; THEME-02 adds a branding-folder method.
-- Stored/returned URL = Cloudinary `secure_url`. Pattern (stored and accepted URLs): `https://res.cloudinary.com/<cloud>/image/upload/[v<digits>/]shopfi/<tenant>/branding/<file>` where `<file>` matches `(logo|background)(-<16 hex>)?\.(png|jpe?g|webp)` or `section-[a-z0-9-]+\.(png|jpe?g|webp)`. **No other path segment is accepted**: transformation segments (`l_fetch`, `l_text`, `fl_attachment`, `w_`, `h_`, `e_`, `f_auto` ...), `.svg`, sub-folders, `%`, `?`, `#` and `..` are rejected (`ASSET_URL_NOT_OWNED` / schema `INVALID_FORMAT`). The server also requires `<cloud>` to equal the configured cloud name and `<tenant>` to be the caller's slug (for any URL not equal to the currently stored one). Frontends must only render URLs matching this pattern; they may add their own delivery transformations when RENDERING (`f_auto,q_auto,w_...` after `/upload/`) but must never accept one from the document, and must allow-list `res.cloudinary.com` in `next/image`.
+- Storage: Cloudinary folder `<folder>/<tenantSlug>/branding/` (`<folder>` = `storage.cloudinary.folder`, env `CLOUDINARY_FOLDER`, default `stores`; lower-case letters, digits and `-`), `resource_type=image`, public ids `logo-<16 hex>`, `background-<16 hex>`, `section-<sectionId>-<16 hex>`: **every upload gets a brand-new random id and nothing is ever overwritten**, so a stale (`412`), conflicting or failed update cannot alter an asset the live theme references; assets this request created are deleted if it fails, and assets no longer referenced are deleted after a successful commit. The `If-Match` version is compared with the stored version before any upload is attempted. The folder is derived from the resolved tenant, never from client input. `CloudinaryFileUploadUtil` currently hard-codes folder `images`; THEME-02 adds a branding-folder method.
+- Stored/returned URL = Cloudinary `secure_url`. Pattern (stored and accepted URLs): `https://res.cloudinary.com/<cloud>/image/upload/[v<digits>/]<folder>/<tenant>/branding/<file>` where `<file>` matches `(logo|background)(-<16 hex>)?\.(png|jpe?g|webp)` or `section-[a-z0-9-]+\.(png|jpe?g|webp)`. **No other path segment is accepted**: transformation segments (`l_fetch`, `l_text`, `fl_attachment`, `w_`, `h_`, `e_`, `f_auto` ...), `.svg`, sub-folders, `%`, `?`, `#` and `..` are rejected (`ASSET_URL_NOT_OWNED` / schema `INVALID_FORMAT`). The server also requires `<cloud>` to equal the configured cloud name and `<tenant>` to be the caller's slug (for any URL not equal to the currently stored one). Frontends must only render URLs matching this pattern; they may add their own delivery transformations when RENDERING (`f_auto,q_auto,w_...` after `/upload/`) but must never accept one from the document, and must allow-list `res.cloudinary.com` in `next/image`.
 
 ### 7.3 URL allow-lists
 
 | Context | Allowed |
 |---|---|
-| Images (logo, background, hero) | `https://res.cloudinary.com/<cloud>/image/upload/[v<digits>/]shopfi/<tenant>/branding/<file>` only (see 7.2; no transformation segments, no SVG) |
+| Images (logo, background, hero) | `https://res.cloudinary.com/<cloud>/image/upload/[v<digits>/]<folder>/<tenant>/branding/<file>` only (see 7.2; no transformation segments, no SVG) |
 | `link` props (cta, banner, footer links) | same-site path starting with a single `/`, or `https://` URL (any host). No `http:`, `//host`, `javascript:`, `data:`, relative `../`. Max 512 chars, no whitespace, `<`, `>`, quotes or backslash |
 | Rich-text link destinations | same as `link` plus `mailto:` and `tel:` |
 | Footer `social[].url` | `https://` and host in `facebook.com, instagram.com, x.com, twitter.com, tiktok.com, youtube.com, linkedin.com, wa.me, whatsapp.com, pinterest.com` (optional `www.`) |
@@ -506,11 +506,11 @@ Two full, deliberately different themes used by UI-02 tests (`acme`: serif, warm
   },
   "assets": {
     "logo": {
-      "url": "https://res.cloudinary.com/shopfi-demo/image/upload/v1731500000/shopfi/acme/branding/logo.png",
-      "alt": "Acme Perfumes"
+      "url": "https://res.cloudinary.com/demo-cloud/image/upload/v1731500000/stores/acme/branding/logo.png",
+      "alt": "Acme Widgets"
     },
     "background": {
-      "url": "https://res.cloudinary.com/shopfi-demo/image/upload/v1731500001/shopfi/acme/branding/background.jpg",
+      "url": "https://res.cloudinary.com/demo-cloud/image/upload/v1731500001/stores/acme/branding/background.jpg",
       "overlayOpacity": 0.2
     }
   },
@@ -535,8 +535,8 @@ Two full, deliberately different themes used by UI-02 tests (`acme`: serif, warm
         "props": {
           "heading": "Scents that tell your story",
           "subheading": "Hand-picked fragrances, delivered across Ghana.",
-          "imageUrl": "https://res.cloudinary.com/shopfi-demo/image/upload/v1731500002/shopfi/acme/branding/section-hero.jpg",
-          "imageAlt": "Perfume bottles on a marble shelf",
+          "imageUrl": "https://res.cloudinary.com/demo-cloud/image/upload/v1731500002/stores/acme/branding/section-hero.jpg",
+          "imageAlt": "Widget bottles on a marble shelf",
           "alignment": "left",
           "overlayOpacity": 0.5,
           "ctaLabel": "Browse the collection",
@@ -659,14 +659,14 @@ Two full, deliberately different themes used by UI-02 tests (`acme`: serif, warm
           "social": [
             {
               "network": "instagram",
-              "url": "https://www.instagram.com/acmeperfumes"
+              "url": "https://www.instagram.com/acmewidgets"
             },
             {
               "network": "whatsapp",
               "url": "https://wa.me/233200000000"
             }
           ],
-          "copyrightText": "(c) 2026 Acme Perfumes Ltd"
+          "copyrightText": "(c) 2026 Acme Widgets Ltd"
         },
         "visible": true,
         "order": 0
@@ -851,7 +851,7 @@ Origin: https://acme.<TENANT_BASE_DOMAIN>
 Content-Type: multipart/form-data; boundary=X
 If-Match: W/"7"
 
---X  name="theme"  Content-Type: application/json   (Theme JSON; assets.logo = {"url": null-or-old, "alt": "Acme Perfumes"})
+--X  name="theme"  Content-Type: application/json   (Theme JSON; assets.logo = {"url": null-or-old, "alt": "Acme Widgets"})
 --X  name="logo"   Content-Type: image/png          (binary)
 --X  name="image.hero" Content-Type: image/jpeg     (binary)
 ```

@@ -1194,7 +1194,7 @@ evicts the tenant's cached plan/status (PLAN-02 AC1): the change is effective on
   "data": {
     "id": 12,
     "slug": "acme",
-    "displayName": "Acme Perfumes",
+    "displayName": "Acme Widgets",
     "status": "ACTIVE",
     "plan": "SCALE",
     "planName": "Scale",
@@ -2455,7 +2455,7 @@ on a tenant request and an eviction fired from a platform request would hit diff
    with what it read; nothing is stored). If the generation cannot be read, nothing is written.
 9. **Eviction is reliable.** Every change that grants or revokes access evicts after commit. A failed eviction is retried
    (4 attempts in all, backoff 25 ms, 100 ms, 400 ms); when every attempt failed the counter
-   `shopfi.entitlement.cache.eviction.failed` is incremented, an ERROR is logged, and each key is overwritten with a
+   `app.entitlement.cache.eviction.failed` is incremented, an ERROR is logged, and each key is overwritten with a
    short-lived marker (2 s) that reads as a miss, so a stale entry cannot outlive a couple of seconds; the marker is written
    by a script that also increments the generation, so a late reader cannot write the old state back either. The retries stay
    inside a total wall-time budget (1.5 s) and the store has its own Redis client with a 300 ms connect / command timeout that

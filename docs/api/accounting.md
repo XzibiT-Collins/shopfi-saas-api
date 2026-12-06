@@ -211,7 +211,7 @@ one rule set:
 ## GET /api/v1/admin/accounting/journal-entries (ADMIN): now paged
 
 **Breaking change (CAT-03).** `data` used to be a bare JSON array of every entry in the date range (unbounded). It is
-now a page in the same envelope as the admin order list (`GET /api/v1/order/all`, [orders.md](orders.md)). No Shopfi
+now a page in the same envelope as the admin order list (`GET /api/v1/order/all`, [orders.md](orders.md)). No platform
 frontend calls this route yet (checked on every frontend branch at the time of CAT-03), so nothing breaks today; a
 client written against the old shape must read `data.content` and page.
 

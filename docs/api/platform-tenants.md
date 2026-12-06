@@ -49,7 +49,7 @@ signup. It is personal data, so the console must not log it, cache it in shared 
       {
         "id": 12,
         "slug": "acme",
-        "displayName": "Acme Perfumes",
+        "displayName": "Acme Widgets",
         "status": "ACTIVE",
         "plan": "STARTER",
         "planName": "Starter",
@@ -126,7 +126,7 @@ against `plans.schema.json` by `PlansDocSchemaTest`, and their key sets against 
       {
         "id": 12,
         "slug": "acme",
-        "displayName": "Acme Perfumes",
+        "displayName": "Acme Widgets",
         "status": "ACTIVE",
         "plan": "GROWTH",
         "planName": "Growth",
@@ -162,7 +162,7 @@ against `plans.schema.json` by `PlansDocSchemaTest`, and their key sets against 
   "data": {
     "id": 12,
     "slug": "acme",
-    "displayName": "Acme Perfumes",
+    "displayName": "Acme Widgets",
     "status": "ACTIVE",
     "plan": "GROWTH",
     "planName": "Growth",
@@ -227,7 +227,7 @@ Tenant detail. `{slug}` rules as above (unknown or malformed: `404 {"description
   "data": {
     "id": 12,
     "slug": "acme",
-    "displayName": "Acme Perfumes",
+    "displayName": "Acme Widgets",
     "status": "ACTIVE",
     "plan": "STARTER",
     "planName": "Starter",
@@ -347,7 +347,7 @@ per-admin throttle (the `429` action throttle covers the four POST actions and, 
     "tenant": {
       "id": 12,
       "slug": "acme",
-      "displayName": "Acme Perfumes",
+      "displayName": "Acme Widgets",
       "status": "SUSPENDED",
       "plan": "STARTER",
       "planName": "Starter",
@@ -381,7 +381,7 @@ Idempotent repeat (already suspended): HTTP 200, `changed=false`, no audit row:
     "tenant": {
       "id": 12,
       "slug": "acme",
-      "displayName": "Acme Perfumes",
+      "displayName": "Acme Widgets",
       "status": "SUSPENDED",
       "plan": "STARTER",
       "planName": "Starter",
@@ -562,9 +562,9 @@ BCrypt hash for a tenant whose owner already exists).
 ## Examples
 
 ```bash
-curl -b cookies.txt -H 'Origin: https://console.shopfi.example' \
-  'https://api.shopfi.example/api/v1/platform/tenants?status=FAILED&size=50&sort=slug&direction=asc'
+curl -b cookies.txt -H 'Origin: https://console.platform.example' \
+  'https://api.platform.example/api/v1/platform/tenants?status=FAILED&size=50&sort=slug&direction=asc'
 
-curl -b cookies.txt -X POST -H 'Origin: https://console.shopfi.example' \
-  https://api.shopfi.example/api/v1/platform/tenants/bravo/reprovision
+curl -b cookies.txt -X POST -H 'Origin: https://console.platform.example' \
+  https://api.platform.example/api/v1/platform/tenants/bravo/reprovision
 ```

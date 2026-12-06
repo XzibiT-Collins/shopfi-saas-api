@@ -257,8 +257,8 @@ side-effect outbox insert, which rolls the payment change back with it), nothing
 `500` so Paystack redelivers the event; the customer's verify poll (`GET /payment/verify`) and, for an unpaid order,
 the expiry job remain the other ways it gets settled.
 
-Each attempt's lock waits are bounded (`shopfi.webhook.lock-timeout-ms`, 8 s per wait), and all attempts of one
-delivery share one budget (`shopfi.webhook.settlement-deadline-ms`, 20 s, under Paystack's 30 s timeout): no attempt
+Each attempt's lock waits are bounded (`app.webhook.lock-timeout-ms`, 8 s per wait), and all attempts of one
+delivery share one budget (`app.webhook.settlement-deadline-ms`, 20 s, under Paystack's 30 s timeout): no attempt
 starts with less than 250 ms left, and each attempt's lock timeout is capped to what is left. Past the budget the
 answer is `500` (redelivered; the settlement is idempotent).
 
@@ -277,21 +277,21 @@ row lock (`location_stock`, taken after the product rows when the stock is final
 (FIX-B: it was the one lock that skipped the limit). Outside a webhook settlement
 (checkout, cancel, verify poll, jobs) nothing changes. Postgres `transaction_timeout` was not used: it exists only from
 PostgreSQL 17 (the compose file runs 16) and it terminates the whole session instead of failing the statement.
-`shopfi.webhook.settlement-deadline-ms` is checked at startup: it must be more than 250 ms (no attempt starts with less,
+`app.webhook.settlement-deadline-ms` is checked at startup: it must be more than 250 ms (no attempt starts with less,
 so every settlement webhook would answer `500`) and less than 30000 ms (Paystack's delivery timeout), and
-`shopfi.webhook.lock-timeout-ms` at least 1 ms; otherwise the application refuses to start with a message naming the
+`app.webhook.lock-timeout-ms` at least 1 ms; otherwise the application refuses to start with a message naming the
 property.
 
-EVT-01c rework 1, **`503` when busy.** At most `shopfi.payments.webhook.max-concurrent-settlements` (default 3)
+EVT-01c rework 1, **`503` when busy.** At most `app.payments.webhook.max-concurrent-settlements` (default 3)
 settlements run at once, so a burst of webhooks waiting for the same locked rows cannot take the whole connection pool.
 A signed webhook that needs a settlement (`charge.success` / `charge.failed`) and finds no free slot within 50 ms
-(`shopfi.payments.webhook.permit-wait-ms`, at most 100 ms) is answered `503` with the plain body `Busy` and no details;
+(`app.payments.webhook.permit-wait-ms`, at most 100 ms) is answered `503` with the plain body `Busy` and no details;
 nothing was applied and Paystack redelivers it. The signature is checked first (a bad one is still `403`), and an event
 that can never be applied is still acknowledged `200` without needing a slot.
 
 EVT-01d, **per-tenant fairness.** The slots are shared by all tenants, and a tenant knows its own Paystack secret, so it
 could flood signed webhooks (for example for orders stuck behind a held row) and keep every slot busy, delaying every
-other tenant's settlements. So one tenant holds at most `shopfi.payments.webhook.max-concurrent-settlements-per-tenant`
+other tenant's settlements. So one tenant holds at most `app.payments.webhook.max-concurrent-settlements-per-tenant`
 (default 1) of the slots at a time. A settlement webhook first takes its tenant's slot, then a shared one, both within the
 same short wait; a webhook whose tenant slot is taken answers the same `503 Busy` without competing for a shared slot.
 With the defaults a flooding tenant holds 1 of the 3 slots and the other tenants keep 2; a tenant's own second
