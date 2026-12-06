@@ -7,7 +7,7 @@ rule_files:
   - /etc/prometheus/prometheus-alerts.yml
 
 scrape_configs:
-  - job_name: 'perfume-budget'
+  - job_name: 'app'
     metrics_path: '/actuator/prometheus'
     # SEC-03b: /actuator/prometheus requires "Authorization: Bearer <PROMETHEUS_SCRAPE_TOKEN>" (the app's env var, at
     # least 16 characters). Generate it randomly: `openssl rand -hex 32`. Put the same value in ./prometheus-scrape-token

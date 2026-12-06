@@ -2,7 +2,7 @@
 
 ## ✅ Implementation Complete
 
-OAuth2 authentication with Google has been successfully implemented in your Perfume Budget application. This document summarizes all changes made.
+OAuth2 authentication with Google has been successfully implemented in the application. This document summarizes all changes made.
 
 ## 📁 New Files Created
 

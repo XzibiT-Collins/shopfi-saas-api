@@ -12,7 +12,7 @@
       }
     ]
   },
-  "description": "Spring Boot application metrics — Perfume Budget API",
+  "description": "Spring Boot application metrics — API",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -54,7 +54,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "round(increase(http_server_requests_seconds_count{application=\"perfume_budget\"}[24h]))",
+          "expr": "round(increase(http_server_requests_seconds_count{application=\"app\"}[24h]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -90,7 +90,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(rate(http_server_requests_seconds_count{application=\"perfume_budget\"}[5m]))",
+          "expr": "sum(rate(http_server_requests_seconds_count{application=\"app\"}[5m]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -132,7 +132,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(rate(http_server_requests_seconds_count{application=\"perfume_budget\",status=~\"5..\"}[5m])) / sum(rate(http_server_requests_seconds_count{application=\"perfume_budget\"}[5m])) * 100",
+          "expr": "sum(rate(http_server_requests_seconds_count{application=\"app\",status=~\"5..\"}[5m])) / sum(rate(http_server_requests_seconds_count{application=\"app\"}[5m])) * 100",
           "legendFormat": "",
           "refId": "A"
         }
@@ -167,7 +167,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "process_uptime_seconds{application=\"perfume_budget\"}",
+          "expr": "process_uptime_seconds{application=\"app\"}",
           "legendFormat": "",
           "refId": "A"
         }
@@ -244,7 +244,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum by (status) (rate(http_server_requests_seconds_count{application=\"perfume_budget\"}[5m]))",
+          "expr": "sum by (status) (rate(http_server_requests_seconds_count{application=\"app\"}[5m]))",
           "legendFormat": "HTTP {{status}}",
           "refId": "A"
         }
@@ -301,19 +301,19 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "histogram_quantile(0.50, sum(rate(http_server_requests_seconds_bucket{application=\"perfume_budget\"}[5m])) by (le))",
+          "expr": "histogram_quantile(0.50, sum(rate(http_server_requests_seconds_bucket{application=\"app\"}[5m])) by (le))",
           "legendFormat": "p50",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{application=\"perfume_budget\"}[5m])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{application=\"app\"}[5m])) by (le))",
           "legendFormat": "p95",
           "refId": "B"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket{application=\"perfume_budget\"}[5m])) by (le))",
+          "expr": "histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket{application=\"app\"}[5m])) by (le))",
           "legendFormat": "p99",
           "refId": "C"
         }
@@ -385,19 +385,19 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(jvm_memory_used_bytes{application=\"perfume_budget\", area=\"heap\"})",
+          "expr": "sum(jvm_memory_used_bytes{application=\"app\", area=\"heap\"})",
           "legendFormat": "Heap Used",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(jvm_memory_max_bytes{application=\"perfume_budget\", area=\"heap\"})",
+          "expr": "sum(jvm_memory_max_bytes{application=\"app\", area=\"heap\"})",
           "legendFormat": "Max Heap",
           "refId": "B"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(jvm_memory_committed_bytes{application=\"perfume_budget\", area=\"heap\"})",
+          "expr": "sum(jvm_memory_committed_bytes{application=\"app\", area=\"heap\"})",
           "legendFormat": "Committed Heap",
           "refId": "C"
         }
@@ -438,7 +438,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(jvm_memory_used_bytes{application=\"perfume_budget\", area=\"heap\"}) / sum(jvm_memory_max_bytes{application=\"perfume_budget\", area=\"heap\"}) * 100",
+          "expr": "sum(jvm_memory_used_bytes{application=\"app\", area=\"heap\"}) / sum(jvm_memory_max_bytes{application=\"app\", area=\"heap\"}) * 100",
           "legendFormat": "Heap %",
           "refId": "A"
         }
@@ -495,13 +495,13 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "jvm_threads_live_threads{application=\"perfume_budget\"}",
+          "expr": "jvm_threads_live_threads{application=\"app\"}",
           "legendFormat": "Live",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "jvm_threads_daemon_threads{application=\"perfume_budget\"}",
+          "expr": "jvm_threads_daemon_threads{application=\"app\"}",
           "legendFormat": "Daemon",
           "refId": "B"
         }
@@ -558,7 +558,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum by (action, cause) (rate(jvm_gc_pause_seconds_sum{application=\"perfume_budget\"}[5m]))",
+          "expr": "sum by (action, cause) (rate(jvm_gc_pause_seconds_sum{application=\"app\"}[5m]))",
           "legendFormat": "{{action}} ({{cause}})",
           "refId": "A"
         }
@@ -621,13 +621,13 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "process_cpu_usage{application=\"perfume_budget\"}",
+          "expr": "process_cpu_usage{application=\"app\"}",
           "legendFormat": "Process CPU",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "system_cpu_usage{application=\"perfume_budget\"}",
+          "expr": "system_cpu_usage{application=\"app\"}",
           "legendFormat": "System CPU",
           "refId": "B"
         }
@@ -712,25 +712,25 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "hikaricp_connections_active{application=\"perfume_budget\"}",
+          "expr": "hikaricp_connections_active{application=\"app\"}",
           "legendFormat": "Active",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "hikaricp_connections_idle{application=\"perfume_budget\"}",
+          "expr": "hikaricp_connections_idle{application=\"app\"}",
           "legendFormat": "Idle",
           "refId": "B"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "hikaricp_connections_pending{application=\"perfume_budget\"}",
+          "expr": "hikaricp_connections_pending{application=\"app\"}",
           "legendFormat": "Pending",
           "refId": "C"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "hikaricp_connections_max{application=\"perfume_budget\"}",
+          "expr": "hikaricp_connections_max{application=\"app\"}",
           "legendFormat": "Max",
           "refId": "D"
         }
@@ -741,12 +741,12 @@
   ],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["spring-boot", "java", "perfume-budget"],
+  "tags": ["spring-boot", "java", "app"],
   "templating": { "list": [] },
   "time": { "from": "now-1h", "to": "now" },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Perfume Budget — Application Dashboard",
-  "uid": "perfume-budget-main",
+  "title": "Application Dashboard",
+  "uid": "app-main",
   "version": 1
 }

@@ -1,11 +1,11 @@
 # FIX-A2 (5): Prometheus alert rules for the application metrics.
 groups:
-  - name: perfume-budget-cache
+  - name: app-cache
     rules:
       - alert: CacheReadErrors
         # CacheErrorConfig absorbs a failed cache read as a miss (WARN "entry unreadable"): the request still succeeds, so
         # without this alert a Redis outage, or entries of an unreadable shape after a deploy, would go unnoticed.
-        expr: sum by (cache) (increase(shopfi_cache_errors_total{op="get"}[5m])) > 0
+        expr: sum by (cache) (increase(app_cache_errors_total{op="get"}[5m])) > 0
         for: 5m
         labels:
           severity: warning
@@ -13,19 +13,19 @@ groups:
           summary: "Cache {{ $labels.cache }} reads are failing"
           description: "Reads of cache {{ $labels.cache }} failed (treated as misses) in the last 5 minutes: check Redis, or a serialisation change."
       - alert: CacheWriteOrEvictErrors
-        expr: sum by (cache, op) (increase(shopfi_cache_errors_total{op=~"put|evict|clear"}[15m])) > 0
+        expr: sum by (cache, op) (increase(app_cache_errors_total{op=~"put|evict|clear"}[15m])) > 0
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "Cache {{ $labels.cache }} {{ $labels.op }} is failing"
           description: "Failed cache {{ $labels.op }} on {{ $labels.cache }}; an evict or clear failure can serve stale data until the TTL."
-  # BILL-01b (billing.md 12.8, AC11): subscription billing. Metric names are the contract's shopfi.billing.* (dots become underscores).
-  - name: perfume-budget-billing
+  # BILL-01b (billing.md 12.8, AC11): subscription billing. Metric names are the contract's app.billing.* (dots become underscores).
+  - name: app-billing
     rules:
       - alert: BillingWebhookInvalidSignatureBurst
         # a burst of bad signatures: a wrong secret in the Paystack dashboard, or someone probing the public endpoint
-        expr: sum by (env) (increase(shopfi_billing_webhook_invalid_total[10m])) > 20
+        expr: sum by (env) (increase(app_billing_webhook_invalid_total[10m])) > 20
         for: 5m
         labels:
           severity: warning
@@ -33,7 +33,7 @@ groups:
           summary: "Billing webhook: invalid signatures on {{ $labels.env }}"
           description: "More than 20 webhook calls with an invalid signature in 10 minutes: check the secret key pasted in the Paystack dashboard, or probing."
       - alert: BillingWebhookEventsFailed
-        expr: sum by (class) (increase(shopfi_billing_webhook_failed_total[15m])) > 0
+        expr: sum by (class) (increase(app_billing_webhook_failed_total[15m])) > 0
         for: 5m
         labels:
           severity: critical
@@ -41,7 +41,7 @@ groups:
           summary: "Billing webhook events ended FAILED ({{ $labels.class }})"
           description: "Webhook events ended FAILED (VERIFY_MISMATCH, UNKNOWN_REFERENCE or POISON): open the console, list the failed events and retry or resolve."
       - alert: BillingPaymentFlagged
-        expr: sum by (reason) (increase(shopfi_billing_payment_flagged_total[15m])) > 0
+        expr: sum by (reason) (increase(app_billing_payment_flagged_total[15m])) > 0
         labels:
           severity: critical
         annotations:
@@ -49,14 +49,14 @@ groups:
           description: "A verified charge disagreed with our ledger (amount, currency, customer or environment). No entitlement changed; investigate the payment."
       - alert: BillingGraceExpiryForced
         # BILL-04 QA-M1 / BILL-06 (billing.md 8.4, 11.10): access was restricted although a payment is still in flight (a charge Paystack keeps pending)
-        expr: sum(increase(shopfi_billing_grace_expiry_forced_total[15m])) > 0
+        expr: sum(increase(app_billing_grace_expiry_forced_total[15m])) > 0
         labels:
           severity: critical
         annotations:
           summary: "A shop was restricted while its payment stayed pending"
           description: "The grace ended and the 24 hour deferral ran out while a charge was still pending at Paystack, so the access was restricted anyway. Open the console subscription, check the payment at Paystack and release it (billing.md 11.10) or let a late success restore the access."
       - alert: BillingPaymentReleased
-        expr: sum by (flagged) (increase(shopfi_billing_payment_released_total[15m])) > 0
+        expr: sum by (flagged) (increase(app_billing_payment_released_total[15m])) > 0
         labels:
           severity: warning
         annotations:
@@ -64,7 +64,7 @@ groups:
           description: "A platform admin released a payment held in flight. The release is audited (PAYMENT_RELEASED, with the reason); a late success of the same reference still settles or is flagged for refund review."
       - alert: BillingRefundUnresolved
         # BILL-06b L2/L3 (billing.md 11.6, 13): a console refund whose outcome is unknown, or that Paystack accepted but could not be applied here
-        expr: sum(increase(shopfi_billing_refund_unresolved_total[15m])) > 0
+        expr: sum(increase(app_billing_refund_unresolved_total[15m])) > 0
         labels:
           severity: warning
         annotations:
@@ -72,7 +72,7 @@ groups:
           description: "A console refund is PENDING because Paystack's answer was unknown or could not be applied. Reconciliation finishes it or, when Paystack never received it, releases it as FAILED; watch BillingRefundPendingStale."
       - alert: BillingRefundPendingStale
         # BILL-06b L2: refunds still PENDING more than an hour after the request (gauge set by every reconciliation run)
-        expr: max by (env) (shopfi_billing_refund_pending_stale) > 0
+        expr: max by (env) (app_billing_refund_pending_stale) > 0
         for: 1h
         labels:
           severity: critical
@@ -81,7 +81,7 @@ groups:
           description: "At least one refund request has been PENDING for over an hour. After 24 hours reconciliation raises a STATUS_MISMATCH finding (refund-unresolved); check the refund at Paystack and resolve the finding (billing.md 13)."
       - alert: BillingPaused
         # Option A (owner decision 2026-11-28): shops keep full access while OUR keys are rejected, so this must be loud
-        expr: shopfi_billing_paused == 1
+        expr: app_billing_paused == 1
         for: 1m
         labels:
           severity: critical
@@ -89,7 +89,7 @@ groups:
           summary: "Billing is paused (platform fault)"
           description: "Our Paystack keys are rejected or billing is off while billing-managed subscriptions exist: nobody is charged and nobody is restricted. See the settings health block."
       - alert: BillingJobLag
-        expr: max(shopfi_billing_job_lag_seconds) > 600
+        expr: max(app_billing_job_lag_seconds) > 600
         for: 10m
         labels:
           severity: critical
@@ -97,7 +97,7 @@ groups:
           summary: "A billing-managed trial or charge is overdue"
           description: "The billing round has not converted a due trial or charged a due renewal for more than 10 minutes (BILL-02 / BILL-04 publish the lag gauge)."
       - alert: BillingJobFailures
-        expr: sum(increase(shopfi_billing_job_failures_total[15m])) > 0
+        expr: sum(increase(app_billing_job_failures_total[15m])) > 0
         for: 10m
         labels:
           severity: warning
@@ -105,14 +105,14 @@ groups:
           summary: "Billing job rounds are failing"
           description: "A billing round failed in the last 15 minutes; the scheduler keeps running, but the work of the round was not done."
       - alert: BillingReconciliationFindings
-        expr: sum by (type) (increase(shopfi_billing_reconcile_findings_total[1h])) > 0
+        expr: sum by (type) (increase(app_billing_reconcile_findings_total[1h])) > 0
         labels:
           severity: warning
         annotations:
           summary: "Reconciliation raised {{ $labels.type }} findings"
           description: "Reconciliation found a difference between our ledger and Paystack; review the open findings in the console."
       - alert: BillingOutboxBacklog
-        expr: max(shopfi_billing_outbox_depth) > 100
+        expr: max(app_billing_outbox_depth) > 100
         for: 15m
         labels:
           severity: warning

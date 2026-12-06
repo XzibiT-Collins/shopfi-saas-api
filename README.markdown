@@ -1,10 +1,12 @@
-# Perfume Budget - E-Commerce & Accounting System
+# E-Commerce & Accounting Platform (backend)
 
-A robust, enterprise-grade backend system for a perfume e-commerce platform, featuring integrated double-entry bookkeeping, automated tax calculations, and real-time financial reporting.
+A robust, enterprise-grade backend system for a multi-tenant e-commerce platform, featuring integrated double-entry bookkeeping, automated tax calculations, and real-time financial reporting.
 
 ## 📌 Project Overview
 
-Perfume Budget is not just an e-commerce platform; it's a complete business management tool. It bridges the gap between sales and accounting by automatically recording every transaction into a digital ledger. When a customer buys a perfume, the system doesn't just manage the stock—it records the revenue, calculates taxes, tracks the cost of goods sold (COGS), and updates the cash balance.
+The product name is configuration: set `APP_NAME` (see QUICK_START.md); nothing in the code carries a product name.
+
+This is not just an e-commerce platform; it's a complete business management tool. It bridges the gap between sales and accounting by automatically recording every transaction into a digital ledger. When a customer buys a product, the system doesn't just manage the stock—it records the revenue, calculates taxes, tracks the cost of goods sold (COGS), and updates the cash balance.
 
 ## 🚀 Key Features
 
@@ -62,8 +64,8 @@ The project follows a clean, layered architecture:
 ### Installation
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/your-repo/perfume-budget.git
-   cd perfume_budget
+   git clone <repository-url> app-backend
+   cd app-backend
    ```
 
 2. **Configure Environment:**
@@ -92,7 +94,7 @@ The application maintains high code quality with a focus on logic integrity.
   ```
 - **Run the suite in batches (recommended; PostgreSQL connection slots are limited):**
   ```bash
-  scripts/run-test-batches.sh      # 4 sequential batches, SHOPFI_TEST_DB_REQUIRED=true
+  scripts/run-test-batches.sh      # 4 sequential batches, APP_TEST_DB_REQUIRED=true
   scripts/check-no-skipped.sh      # a green run with skipped > 0 is INVALID: this fails it
   ```
   See `QUICK_START.md` (Testing) for the database guard and the batch rules.
