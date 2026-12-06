@@ -67,9 +67,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 // (leaked contexts exhaust the slots and make later tests skip).
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "cors.allowed-origins=https://static.example.com",
-        "platform.cors.allowed-origins=https://console.shopfi.example",
+        "platform.cors.allowed-origins=https://console.platform.example",
         "platform.tenants.actions-per-minute=1000",
         "cors.tenant-cache.max-lookups-per-ip-per-second=1000",
         "cors.tenant-cache.max-lookups-per-second=1000",
@@ -177,7 +177,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
     }
 
     private MockHttpServletResponse act(String slug, String action) throws Exception {
-        return call(post(BASE + "/" + slug + "/" + action).cookie(adminCookie).header("Origin", "https://console.shopfi.example"));
+        return call(post(BASE + "/" + slug + "/" + action).cookie(adminCookie).header("Origin", "https://console.platform.example"));
     }
 
     private static JsonNode body(MockHttpServletResponse r) throws Exception {
@@ -546,7 +546,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
         mk("p4s-alpha", "Alpha 100% Cotton", "owner-alpha@p4s.test", TenantStatus.ACTIVE, false);
         mk("p4s-beta", "Beta_Shop", "beta.owner@p4s.test", TenantStatus.FAILED, false);
         mk("p4s-gamma", "O'Brien Gamma back\\slash", "gamma@p4s.test", TenantStatus.ACTIVE, false);
-        mk("p4s-delta", "Delta Perfumes", "Mixed.Case@P4S.test", TenantStatus.FAILED, false);
+        mk("p4s-delta", "Delta Widgets", "Mixed.Case@P4S.test", TenantStatus.FAILED, false);
         mk("p4s-abc", "Abc Store", "abc@p4s.test", TenantStatus.ACTIVE, false);
     }
 
@@ -695,7 +695,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
                 assertThat(r.getContentAsString()).as(c.getName() + " " + path).doesNotContain("p4-sec").doesNotContain("ownerEmail");
                 MockHttpServletResponse bearer = call(get(path).header("Authorization", "Bearer " + adminTok).cookie(c));
                 assertThat(bearer.getStatus()).as("bearer " + c.getName() + " " + path).isIn(401, 403);
-                MockHttpServletResponse fromTenant = call(get(path).cookie(c).header("Origin", "https://p4-ta.shopfi.test"));
+                MockHttpServletResponse fromTenant = call(get(path).cookie(c).header("Origin", "https://p4-ta.example.test"));
                 assertThat(fromTenant.getStatus()).as("tenant origin " + c.getName() + " " + path).isIn(401, 403);
                 assertThat(fromTenant.getContentAsString()).doesNotContain("ownerEmail");
             }
@@ -712,13 +712,13 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
         for (String path : List.of("/api/v1/admin/accounting/income-statement", "/api/v1/auth/me")) {
             for (String name : List.of("accessToken", "platformAccessToken")) {
                 MockHttpServletResponse r = call(get(path).cookie(new Cookie(name, platformToken))
-                        .header("Origin", "https://p4-ta.shopfi.test"));
+                        .header("Origin", "https://p4-ta.example.test"));
                 assertThat(r.getStatus()).as(name + " " + path).isEqualTo(401);
                 assertThat(r.getContentAsString()).doesNotContain("p4-leak").doesNotContain("ownerEmail");
             }
         }
         // the tenant API under a tenant host has no platform routes: a platform path is not served as tenant data
-        MockHttpServletResponse viaTenantHost = call(get(BASE + "/p4-leak").cookie(adminCookie).header("Origin", "https://p4-ta.shopfi.test"));
+        MockHttpServletResponse viaTenantHost = call(get(BASE + "/p4-leak").cookie(adminCookie).header("Origin", "https://p4-ta.example.test"));
         assertThat(viaTenantHost.getStatus()).isIn(401, 403);
         assertThat(viaTenantHost.getContentAsString()).doesNotContain("p4-leak");
         assertThat(a.slug()).isEqualTo("p4-ta");
@@ -747,7 +747,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
                 post(BASE + "/p4-verbs/audit"),
                 org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(BASE + "/p4-verbs/audit"),
                 org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(BASE + "/p4-verbs/audit"))) {
-            assertThat(call(b.cookie(adminCookie).header("Origin", "https://console.shopfi.example")).getStatus())
+            assertThat(call(b.cookie(adminCookie).header("Origin", "https://console.platform.example")).getStatus())
                     .as(b.toString()).isBetween(400, 499);
         }
         assertThat(allAuditRows()).isEqualTo(rows);
@@ -878,7 +878,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
 
     @Test
     void search_foldingIsDoneByTheDatabase_dottedCapitalI_matchesItself() throws Exception {
-        mk("p4-ist", "\u0130stanbul Perfumes", "ist@p4i.test", TenantStatus.ACTIVE, false);
+        mk("p4-ist", "\u0130stanbul Widgets", "ist@p4i.test", TenantStatus.ACTIVE, false);
         mk("p4-ist2", "Plain Shop", "ist2@p4i.test", TenantStatus.ACTIVE, false);
         assertThat(slugs("?search=\u0130STANBUL")).containsExactly("p4-ist");
         assertThat(slugs("?search=\u0130stanbul")).containsExactly("p4-ist");

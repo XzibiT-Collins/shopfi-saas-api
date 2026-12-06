@@ -28,10 +28,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureObservability
 @ActiveProfiles("prod")
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "tenant.header-resolution.enabled=false",
-        "cors.allowed-origins=https://acme.shopfi.test",
-        "shopfi.metrics.scrape-token=scrape-token-for-tests-0123456789"
+        "cors.allowed-origins=https://acme.example.test",
+        "app.metrics.scrape-token=scrape-token-for-tests-0123456789"
 })
 class ActuatorAndDocsProdBootTest extends AbstractPostgresIntegrationTest {
 

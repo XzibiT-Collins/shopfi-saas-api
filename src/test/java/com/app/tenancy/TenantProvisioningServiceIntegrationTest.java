@@ -41,11 +41,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0",
         "tenant.header-resolution.enabled=true",
-        "cors.allowed-origins=https://prova.shopfi.test,https://provb.shopfi.test,https://provc.shopfi.test"
+        "cors.allowed-origins=https://prova.example.test,https://provb.example.test,https://provc.example.test"
 })
 class TenantProvisioningServiceIntegrationTest extends AbstractPostgresIntegrationTest {
 
@@ -153,19 +153,19 @@ class TenantProvisioningServiceIntegrationTest extends AbstractPostgresIntegrati
 
         // login through the real auth path with the tenant's Origin
         MvcResult login = mvc.perform(post("/api/v1/auth/login")
-                        .header("Origin", "https://prova.shopfi.test")
+                        .header("Origin", "https://prova.example.test")
                         .contentType("application/json")
                         .content("{\"email\":\"owner@prova.test\",\"password\":\"" + PASSWORD + "\"}"))
                 .andReturn();
         assertThat(login.getResponse().getStatus()).as(login.getResponse().getContentAsString()).isEqualTo(200);
         Cookie access = login.getResponse().getCookie("accessToken");
         assertThat(access).isNotNull();
-        MvcResult me = mvc.perform(get("/api/v1/auth/me").header("Origin", "https://prova.shopfi.test").cookie(access)).andReturn();
+        MvcResult me = mvc.perform(get("/api/v1/auth/me").header("Origin", "https://prova.example.test").cookie(access)).andReturn();
         assertThat(me.getResponse().getStatus()).isEqualTo(200);
         assertThat(me.getResponse().getContentAsString()).contains("owner@prova.test").contains("ADMIN");
 
         // wrong password still fails (the hash really is the credential)
-        MvcResult bad = mvc.perform(post("/api/v1/auth/login").header("Origin", "https://prova.shopfi.test")
+        MvcResult bad = mvc.perform(post("/api/v1/auth/login").header("Origin", "https://prova.example.test")
                 .contentType("application/json")
                 .content("{\"email\":\"owner@prova.test\",\"password\":\"wrong-password\"}")).andReturn();
         assertThat(bad.getResponse().getStatus()).isIn(400, 401, 403);

@@ -25,7 +25,7 @@ import static org.mockito.Mockito.when;
  */
 class TenantResolutionCaseVariantPathsTest {
 
-    private static final String ORIGIN = "https://acme.shopfi.test";
+    private static final String ORIGIN = "https://acme.example.test";
 
     private final TenantResolutionFilter filter;
 
@@ -35,7 +35,7 @@ class TenantResolutionCaseVariantPathsTest {
                 .schemaName("tenant_acme").status(TenantStatus.ACTIVE).ownerEmail("o@acme.test").build()));
         when(registry.findBySlug("nobody")).thenReturn(Optional.empty());
         TenantResolutionProperties props = new TenantResolutionProperties();
-        props.setBaseDomain("shopfi.test");
+        props.setBaseDomain("example.test");
         filter = new TenantResolutionFilter(registry, props, new MockEnvironment());
     }
 
@@ -99,7 +99,7 @@ class TenantResolutionCaseVariantPathsTest {
     void anUpperCasedBypassPathOnAnUnknownTenantHostIsStillRefused() throws Exception {
         MockHttpServletRequest r = new MockHttpServletRequest("GET", "/ACTUATOR/health");
         r.setRequestURI("/ACTUATOR/health");
-        r.addHeader("Origin", "https://nobody.shopfi.test");
+        r.addHeader("Origin", "https://nobody.example.test");
         MockHttpServletResponse res = new MockHttpServletResponse();
         boolean[] reached = {false};
         filter.doFilter(r, res, (rq, rs) -> reached[0] = true);

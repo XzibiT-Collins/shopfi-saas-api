@@ -74,14 +74,14 @@ class CardStepLimitsIntegrationTest extends AbstractCardIntegrationTest {
     void declinesAndNotReusable_raiseTheAlert_thenTheStopLatches_503_noNewTokens_andAnAuditedResumeLiftsIt() throws Exception {
         setting("cardDeclineAlertThresholdPerHour", 1);
         setting("cardSetupStopThresholdPerHour", 3);
-        double alertsBefore = meters.counter("shopfi.billing.card.decline.alert").count();
+        double alertsBefore = meters.counter("app.billing.card.decline.alert").count();
         FakeCard[] cards = {FakeCard.DECLINED, FakeCard.NON_REUSABLE, FakeCard.DECLINED, FakeCard.DECLINED};
         for (int i = 0; i < cards.length; i++) {
             Signup s = newSignup();
             String t = tokenFor(s);
             assertThat(callback(checkout(s, t, cards[i]), t).getStatus()).isEqualTo(400);
         }
-        assertThat(meters.counter("shopfi.billing.card.decline.alert").count()).isGreaterThan(alertsBefore);
+        assertThat(meters.counter("app.billing.card.decline.alert").count()).isGreaterThan(alertsBefore);
         assertThat(limits.paused()).as("4 declines > stop threshold 3").isTrue();
         assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'CARD_SETUP_PAUSED'")).isEqualTo(1);
         // no new token is issued (before the OTP is burned) and no new checkout

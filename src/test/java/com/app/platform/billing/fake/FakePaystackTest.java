@@ -72,7 +72,7 @@ class FakePaystackTest {
     String initialize(String ref, long amount) throws Exception {
         Reply r = call("POST", "/transaction/initialize",
                 "{\"email\":\"owner@acme.example\",\"amount\":" + amount + ",\"currency\":\"GHS\",\"reference\":\"" + ref
-                        + "\",\"callback_url\":\"https://api.shopfi.test/cb\",\"channels\":[\"card\"],\"metadata\":{\"tenantId\":\"12\"}}");
+                        + "\",\"callback_url\":\"https://api.example.test/cb\",\"channels\":[\"card\"],\"metadata\":{\"tenantId\":\"12\"}}");
         assertThat(r.status()).isEqualTo(200);
         return r.json().get("data").get("access_code").asText();
     }
@@ -94,7 +94,7 @@ class FakePaystackTest {
     @Test
     void initializeAnswersThePaystackShape() throws Exception {
         Reply r = call("POST", "/transaction/initialize",
-                "{\"email\":\"owner@acme.example\",\"amount\":10000,\"reference\":\"sub-card-t-shape\",\"callback_url\":\"https://api.shopfi.test/cb\"}");
+                "{\"email\":\"owner@acme.example\",\"amount\":10000,\"reference\":\"sub-card-t-shape\",\"callback_url\":\"https://api.example.test/cb\"}");
         assertThat(r.status()).isEqualTo(200);
         assertThat(r.json().get("status").asBoolean()).isTrue();
         assertThat(r.json().get("message").asText()).isEqualTo("Authorization URL created");
@@ -118,7 +118,7 @@ class FakePaystackTest {
     void verifyAnswersTheDocumentedFieldsForASuccessfulTransaction() throws Exception {
         String access = initialize("sub-t-12-tc-0-1", 14900);
         String location = pay(access, FakeCard.SUCCESS);
-        assertThat(location).isEqualTo("https://api.shopfi.test/cb?trxref=sub-t-12-tc-0-1&reference=sub-t-12-tc-0-1");
+        assertThat(location).isEqualTo("https://api.example.test/cb?trxref=sub-t-12-tc-0-1&reference=sub-t-12-tc-0-1");
         Reply r = call("GET", "/transaction/verify/sub-t-12-tc-0-1", null);
         assertThat(r.status()).isEqualTo(200);
         assertThat(r.json().get("message").asText()).isEqualTo("Verification successful");

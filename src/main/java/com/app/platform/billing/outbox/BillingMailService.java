@@ -26,7 +26,7 @@ public class BillingMailService {
     private final String from;
 
     public BillingMailService(MailTransport transport, TemplateEngine templates,
-                              @Value("${perfume.budget.admin.email:no-reply@localhost}") String from) {
+                              @Value("${app.admin.email:no-reply@localhost}") String from) {
         this.transport = transport;
         this.templates = templates;
         this.from = from;

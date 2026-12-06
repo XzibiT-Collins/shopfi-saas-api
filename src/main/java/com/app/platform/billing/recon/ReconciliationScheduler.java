@@ -91,12 +91,12 @@ public class ReconciliationScheduler implements SmartLifecycle {
                         executed++;
                     }
                 } catch (RuntimeException e) {
-                    meters.counter("shopfi.billing.job.failures", "job", "reconcile").increment();
+                    meters.counter("app.billing.job.failures", "job", "reconcile").increment();
                     log.error("Reconciliation scheduling failed for {} ({})", env, e.getClass().getSimpleName());
                 }
             }
         } catch (RuntimeException | Error e) {
-            meters.counter("shopfi.billing.job.failures", "job", "reconcile").increment();
+            meters.counter("app.billing.job.failures", "job", "reconcile").increment();
             log.error("Reconciliation round failed ({}); the next round runs as scheduled", e.getClass().getSimpleName());
         } finally {
             TenantContext.clear();

@@ -49,8 +49,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Import(AbstractPlansIntegrationTest.EventCapture.class)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "platform.cors.allowed-origins=https://console.shopfi.example",
+        "tenant.base-domain=example.test",
+        "platform.cors.allowed-origins=https://console.platform.example",
         "platform.tenants.actions-per-minute=1000",
         "onboarding.plans-ip.capacity=60",
         "spring.datasource.hikari.maximum-pool-size=6",
@@ -59,7 +59,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 public abstract class AbstractPlansIntegrationTest extends AbstractPostgresIntegrationTest {
 
     protected static final String PW = "Sup3r-Admin-pass!";
-    protected static final String CONSOLE = "https://console.shopfi.example";
+    protected static final String CONSOLE = "https://console.platform.example";
     protected static final String PLANS = "/api/v1/platform/plans";
     protected static final String PUBLIC = "/api/v1/platform/onboarding/plans";
     protected static final AtomicInteger SEQ = new AtomicInteger();

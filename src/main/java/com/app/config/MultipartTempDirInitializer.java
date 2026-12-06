@@ -56,8 +56,8 @@ import java.util.UUID;
 @Component
 public class MultipartTempDirInitializer implements InitializingBean, DisposableBean {
 
-    public static final String DIR_NAME = "shopfi-multipart";
-    public static final String MARKER = ".shopfi-multipart";
+    public static final String DIR_NAME = "app-multipart";
+    public static final String MARKER = ".app-multipart";
     static final String INSTANCE_PREFIX = "instance-";
     static final String LOCK_FILE = ".lock";
 

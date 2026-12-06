@@ -19,7 +19,7 @@ class BillingStartupGuardTest {
 
     private static MockEnvironment env(String profile, String platformKey) {
         MockEnvironment e = new MockEnvironment().withProperty("platform.encryption.key", platformKey)
-                .withProperty("tenant.base-domain", "shopfi.test").withProperty("billing.callback-base-url", "https://shopfi.test");
+                .withProperty("tenant.base-domain", "example.test").withProperty("billing.callback-base-url", "https://example.test");
         if (profile != null) {
             e.setActiveProfiles(profile);
         }
@@ -30,7 +30,7 @@ class BillingStartupGuardTest {
         return new BillingProperties(e.getProperty("billing.paystack.test-base-url", BillingProperties.PRODUCTION_PAYSTACK_URL),
                 e.getProperty("billing.paystack.live-base-url", BillingProperties.PRODUCTION_PAYSTACK_URL),
                 e.getProperty("billing.paystack.checkout-url-prefix", BillingProperties.PRODUCTION_CHECKOUT_PREFIX),
-                "https://api.shopfi.test", "https://api.shopfi.test", 1000, 1000, 2);
+                "https://api.example.test", "https://api.example.test", 1000, 1000, 2);
     }
 
     private static void start(MockEnvironment e) {
@@ -137,9 +137,9 @@ class BillingStartupGuardTest {
     @Test
     void theProductionDefaultsOfTheProperties() {
         BillingProperties p = new BillingProperties(BillingProperties.PRODUCTION_PAYSTACK_URL, BillingProperties.PRODUCTION_PAYSTACK_URL,
-                BillingProperties.PRODUCTION_CHECKOUT_PREFIX, "https://api.shopfi.test/", "https://api.shopfi.test", 1, 1, 1);
+                BillingProperties.PRODUCTION_CHECKOUT_PREFIX, "https://api.example.test/", "https://api.example.test", 1, 1, 1);
         assertThat(p.baseUrl(BillingEnvironment.TEST)).isEqualTo("https://api.paystack.co");
-        assertThat(p.webhookUrl(BillingEnvironment.LIVE)).isEqualTo("https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/live");
+        assertThat(p.webhookUrl(BillingEnvironment.LIVE)).isEqualTo("https://api.example.test/api/v1/platform/billing/webhooks/paystack/live");
         assertThat(BillingStartupGuard.problems(false, GOOD_KEY, "", p)).isEmpty();
     }
 
@@ -155,15 +155,15 @@ class BillingStartupGuardTest {
 
     @Test
     void theCallbackBaseUrl_outsideDevAndTest_mustBeSetHttpsOriginOnlyOnThePlatformFrontendHost() {
-        assertThat(BillingStartupGuard.callbackProblems("https://shopfi.test", "shopfi.test", "")).isEmpty();
-        assertThat(BillingStartupGuard.callbackProblems("https://shopfi.test/", "shopfi.test", "")).isEmpty();
-        assertThat(BillingStartupGuard.callbackProblems("https://APP.shopfi.example", "shopfi.test", "app.shopfi.example, other.example")).isEmpty();
-        for (String bad : new String[]{"", "  ", "http://shopfi.test", "https://evil.example", "https://api.shopfi.test", "https://shopfi.test/signup",
-                "https://shopfi.test?x=1", "https://shopfi.test#f", "https://user@shopfi.test", "https://shopfi.test.evil.example", "not a url",
-                "https://shopfi.test:8443@evil.example", "//shopfi.test"}) {
-            assertThat(BillingStartupGuard.callbackProblems(bad, "shopfi.test", "")).as("[" + bad + "]").isNotEmpty();
+        assertThat(BillingStartupGuard.callbackProblems("https://example.test", "example.test", "")).isEmpty();
+        assertThat(BillingStartupGuard.callbackProblems("https://example.test/", "example.test", "")).isEmpty();
+        assertThat(BillingStartupGuard.callbackProblems("https://APP.platform.example", "example.test", "app.platform.example, other.example")).isEmpty();
+        for (String bad : new String[]{"", "  ", "http://example.test", "https://evil.example", "https://api.example.test", "https://example.test/signup",
+                "https://example.test?x=1", "https://example.test#f", "https://user@example.test", "https://example.test.evil.example", "not a url",
+                "https://example.test:8443@evil.example", "//example.test"}) {
+            assertThat(BillingStartupGuard.callbackProblems(bad, "example.test", "")).as("[" + bad + "]").isNotEmpty();
         }
-        assertThat(BillingStartupGuard.callbackProblems("https://shopfi.test", "", "")).as("no configured frontend host: refused").isNotEmpty();
+        assertThat(BillingStartupGuard.callbackProblems("https://example.test", "", "")).as("no configured frontend host: refused").isNotEmpty();
     }
 
     @Test
@@ -172,7 +172,7 @@ class BillingStartupGuardTest {
         assertThatThrownBy(() -> start(missing)).hasMessageContaining("billing.callback-base-url must be set");
         MockEnvironment evil = env("prod", GOOD_KEY).withProperty("billing.callback-base-url", "https://evil.example");
         assertThatThrownBy(() -> start(evil)).hasMessageContaining("billing.callback-base-url host").hasMessageNotContaining("evil.example");
-        MockEnvironment http = env("prod", GOOD_KEY).withProperty("billing.callback-base-url", "http://shopfi.test");
+        MockEnvironment http = env("prod", GOOD_KEY).withProperty("billing.callback-base-url", "http://example.test");
         assertThatThrownBy(() -> start(http)).hasMessageContaining("must use https");
         start(env("dev", GOOD_KEY).withProperty("billing.callback-base-url", "http://localhost:3000"));
         start(env("test", GOOD_KEY).withProperty("billing.callback-base-url", ""));

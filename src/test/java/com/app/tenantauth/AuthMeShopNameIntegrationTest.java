@@ -19,7 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class AuthMeShopNameIntegrationTest extends AbstractTenantWebTest {
 
     private static final String ME = "/api/v1/auth/me";
-    private static final String ACME_NAME = "Acme Perfume House";
+    private static final String ACME_NAME = "Acme Widget House";
     private static final String BRAVO_NAME = "Bravo Scents & Co.";
 
     @BeforeEach

@@ -14,14 +14,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CustomDomainsTest {
 
     /** Realistic production-like policy: base domain, platform/api hosts, static CORS hosts, one extra reserved suffix. */
-    static final CustomDomains.Policy POLICY = CustomDomains.Policy.of("shopfi.app",
-            List.of("shopfi.app", "api.shopfi.app", "localhost", "127.0.0.1"),
-            List.of("console.shopfi-admin.io", "perfume-budget-gs-fe.vercel.app"),
+    static final CustomDomains.Policy POLICY = CustomDomains.Policy.of("portalsite.app",
+            List.of("portalsite.app", "api.portalsite.app", "localhost", "127.0.0.1"),
+            List.of("console.portalsite-admin.io", "storefront-demo.vercel.app"),
             List.of("corp.acme-internal.com"));
 
-    /** The dev/test policy of the reproduced collision (base domain shopfi.test). */
-    static final CustomDomains.Policy TEST_POLICY = CustomDomains.Policy.of("shopfi.test",
-            List.of("shopfi.example", "api.shopfi.example"), List.of("static.example.com"), List.of());
+    /** The dev/test policy of the reproduced collision (base domain example.test). */
+    static final CustomDomains.Policy TEST_POLICY = CustomDomains.Policy.of("example.test",
+            List.of("platform.example", "api.platform.example"), List.of("static.example.com"), List.of());
 
     /** No platform names at all: isolates the reserved-name rule. */
     static final CustomDomains.Policy EMPTY = CustomDomains.Policy.of("", List.of(), List.of(), List.of());
@@ -116,41 +116,41 @@ class CustomDomainsTest {
 
     @Test
     void rule_reproducedCollision_ydomCannotClaimAcmeSubdomainOfTheBaseDomain() {
-        // DOMAIN-01 review: tenant ydom with custom_domain=acme.shopfi.test made acme's approved Origin run as ydom
-        rejected("acme.shopfi.test", TEST_POLICY, CustomDomains.PLATFORM);
-        rejected("ACME.ShopFi.Test.", TEST_POLICY, CustomDomains.PLATFORM);
+        // DOMAIN-01 review: tenant ydom with custom_domain=acme.example.test made acme's approved Origin run as ydom
+        rejected("acme.example.test", TEST_POLICY, CustomDomains.PLATFORM);
+        rejected("ACME.Example.Test.", TEST_POLICY, CustomDomains.PLATFORM);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"shopfi.app", "SHOPFI.APP.", "acme.shopfi.app", "a.b.shopfi.app", "api.shopfi.app",
-            "x.api.shopfi.app", "console.shopfi-admin.io", "x.console.shopfi-admin.io", "vercel.app",
-            "perfume-budget-gs-fe.vercel.app", "shopfi-admin.io"})
+    @ValueSource(strings = {"portalsite.app", "PORTALSITE.APP.", "acme.portalsite.app", "a.b.portalsite.app", "api.portalsite.app",
+            "x.api.portalsite.app", "console.portalsite-admin.io", "x.console.portalsite-admin.io", "vercel.app",
+            "storefront-demo.vercel.app", "portalsite-admin.io"})
     void rule_equalUnderOrParentOfPlatformNamesIsRejected(String d) {
         rejected(d, POLICY, CustomDomains.PLATFORM);
     }
 
     @Test
     void rule_parentOfTheBaseDomainIsRejected() {
-        CustomDomains.Policy nested = CustomDomains.Policy.of("stores.shopfi.app", List.of(), List.of(), List.of());
-        rejected("shopfi.app", nested, CustomDomains.PLATFORM);
+        CustomDomains.Policy nested = CustomDomains.Policy.of("stores.portalsite.app", List.of(), List.of(), List.of());
+        rejected("portalsite.app", nested, CustomDomains.PLATFORM);
     }
 
     // ---- rule: punycode / IDN confusable of a platform name --------------------------------------------------------
 
     @Test
     void rule_confusablesOfTheBaseDomainAreRejected_unicodeAndPunycodeForms() {
-        String cyrillicO = "shоpfi.app"; // Cyrillic small o
+        String cyrillicO = "pоrtalsite.app"; // Cyrillic small o
         String puny = IDN.toASCII(cyrillicO);
         assertThat(puny).startsWith("xn--");
         rejected(cyrillicO, POLICY, CustomDomains.CONFUSABLE);
         rejected(puny, POLICY, CustomDomains.CONFUSABLE);
         rejected("acme." + puny, POLICY, CustomDomains.CONFUSABLE);
-        rejected("shöpfi.app", POLICY, CustomDomains.CONFUSABLE);                // o with diaeresis
-        rejected("ѕhopfi.app", POLICY, CustomDomains.CONFUSABLE);                // Cyrillic dze for s
-        rejected("shopfі.app", POLICY, CustomDomains.CONFUSABLE);                // Cyrillic i
-        rejected("sh0pfi.app", POLICY, CustomDomains.CONFUSABLE);                     // digit zero
-        rejected("api.shοpfi.app", POLICY, CustomDomains.CONFUSABLE);           // Greek omicron
-        rejected("cоnsole.shopfi-admin.io", POLICY, CustomDomains.CONFUSABLE);   // static CORS host look-alike
+        rejected("pörtalsite.app", POLICY, CustomDomains.CONFUSABLE);                // o with diaeresis
+        rejected("portalѕite.app", POLICY, CustomDomains.CONFUSABLE);                // Cyrillic dze for s
+        rejected("portalsіte.app", POLICY, CustomDomains.CONFUSABLE);                // Cyrillic i
+        rejected("p0rtalsite.app", POLICY, CustomDomains.CONFUSABLE);                     // digit zero
+        rejected("api.pοrtalsite.app", POLICY, CustomDomains.CONFUSABLE);           // Greek omicron
+        rejected("cоnsole.portalsite-admin.io", POLICY, CustomDomains.CONFUSABLE);   // static CORS host look-alike
         // the confusable rule is about platform names only: an ordinary IDN stays valid
         assertThat(CustomDomains.normalize("shоp.de", POLICY)).startsWith("xn--");
     }
@@ -158,11 +158,11 @@ class CustomDomainsTest {
     /** L6: look-alikes the first table missed. */
     @Test
     void l6_digitOneAndLetterLookAlikesOfThePlatformNameAreRejected() {
-        rejected("shopf1.app", POLICY, CustomDomains.CONFUSABLE);
-        rejected("shopfl.app", POLICY, CustomDomains.CONFUSABLE);
-        rejected("acme.shopf1.app", POLICY, CustomDomains.CONFUSABLE);
-        rejected("5hopfi.app", POLICY, CustomDomains.CONFUSABLE);
-        rejected("shopfi.app".replace('i', 'ı'), POLICY, CustomDomains.CONFUSABLE);
+        rejected("portals1te.app", POLICY, CustomDomains.CONFUSABLE);
+        rejected("portalslte.app", POLICY, CustomDomains.CONFUSABLE);
+        rejected("acme.portals1te.app", POLICY, CustomDomains.CONFUSABLE);
+        rejected("portal5ite.app", POLICY, CustomDomains.CONFUSABLE);
+        rejected("portalsite.app".replace('i', 'ı'), POLICY, CustomDomains.CONFUSABLE);
         // unrelated names with i/l/1/5 stay valid
         assertThat(CustomDomains.normalize("shop1.com", POLICY)).isEqualTo("shop1.com");
         assertThat(CustomDomains.normalize("mylittleshop5.com", POLICY)).isEqualTo("mylittleshop5.com");
@@ -184,7 +184,7 @@ class CustomDomainsTest {
 
     @Test
     void rule_fullwidthFormsFoldToThePlatformNameItself() {
-        rejected("ｓｈｏｐｆｉ．ａｐｐ", POLICY, CustomDomains.PLATFORM);
+        rejected("ｐｏｒｔａｌｓｉｔｅ．ａｐｐ", POLICY, CustomDomains.PLATFORM);
     }
 
     // ---- rule: reserved / internal names and localhost ---------------------------------------------------------------
@@ -212,7 +212,7 @@ class CustomDomainsTest {
 
     @Test
     void policyIgnoresIpPlatformDomainsAndBlankEntries() {
-        assertThat(POLICY.platformNames()).doesNotContain("127.0.0.1").contains("shopfi.app", "localhost");
+        assertThat(POLICY.platformNames()).doesNotContain("127.0.0.1").contains("portalsite.app", "localhost");
         assertThat(CustomDomains.Policy.of(null, null, null, null).platformNames()).isEmpty();
     }
 }

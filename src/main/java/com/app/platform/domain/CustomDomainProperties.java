@@ -16,10 +16,10 @@ import java.util.List;
 public class CustomDomainProperties {
 
     /** Label prepended to the domain for the ownership TXT record: {@code <txt-label>.<domain>}. */
-    private String txtLabel = "_shopfi-verification";
+    private String txtLabel = "_domain-verification";
 
     /** Prefix of the TXT value; the full value is {@code <txt-value-prefix><token>}. */
-    private String txtValuePrefix = "shopfi-verification=";
+    private String txtValuePrefix = "domain-verification=";
 
     /** Host tenants point their custom domain at (CNAME). Shown in the API response; empty = not configured. */
     private String cnameTarget = "";

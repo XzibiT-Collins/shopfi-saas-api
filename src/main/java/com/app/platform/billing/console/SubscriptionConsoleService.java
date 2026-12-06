@@ -335,7 +335,7 @@ public class SubscriptionConsoleService {
                         sec(s.complimentaryUntil()), rs.getString(2), rs.getString(3)), tenantId).stream().findFirst()
                 .orElseGet(() -> { // a complimentary row written outside the console (no grant audit row): the row's own time, no grantor
                     Timestamp since = jdbc.queryForObject("SELECT updated_at FROM master.tenant_subscriptions WHERE tenant_id = ?", Timestamp.class, tenantId);
-                    return new ConsoleViews.ComplimentaryInfo(plan.code(), sec(since.toInstant()), sec(s.complimentaryUntil()), "complimentary plan", "unknown@shopfi.invalid");
+                    return new ConsoleViews.ComplimentaryInfo(plan.code(), sec(since.toInstant()), sec(s.complimentaryUntil()), "complimentary plan", "unknown@platform.invalid");
                 });
     }
 

@@ -24,7 +24,7 @@ public class CacheErrorConfig implements CachingConfigurer {
      * ({@code get|put|evict|clear}). A WARN line is easy to miss; Prometheus alert {@code CacheReadErrors} in
      * {@code prometheus-alerts.yml} fires on any {@code op="get"} increase (Redis down or entries of an unreadable shape).
      */
-    public static final String ERRORS_METRIC = "shopfi.cache.errors";
+    public static final String ERRORS_METRIC = "app.cache.errors";
 
     /** Resolved lazily at error time (a CachingConfigurer is created very early); null when built by hand in a test. */
     @Autowired(required = false)

@@ -67,7 +67,7 @@ public class SecurityConfig {
                                                    @org.springframework.beans.factory.annotation.Value("${tenant.dev-endpoints.enabled:false}") boolean devEndpointsEnabled,
                                                    @org.springframework.beans.factory.annotation.Value("${springdoc.api-docs.enabled:true}") boolean apiDocsEnabled,
                                                    @org.springframework.beans.factory.annotation.Value("${springdoc.swagger-ui.enabled:true}") boolean swaggerUiEnabled,
-                                                   @org.springframework.beans.factory.annotation.Value("${shopfi.metrics.scrape-token:}") String metricsScrapeToken) throws Exception {
+                                                   @org.springframework.beans.factory.annotation.Value("${app.metrics.scrape-token:}") String metricsScrapeToken) throws Exception {
         // SEC-03b F7: HEAD is answered by Spring MVC from the GET handler, so it must follow the GET rule exactly
         // (public where GET is public, same role where GET is guarded). Both method lists share these path arrays.
         final String[] swaggerPaths = {"/swagger-ui/**", "/swagger-ui.html"};
@@ -150,7 +150,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/platform/billing/webhooks/paystack/*").permitAll()
                         .requestMatchers("/api/v1/platform/**").hasRole("SUPER_ADMIN")
                         // Actuator (SEC-03b F3/F6): only the bare health probe is public (details are never shown to anonymous callers).
-                        // Prometheus needs the dedicated scrape token (shopfi.metrics.scrape-token, Authorization: Bearer ...); with no
+                        // Prometheus needs the dedicated scrape token (app.metrics.scrape-token, Authorization: Bearer ...); with no
                         // token configured it is closed. Every other actuator endpoint (metrics, info, env, ...) is denied.
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/actuator/health").permitAll()

@@ -29,7 +29,7 @@ public class TransientRetry {
 
     private final long backoffMillis;
 
-    public TransientRetry(@Value("${shopfi.retry.backoff-ms:100}") long backoffMillis) {
+    public TransientRetry(@Value("${app.retry.backoff-ms:100}") long backoffMillis) {
         this.backoffMillis = Math.max(0, backoffMillis);
     }
 

@@ -63,7 +63,7 @@ public class ThemeServiceImpl implements ThemeService {
             throw new PayloadTooLargeException("Theme document exceeds " + ThemeValidator.MAX_JSON_BYTES / 1024 + " KB");
         }
         String slug = BrandingUploadService.currentSlug();
-        String folder = BrandingUploadService.brandingFolder();
+        String folder = uploads.brandingFolder();
 
         ThemeSnapshot current = store.read();
         ObjectNode currentResolved = canonicalizer.resolveStored((ObjectNode) current.theme(), store.defaultDocument());

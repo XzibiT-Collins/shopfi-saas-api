@@ -76,7 +76,7 @@ public class PaystackWebhookController {
             return config.ipAllowed(ClientIps.clientIp(request));
         } catch (RuntimeException e) {
             // an allow-list that cannot be read or checked FAILS CLOSED (404, with a metric): the HMAC is required either way
-            meters.counter("shopfi.billing.webhook.allowlist.error").increment();
+            meters.counter("app.billing.webhook.allowlist.error").increment();
             return false;
         }
     }

@@ -74,7 +74,7 @@ public class BillingRoundScheduler implements SmartLifecycle {
             round.runOnce(clock.now());
             return true;
         } catch (RuntimeException | Error e) {
-            meters.counter("shopfi.billing.job.failures", "job", "billing-round-scheduler").increment();
+            meters.counter("app.billing.job.failures", "job", "billing-round-scheduler").increment();
             log.error("Billing round tick failed ({}); the next tick runs as scheduled", e.getClass().getSimpleName());
             return false;
         }

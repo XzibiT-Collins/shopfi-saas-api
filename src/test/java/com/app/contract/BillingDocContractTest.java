@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 class BillingDocContractTest extends AbstractBillingIntegrationTest {
 
-    static final String DOC_ADMIN = "admin@shopfi.test";
+    static final String DOC_ADMIN = "admin@example.test";
     /** Examples whose scenario needs BILL-01b / BILL-02 state (billing-managed subscriptions, billing rounds). */
     static final Set<String> LATER_TICKETS = Set.of("dev-billing-run-result");
     static final ObjectMapper MAPPER = new ObjectMapper();

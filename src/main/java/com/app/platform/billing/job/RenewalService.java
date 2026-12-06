@@ -201,7 +201,7 @@ public class RenewalService {
         Map<String, Object> t = jdbc.queryForMap("SELECT slug, owner_email FROM master.tenants WHERE id = ?", tenantId);
         String reference = BillingReferences.charge(env, tenantId, "rn", payments.nextPeriodIndex(tenantId, env), 1);
         if (payments.find(env, reference).isPresent()) {
-            meters.counter("shopfi.billing.renewal.reference-reused").increment();
+            meters.counter("app.billing.renewal.reference-reused").increment();
             log.error("Renewal reference of subscription {} already exists; not charging", tenantId);
             return new Prepared(Result.SKIPPED, null, false);
         }
@@ -234,14 +234,14 @@ public class RenewalService {
     private Result blocked(BillingEnvironment env, SubState s, Payment blocking) {
         findings.raise(env, "STATUS_MISMATCH", blocking.reference(), "in-flight-blocks-renewal", blocking.tenantId(), blocking.tenantSlug(),
                 blocking.status(), blocking.amountPesewas(), null, null, null);
-        meters.counter("shopfi.billing.renewal.blocked", "purpose", blocking.purpose()).increment();
+        meters.counter("app.billing.renewal.blocked", "purpose", blocking.purpose()).increment();
         log.error("Renewal of subscription {} is blocked by an in-flight {} payment ({})", s.tenantId(), blocking.purpose(), blocking.reference());
         return Result.BLOCKED;
     }
 
     /** A billed subscription without a usable card at its renewal: the failure policy starts with zero attempts to make (E5, no schedule). */
     private Result noCard(long tenantId, SubState cur, Instant periodStart, long amount, Instant now, BillingSettingsData cfg) {
-        meters.counter("shopfi.billing.charge.no-card").increment();
+        meters.counter("app.billing.charge.no-card").increment();
         log.error("Subscription {} is due with no usable card authorization", tenantId);
         Instant graceEnd = FailurePolicy.graceEnd(cfg, now);
         state.submit(tenantId, BillingEvent.of(BillingEventType.CHARGE_FAILED, now).withGraceEnabled(FailurePolicy.graceEnabled(cfg))
@@ -332,7 +332,7 @@ public class RenewalService {
             }
         }
         if (authorizations.chargeToken(tenantId, env).isEmpty()) {
-            meters.counter("shopfi.billing.retry.no-card").increment();
+            meters.counter("app.billing.retry.no-card").increment();
             return new Prepared(Result.SKIPPED, null, false); // the member must add a card; the grace runs its course
         }
         Payment first = period.isEmpty() ? null : period.get(0);
@@ -424,13 +424,13 @@ public class RenewalService {
                 if (now.isBefore(s.graceEndsAt().plus(MAX_GRACE_DEFERRAL))) { // it may still be paid: resolve it first, but only for a bounded time
                     findings.raise(p.environment(), "STATUS_MISMATCH", p.reference(), "grace-expiry-deferred", p.tenantId(), p.tenantSlug(), p.status(),
                             p.amountPesewas(), null, null, null);
-                    meters.counter("shopfi.billing.grace.expiry-deferred").increment();
+                    meters.counter("app.billing.grace.expiry-deferred").increment();
                     return new Prepared(null, p, false);
                 }
                 // a known-but-pending charge that never completes must not keep write access for ever: restrict anyway; a later verified success restores (E8)
                 findings.raise(p.environment(), "STATUS_MISMATCH", p.reference(), "grace-expiry-forced", p.tenantId(), p.tenantSlug(), p.status(),
                         p.amountPesewas(), null, null, null);
-                meters.counter("shopfi.billing.grace.expiry-forced").increment();
+                meters.counter("app.billing.grace.expiry-forced").increment();
             }
         }
         boolean cancelling = s.cancelAtPeriodEnd();

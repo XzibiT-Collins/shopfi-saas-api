@@ -24,7 +24,7 @@ import static org.mockito.Mockito.*;
 /** Orchestration order and atomicity: validate first, upload, persist, clean up. Mocked store, fake Cloudinary. */
 class ThemeServiceUploadFlowTest {
 
-    FakeBrandingStorage storage = new FakeBrandingStorage("shopfi-demo");
+    FakeBrandingStorage storage = new FakeBrandingStorage("demo-cloud");
     ThemeStore store = mock(ThemeStore.class);
     ProductRepository products = mock(ProductRepository.class);
     CategoryRepository categories = mock(CategoryRepository.class);
@@ -34,8 +34,8 @@ class ThemeServiceUploadFlowTest {
     void setUp() {
         when(products.findExistingIds(anyCollection())).thenAnswer(i -> new java.util.ArrayList<>((java.util.Collection<Long>) i.getArgument(0)));
         when(categories.findExistingIds(anyCollection())).thenAnswer(i -> new java.util.ArrayList<>((java.util.Collection<Long>) i.getArgument(0)));
-        ThemeValidator validator = new ThemeValidator(MAPPER, products, categories, "shopfi-demo");
-        service = new ThemeServiceImpl(store, validator, new BrandingUploadService(storage), new ConcurrentMapCacheManager(), MAPPER,
+        ThemeValidator validator = new ThemeValidator(MAPPER, products, categories, "demo-cloud", "stores");
+        service = new ThemeServiceImpl(store, validator, new BrandingUploadService(storage, "stores"), new ConcurrentMapCacheManager(), MAPPER,
                 new ThemeCanonicalizer(new ThemeCatalog(MAPPER), MAPPER), org.mockito.Mockito.mock(ThemePlanGate.class));
         TenantContext.set(TenantIdentity.tenant("acme", "tenant_acme"));
         when(store.defaultDocument()).thenReturn(defaults());
@@ -78,9 +78,9 @@ class ThemeServiceUploadFlowTest {
     void logoUploadReplacesUrlInStoredDocumentWithSecureUrl() {
         ThemeUploads up = new ThemeUploads(new BrandingFile(FakeBrandingStorage.png(10, 10), "image/png", "x.png"), null, Map.of());
         ThemeSnapshot saved = service.updateTheme(withLogoAlt(), 1L, up, "admin");
-        assertThat(storage.uploads).singleElement().asString().matches("shopfi/acme/branding/logo-[0-9a-f]{16}");
+        assertThat(storage.uploads).singleElement().asString().matches("stores/acme/branding/logo-[0-9a-f]{16}");
         assertThat(saved.theme().at("/assets/logo/url").asText())
-                .matches("https://res\\.cloudinary\\.com/shopfi-demo/image/upload/v1/shopfi/acme/branding/logo-[0-9a-f]{16}\\.png");
+                .matches("https://res\\.cloudinary\\.com/demo-cloud/image/upload/v1/stores/acme/branding/logo-[0-9a-f]{16}\\.png");
         assertThat(saved.theme().at("/assets/logo/alt").asText()).isEqualTo("Acme");
         verify(store).save(any(), eq(1L), eq("admin"), any());
     }
@@ -99,7 +99,7 @@ class ThemeServiceUploadFlowTest {
                 new BrandingFile(FakeBrandingStorage.jpeg(100, 100), "image/jpeg", "b.jpg"),
                 Map.of("hero", new BrandingFile(FakeBrandingStorage.webpLossy(50, 50), "image/webp", "h.webp")));
         ThemeSnapshot saved = service.updateTheme(defaults(), null, up, "admin");
-        assertThat(storage.uploads).singleElement().asString().matches("shopfi/acme/branding/section-hero-[0-9a-f]{16}");
+        assertThat(storage.uploads).singleElement().asString().matches("stores/acme/branding/section-hero-[0-9a-f]{16}");
         assertThat(saved.theme().at("/assets/background").isNull()).isTrue();
         assertThat(saved.theme().at("/pages/home/0/props/imageUrl").asText()).contains("section-hero");
     }
@@ -115,13 +115,13 @@ class ThemeServiceUploadFlowTest {
         assertThat(storage.uploads).isEmpty();
     }
 
-    private static final String OLD_BG = "https://res.cloudinary.com/shopfi-demo/image/upload/v1/shopfi/acme/branding/background.png";
-    private static final String OLD_LOGO = "https://res.cloudinary.com/shopfi-demo/image/upload/v1/shopfi/acme/branding/logo.png";
+    private static final String OLD_BG = "https://res.cloudinary.com/demo-cloud/image/upload/v1/stores/acme/branding/background.png";
+    private static final String OLD_LOGO = "https://res.cloudinary.com/demo-cloud/image/upload/v1/stores/acme/branding/logo.png";
 
     @Test
     void persistenceFailureDeletesOnlyTheNewAssetsAndNeverTheLiveOnes() {
         // the live theme already points at logo.png, which exists in the store
-        storage.objects.put("shopfi/acme/branding/logo", new byte[]{1, 2, 3});
+        storage.objects.put("stores/acme/branding/logo", new byte[]{1, 2, 3});
         ObjectNode stored = defaults();
         stored.with("assets").putObject("logo").put("url", OLD_LOGO).put("alt", "Old");
         when(store.read()).thenReturn(new ThemeSnapshot(stored.toString(), 3));
@@ -130,18 +130,18 @@ class ThemeServiceUploadFlowTest {
 
         assertThatThrownBy(() -> service.updateTheme(withLogoAlt(), 3L, up, "a")).isInstanceOf(ThemeConflictException.class);
 
-        assertThat(storage.uploads).singleElement().asString().matches("shopfi/acme/branding/logo-[0-9a-f]{16}");
+        assertThat(storage.uploads).singleElement().asString().matches("stores/acme/branding/logo-[0-9a-f]{16}");
         String newKey = storage.uploads.get(0);
         assertThat(storage.deletes).containsExactly(newKey);                    // the new asset is rolled back
-        assertThat(storage.objects).containsKey("shopfi/acme/branding/logo") // the live one is untouched
+        assertThat(storage.objects).containsKey("stores/acme/branding/logo") // the live one is untouched
                 .doesNotContainKey(newKey);
-        assertThat(storage.objects.get("shopfi/acme/branding/logo")).containsExactly(1, 2, 3);
-        assertThat(storage.uploads).doesNotContain("shopfi/acme/branding/logo"); // never overwritten
+        assertThat(storage.objects.get("stores/acme/branding/logo")).containsExactly(1, 2, 3);
+        assertThat(storage.uploads).doesNotContain("stores/acme/branding/logo"); // never overwritten
     }
 
     @Test
     void staleIfMatchIsRejectedBeforeAnyUploadOrAssetChange() {
-        storage.objects.put("shopfi/acme/branding/background", new byte[]{1, 2, 3});
+        storage.objects.put("stores/acme/branding/background", new byte[]{1, 2, 3});
         ObjectNode stored = defaults();
         stored.with("assets").putObject("background").put("url", OLD_BG);
         when(store.read()).thenReturn(new ThemeSnapshot(stored.toString(), 5)); // current version 5
@@ -153,7 +153,7 @@ class ThemeServiceUploadFlowTest {
 
         assertThat(storage.uploads).isEmpty();   // no Cloudinary call of any kind
         assertThat(storage.deletes).isEmpty();
-        assertThat(storage.objects).containsOnlyKeys("shopfi/acme/branding/background");
+        assertThat(storage.objects).containsOnlyKeys("stores/acme/branding/background");
         verify(store, never()).save(any(), any(), any(), any());
     }
 
@@ -188,10 +188,10 @@ class ThemeServiceUploadFlowTest {
     @Test
     void removedAssetIsDeletedBestEffortAfterSave() {
         ObjectNode stored = defaults();
-        stored.with("assets").putObject("logo").put("url", "https://res.cloudinary.com/shopfi-demo/image/upload/v1/shopfi/acme/branding/logo.png").put("alt", "x");
+        stored.with("assets").putObject("logo").put("url", "https://res.cloudinary.com/demo-cloud/image/upload/v1/stores/acme/branding/logo.png").put("alt", "x");
         when(store.read()).thenReturn(new ThemeSnapshot(stored.toString(), 3));
         service.updateTheme(defaults(), 3L, ThemeUploads.NONE, "a"); // logo null in new doc
-        assertThat(storage.deletes).containsExactly("shopfi/acme/branding/logo");
+        assertThat(storage.deletes).containsExactly("stores/acme/branding/logo");
     }
 
     @Test
@@ -240,7 +240,7 @@ class ThemeServiceUploadFlowTest {
         storage.failAfterStoring = true;
         ThemeUploads up = new ThemeUploads(new BrandingFile(FakeBrandingStorage.png(10, 10), "image/png", "x.png"), null, Map.of());
         assertThatThrownBy(() -> service.updateTheme(withLogoAlt(), null, up, "a")).isInstanceOf(BrandingStorageException.class);
-        assertThat(storage.uploads).singleElement().asString().matches("shopfi/acme/branding/logo-[0-9a-f]{16}");
+        assertThat(storage.uploads).singleElement().asString().matches("stores/acme/branding/logo-[0-9a-f]{16}");
         assertThat(storage.deletes).containsExactly(storage.uploads.get(0));
         assertThat(storage.objects).isEmpty();
         verify(store, never()).save(any(), any(), any(), any());

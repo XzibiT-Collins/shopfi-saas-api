@@ -71,15 +71,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * DOMAIN-02 on the REAL filter chain and PostgreSQL: the tenant-admin write path, DNS TXT verification (fake resolver),
  * the VERIFIED-only lookup honoured by CORS, tenant resolution, OAuth2 and reset links, uniqueness (case-insensitive,
  * database-enforced, concurrent claims), removal, cache invalidation, rate limits, platform-admin actions and the
- * append-only audit trail. Tenants acme and bravo; base domain shopfi.test. Redis is the base class's in-memory fake
+ * append-only audit trail. Tenants acme and bravo; base domain example.test. Redis is the base class's in-memory fake
  * (password-reset tokens).
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "tenant.platform-domains=shopfi.example,api.shopfi.example",
+        "tenant.base-domain=example.test",
+        "tenant.platform-domains=platform.example,api.platform.example",
         "cors.allowed-origins=https://static.example.com",
-        "platform.cors.allowed-origins=https://console.shopfi.example",
+        "platform.cors.allowed-origins=https://console.platform.example",
         // production-like cache TTLs: only invalidateAll() can explain an immediate flip
         "cors.tenant-cache.ttl-seconds=30",
         "cors.tenant-cache.negative-ttl-seconds=30",
@@ -88,7 +88,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "tenant.custom-domain.verify-per-tenant-per-hour=3",
         // low global DNS budget so the global limiter is observable (rework L7/R10); no test needs more than 5 checks
         "tenant.custom-domain.verify-global-per-minute=5",
-        "tenant.custom-domain.cname-target=stores.shopfi.app",
+        "tenant.custom-domain.cname-target=stores.portalsite.app",
         "spring.datasource.hikari.maximum-pool-size=6",
         "spring.datasource.hikari.minimum-idle=0"
 })
@@ -258,16 +258,16 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
         JsonNode d = data(c);
         assertThat(d.get("domain").asText()).isEqualTo("shop.acme-brand.com");
         assertThat(d.get("status").asText()).isEqualTo("PENDING");
-        assertThat(d.get("txtRecordName").asText()).isEqualTo("_shopfi-verification.shop.acme-brand.com");
-        assertThat(d.get("txtRecordValue").asText()).matches("shopfi-verification=[A-Za-z0-9_-]{32}");
-        assertThat(d.get("cnameTarget").asText()).isEqualTo("stores.shopfi.app");
+        assertThat(d.get("txtRecordName").asText()).isEqualTo("_domain-verification.shop.acme-brand.com");
+        assertThat(d.get("txtRecordValue").asText()).matches("domain-verification=[A-Za-z0-9_-]{32}");
+        assertThat(d.get("cnameTarget").asText()).isEqualTo("stores.portalsite.app");
         assertThat(row("acme").get("custom_domain")).isEqualTo("shop.acme-brand.com");
 
         // PENDING: not honoured by the shared lookup, CORS, resolution or links
         assertThat(registry.findByVerifiedCustomDomain("shop.acme-brand.com")).isEmpty();
         assertThat(preflight(origin)).isNull();
         assertThat(resolvedSlug(origin)).isEqualTo("UNKNOWN");
-        assertThat(links.origin("acme")).contains("https://acme.shopfi.test");
+        assertThat(links.origin("acme")).contains("https://acme.example.test");
 
         // the idempotent re-claim keeps the token (the published TXT record stays valid)
         assertThat(data(claim(acme, acmeAdmin, "shop.acme-brand.com")).get("txtRecordValue").asText())
@@ -282,11 +282,11 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
         assertThat(resolvedSlug(origin)).isEqualTo("UNKNOWN");
 
         // a wrong value is not a proof either
-        dns.put("_shopfi-verification.shop.acme-brand.com", "shopfi-verification=someone-elses-token", "v=spf1 -all");
+        dns.put("_domain-verification.shop.acme-brand.com", "domain-verification=someone-elses-token", "v=spf1 -all");
         assertThat(data(verifyNow(acme, acmeAdmin)).get("status").asText()).isEqualTo("FAILED");
 
         // VERIFIED: honoured by everything
-        dns.put("_shopfi-verification.shop.acme-brand.com", "v=spf1 -all", d.get("txtRecordValue").asText());
+        dns.put("_domain-verification.shop.acme-brand.com", "v=spf1 -all", d.get("txtRecordValue").asText());
         MockHttpServletResponse ok = verifyNow(acme, acmeAdmin);
         assertThat(data(ok).get("status").asText()).isEqualTo("VERIFIED");
         assertThat(data(ok).get("verifiedAt").isNull()).isFalse();
@@ -301,10 +301,10 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
         MockHttpServletResponse removed = removeNow(acme, acmeAdmin);
         assertThat(removed.getStatus()).isEqualTo(200);
         assertThat(data(removed).get("domain").isNull()).isTrue();
-        assertThat(data(removed).get("cnameTarget").asText()).isEqualTo("stores.shopfi.app");
+        assertThat(data(removed).get("cnameTarget").asText()).isEqualTo("stores.portalsite.app");
         assertThat(preflight(origin)).as("cache invalidated by the removal").isNull();
         assertThat(resolvedSlug(origin)).isEqualTo("UNKNOWN");
-        assertThat(links.origin("acme")).contains("https://acme.shopfi.test");
+        assertThat(links.origin("acme")).contains("https://acme.example.test");
         assertThat(row("acme").get("custom_domain")).isNull();
         assertThat(removeNow(acme, acmeAdmin).getStatus()).as("idempotent").isEqualTo(200);
 
@@ -318,7 +318,7 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
             assertThat(r.get("domain")).isEqualTo("shop.acme-brand.com");
         });
         assertThat(JSON.writeValueAsString(audit)).as("no token in the audit trail")
-                .doesNotContain(d.get("txtRecordValue").asText().substring("shopfi-verification=".length()));
+                .doesNotContain(d.get("txtRecordValue").asText().substring("domain-verification=".length()));
     }
 
     @Test
@@ -358,15 +358,15 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
     void validationErrorsUseTheEnvelopeWithDataCode_andWriteNothing() throws Exception {
         long mark = auditMark();
         Map<String, String> cases = new java.util.LinkedHashMap<>();
-        cases.put("acme.shopfi.test", "DOMAIN_PLATFORM");          // the ydom repro: bravo claiming acme's subdomain
-        cases.put("api.shopfi.example", "DOMAIN_PLATFORM");
-        cases.put("console.shopfi.example", "DOMAIN_PLATFORM");
+        cases.put("acme.example.test", "DOMAIN_PLATFORM");          // the ydom repro: bravo claiming acme's subdomain
+        cases.put("api.platform.example", "DOMAIN_PLATFORM");
+        cases.put("console.platform.example", "DOMAIN_PLATFORM");
         cases.put("10.0.0.7", "DOMAIN_IP_LITERAL");
         cases.put("[::1]", "DOMAIN_IP_LITERAL");
         cases.put("0x7f000001", "DOMAIN_IP_LITERAL");
         cases.put("localhost", "DOMAIN_RESERVED");
         cases.put("shop.internal", "DOMAIN_RESERVED");
-        cases.put("shоpfi.example", "DOMAIN_CONFUSABLE");
+        cases.put("plаtform.example", "DOMAIN_CONFUSABLE"); // Cyrillic a
         cases.put("https://shop.bravo-goods.net/", "DOMAIN_INVALID");
         cases.put("shop", "DOMAIN_INVALID");
         cases.put(" ", "DOMAIN_REQUIRED");
@@ -380,31 +380,31 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
         assertThat(code(noBody)).isEqualTo("DOMAIN_REQUIRED");
         assertThat(row("bravo").get("custom_domain")).isNull();
         assertThat(auditSince(mark, "bravo")).isEmpty();
-        assertThat(resolvedSlug("https://acme.shopfi.test")).isEqualTo("acme");
+        assertThat(resolvedSlug("https://acme.example.test")).isEqualTo("acme");
     }
 
     @Test
     void legacyDirectDbEdit_ydomCollision_isNeverHonoured_andCanNeverBecomeVerified() throws Exception {
         // the DOMAIN-01 reproduction, written around the API as before DOMAIN-02 (direct SQL), even with a valid TXT proof
-        jdbc.update("UPDATE master.tenants SET custom_domain = 'acme.shopfi.test', custom_domain_status = 'PENDING', "
+        jdbc.update("UPDATE master.tenants SET custom_domain = 'acme.example.test', custom_domain_status = 'PENDING', "
                 + "custom_domain_token = 'legacy-token', custom_domain_requested_at = now() WHERE slug = 'bravo'");
-        dns.put("_shopfi-verification.acme.shopfi.test", "shopfi-verification=legacy-token");
+        dns.put("_domain-verification.acme.example.test", "domain-verification=legacy-token");
         MockHttpServletResponse v = verifyNow(bravo, bravoAdmin);
         assertThat(v.getStatus()).isEqualTo(200);
         assertThat(data(v).get("status").asText()).isEqualTo("FAILED");
         assertThat(data(v).get("failureReason").asText()).isEqualTo("DOMAIN_PLATFORM");
         assertThat(dns.lookups()).as("an invalid stored domain is never even looked up").isZero();
-        assertThat(resolvedSlug("https://acme.shopfi.test")).isEqualTo("acme");
-        assertThat(preflight("https://acme.shopfi.test")).isEqualTo("https://acme.shopfi.test");
+        assertThat(resolvedSlug("https://acme.example.test")).isEqualTo("acme");
+        assertThat(preflight("https://acme.example.test")).isEqualTo("https://acme.example.test");
 
         // forced VERIFIED by SQL: the host is under the base domain, so it is still acme's (slug only)
         jdbc.update("UPDATE master.tenants SET custom_domain_status = 'VERIFIED' WHERE slug = 'bravo'");
         originPolicy.invalidateAll();
-        assertThat(resolvedSlug("https://acme.shopfi.test")).isEqualTo("acme");
+        assertThat(resolvedSlug("https://acme.example.test")).isEqualTo("acme");
         jdbc.update("UPDATE master.tenants SET status = 'SUSPENDED' WHERE slug = 'bravo'");
         try {
-            assertThat(preflight("https://acme.shopfi.test")).as("decided for acme, not for suspended bravo")
-                    .isEqualTo("https://acme.shopfi.test");
+            assertThat(preflight("https://acme.example.test")).as("decided for acme, not for suspended bravo")
+                    .isEqualTo("https://acme.example.test");
         } finally {
             jdbc.update("UPDATE master.tenants SET status = 'ACTIVE' WHERE slug = 'bravo'");
         }
@@ -603,7 +603,7 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
         String origin = "https://shop.platform-brand.com";
         JsonNode v = claimAndVerify(acme, acmeAdmin, "shop.platform-brand.com");
 
-        MockHttpServletResponse g = call(get(base).cookie(platform).header("Origin", "https://console.shopfi.example"));
+        MockHttpServletResponse g = call(get(base).cookie(platform).header("Origin", "https://console.platform.example"));
         assertThat(g.getStatus()).as(g.getContentAsString()).isEqualTo(200);
         JsonNode pd = data(g);
         assertThat(pd.get("tenantSlug").asText()).isEqualTo("acme");
@@ -716,7 +716,7 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
         MockHttpServletResponse bravoFail = new MockHttpServletResponse();
         failureHandler.onAuthenticationFailure(new MockHttpServletRequest(), bravoFail,
                 new OAuth2AuthenticationException(new OAuth2Error("x")));
-        assertThat(bravoFail.getRedirectedUrl()).startsWith("https://bravo.shopfi.test/login");
+        assertThat(bravoFail.getRedirectedUrl()).startsWith("https://bravo.example.test/login");
         TenantContext.clear();
 
         // reset links: verified custom domain for acme, slug.base-domain for bravo (PENDING)
@@ -725,13 +725,13 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
         shopper(acme, acmeEmail);
         shopper(bravo, bravoEmail);
         assertThat(resetLink(acme, acmeEmail)).isEqualTo("https://shop.oauth-brand.com");
-        assertThat(resetLink(bravo, bravoEmail)).isEqualTo("https://bravo.shopfi.test");
+        assertThat(resetLink(bravo, bravoEmail)).isEqualTo("https://bravo.example.test");
 
         // after removal acme's links fall back to its subdomain
         removeNow(acme, acmeAdmin);
         String acmeEmail2 = "dom02-reset-" + SEQ.incrementAndGet() + "@x.test";
         shopper(acme, acmeEmail2);
-        assertThat(resetLink(acme, acmeEmail2)).isEqualTo("https://acme.shopfi.test");
+        assertThat(resetLink(acme, acmeEmail2)).isEqualTo("https://acme.example.test");
     }
 
     // ---- rework round 1 ------------------------------------------------------------------------------------------
@@ -866,7 +866,7 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
     /** L2 (review probe p8): the platform's own CNAME target is a platform name. */
     @Test
     void l2_theConfiguredCnameTargetAndItsParentAreNotClaimable() throws Exception {
-        for (String d : List.of("stores.shopfi.app", "STORES.shopfi.app.", "x.stores.shopfi.app", "shopfi.app")) {
+        for (String d : List.of("stores.portalsite.app", "STORES.portalsite.app.", "x.stores.portalsite.app", "portalsite.app")) {
             MockHttpServletResponse r = claim(acme, acmeAdmin, d);
             assertThat(r.getStatus()).as(d).isEqualTo(400);
             assertThat(code(r)).as(d).isEqualTo("DOMAIN_PLATFORM");
@@ -913,15 +913,15 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
     /** L7 / R05 (review probe p10): base-domain matching needs a dot boundary; platform domains never resolve. */
     @Test
     void hostRule_dotBoundaryAndPlatformDomains_evenForDirectDbRows() throws Exception {
-        jdbc.update("UPDATE master.tenants SET custom_domain = 'evilshopfi.test', custom_domain_status = 'VERIFIED', "
+        jdbc.update("UPDATE master.tenants SET custom_domain = 'evilexample.test', custom_domain_status = 'VERIFIED', "
                 + "custom_domain_token = 'x' WHERE slug = 'acme'");
-        jdbc.update("UPDATE master.tenants SET custom_domain = 'api.shopfi.example', custom_domain_status = 'VERIFIED', "
+        jdbc.update("UPDATE master.tenants SET custom_domain = 'api.platform.example', custom_domain_status = 'VERIFIED', "
                 + "custom_domain_token = 'y' WHERE slug = 'bravo'");
         originPolicy.invalidateAll();
-        assertThat(resolvedSlug("https://evilshopfi.test")).as("not under shopfi.test: a separate domain").isEqualTo("acme");
-        assertThat(preflight("https://evilshopfi.test")).isEqualTo("https://evilshopfi.test");
-        assertThat(resolvedSlug("https://api.shopfi.example")).isEqualTo("UNKNOWN");
-        assertThat(preflight("https://api.shopfi.example")).isNull();
+        assertThat(resolvedSlug("https://evilexample.test")).as("not under example.test: a separate domain").isEqualTo("acme");
+        assertThat(preflight("https://evilexample.test")).isEqualTo("https://evilexample.test");
+        assertThat(resolvedSlug("https://api.platform.example")).isEqualTo("UNKNOWN");
+        assertThat(preflight("https://api.platform.example")).isNull();
     }
 
     /** L7 / R11 (review probe p11): claims and tenant-admin removals share one change budget; platform removal does not. */
@@ -1018,9 +1018,9 @@ class CustomDomainIntegrationTest extends AbstractTenantWebTest {
     @Test
     void v8_onLegacyData_normalisesClearsInvalidAndCaseClashes_andMarksTheRestPending() {
         String out = runV8("dom02_v8_a", java.util.Arrays.asList("Shop.Brand.COM", "shop.brand.com ", " Other.com. ",
-                "acme.shopfi.test", "bücher.de", "\tTab.com", "a", null, "SHOP.BRAND.COM.", ".lead.com", "two..dots.com"));
+                "acme.example.test", "bücher.de", "\tTab.com", "a", null, "SHOP.BRAND.COM.", ".lead.com", "two..dots.com"));
         assertThat(out).isEqualTo("1=shop.brand.com/PENDING/true 2=null/null/false 3=other.com/PENDING/true "
-                + "4=acme.shopfi.test/PENDING/true 5=null/null/false 6=null/null/false 7=a/PENDING/true 8=null/null/false "
+                + "4=acme.example.test/PENDING/true 5=null/null/false 6=null/null/false 7=a/PENDING/true 8=null/null/false "
                 + "9=null/null/false 10=null/null/false 11=null/null/false");
     }
 

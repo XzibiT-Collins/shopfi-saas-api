@@ -30,7 +30,7 @@ import static org.mockito.Mockito.when;
  */
 class ThemeValidatorHardeningTest {
 
-    private static final String LOGO = "https://res.cloudinary.com/shopfi-demo/image/upload/v1/shopfi/acme/branding/logo.png";
+    private static final String LOGO = "https://res.cloudinary.com/demo-cloud/image/upload/v1/stores/acme/branding/logo.png";
 
     ProductRepository products = mock(ProductRepository.class);
     CategoryRepository categories = mock(CategoryRepository.class);
@@ -38,7 +38,7 @@ class ThemeValidatorHardeningTest {
 
     @BeforeEach
     void setUp() {
-        validator = spy(new ThemeValidator(MAPPER, products, categories, "shopfi-demo"));
+        validator = spy(new ThemeValidator(MAPPER, products, categories, "demo-cloud", "stores"));
         when(products.findExistingIds(anyCollection())).thenAnswer(i -> ((java.util.Collection<Long>) i.getArgument(0)).stream().filter(id -> id <= 100).toList());
         when(categories.findExistingIds(anyCollection())).thenAnswer(i -> ((java.util.Collection<Long>) i.getArgument(0)).stream().filter(id -> id <= 100).toList());
     }

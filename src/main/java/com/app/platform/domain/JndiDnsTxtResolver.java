@@ -30,7 +30,7 @@ import java.util.stream.Collectors;
 @Component
 public class JndiDnsTxtResolver implements DnsTxtResolver {
 
-    /** LDH labels (plus '_' for labels such as {@code _shopfi-verification}), 1-63 chars, dot separated, max 253. */
+    /** LDH labels (plus '_' for labels such as {@code _domain-verification}), 1-63 chars, dot separated, max 253. */
     private static final java.util.regex.Pattern PLAIN_NAME = java.util.regex.Pattern.compile(
             "^(?=.{1,253}$)[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(?:\\.[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$");
 

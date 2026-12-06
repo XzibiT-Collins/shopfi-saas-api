@@ -23,8 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "tenant.platform-domains=shopfi.example",
+        "tenant.base-domain=example.test",
+        "tenant.platform-domains=platform.example",
         "platform.cors.allowed-origins=https://console.example.com",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0"
@@ -66,7 +66,7 @@ class EncodedPathRawSocketIntegrationTest extends AbstractPostgresIntegrationTes
         tenants.acme();
         for (String path : List.of("/api/v1/%70latform/auth/login", "/api/v1/plat%66orm/auth/login",
                 "/api/v1/platform/%6fnboarding/x", "/api/v1/%50LATFORM/auth/login", "/api/v1/platform/%6Fnboarding/signup")) {
-            for (String origin : List.of("https://acme.shopfi.test", "https://console.example.com", "https://shopfi.example")) {
+            for (String origin : List.of("https://acme.example.test", "https://console.example.com", "https://platform.example")) {
                 Raw r = send("POST", path, origin);
                 assertThat(r.status()).as("%s from %s", path, origin).isEqualTo(400);
                 assertThat(r.header("Access-Control-Allow-Origin")).as("ACAO %s %s", path, origin).isNull();
@@ -78,17 +78,17 @@ class EncodedPathRawSocketIntegrationTest extends AbstractPostgresIntegrationTes
     @Test
     void plainPathsStillWork_andTenantOriginStaysOutOfThePlatformZone() throws Exception {
         tenants.acme();
-        Raw tenantOnPlatform = send("POST", "/api/v1/platform/auth/login", "https://acme.shopfi.test");
+        Raw tenantOnPlatform = send("POST", "/api/v1/platform/auth/login", "https://acme.example.test");
         assertThat(tenantOnPlatform.status()).isEqualTo(403);
         assertThat(tenantOnPlatform.header("Access-Control-Allow-Origin")).isNull();
         Raw console = send("GET", "/api/v1/platform/auth/me", "https://console.example.com");
         assertThat(console.status()).isEqualTo(401);
         assertThat(console.header("Access-Control-Allow-Origin")).isEqualTo("https://console.example.com");
         assertThat(console.header("Access-Control-Allow-Credentials")).isEqualTo("true");
-        Raw tenantPath = send("GET", "/api/v1/category/all", "https://acme.shopfi.test");
+        Raw tenantPath = send("GET", "/api/v1/category/all", "https://acme.example.test");
         assertThat(tenantPath.status()).isEqualTo(200);
-        assertThat(tenantPath.header("Access-Control-Allow-Origin")).isEqualTo("https://acme.shopfi.test");
-        Raw encodedTenantPath = send("GET", "/api/v1/categor%79/all", "https://acme.shopfi.test");
+        assertThat(tenantPath.header("Access-Control-Allow-Origin")).isEqualTo("https://acme.example.test");
+        Raw encodedTenantPath = send("GET", "/api/v1/categor%79/all", "https://acme.example.test");
         assertThat(encodedTenantPath.status()).as("an encoded NON-platform path is not guarded").isEqualTo(200);
     }
 }

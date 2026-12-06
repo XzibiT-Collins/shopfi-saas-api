@@ -100,7 +100,7 @@ class BillingDocumentsDocContractTest extends AbstractDocumentIntegrationTest {
     void everyBill05ExampleOfTheDocument_isTheLiveResponse() throws Exception {
         setUpTenantAndKeys("billdocc");
         String owner = ownerEmail();
-        exec("UPDATE master.tenants SET display_name = 'Acme Perfumes', owner_email = 'owner@acme.example' WHERE id = ?", tenantId);
+        exec("UPDATE master.tenants SET display_name = 'Acme Widgets', owner_email = 'owner@acme.example' WHERE id = ?", tenantId);
         putSubscription("ACTIVE", "CURRENT", "FULL", "PAYSTACK");
         Cookie admin = adminCookie(tenants.ensureTenant("billdocc"));
         var t = tenants.ensureTenant("billdocc");

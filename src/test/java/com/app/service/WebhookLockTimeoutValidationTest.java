@@ -28,7 +28,7 @@ class WebhookLockTimeoutValidationTest {
     void anUnworkableDeadlineIsRefused(long deadline) {
         assertThatThrownBy(() -> WebhookLockTimeout.validate(8000, deadline))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("shopfi.webhook.settlement-deadline-ms")
+                .hasMessageContaining("app.webhook.settlement-deadline-ms")
                 .hasMessageContaining("more than 250 ms")
                 .hasMessageContaining("less than 30000 ms")
                 .hasMessageContaining(" is " + deadline + " ms");
@@ -45,24 +45,24 @@ class WebhookLockTimeoutValidationTest {
     void aLockTimeoutBelow1msIsRefused(long lockTimeout) {
         assertThatThrownBy(() -> WebhookLockTimeout.validate(lockTimeout, 20_000))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("shopfi.webhook.lock-timeout-ms");
+                .hasMessageContaining("app.webhook.lock-timeout-ms");
         assertThatCode(() -> WebhookLockTimeout.validate(1, 20_000)).doesNotThrowAnyException();
     }
 
     @Test
     void theApplicationFailsToStartWithTheMessage_onATooSmallDeadline() {
-        runner.withPropertyValues("shopfi.webhook.settlement-deadline-ms=250").run(ctx -> {
+        runner.withPropertyValues("app.webhook.settlement-deadline-ms=250").run(ctx -> {
             assertThat(ctx).hasFailed();
             assertThat(ctx.getStartupFailure()).rootCause()
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("shopfi.webhook.settlement-deadline-ms")
+                    .hasMessageContaining("app.webhook.settlement-deadline-ms")
                     .hasMessageContaining("is 250 ms");
         });
     }
 
     @Test
     void theApplicationFailsToStartWithTheMessage_onADeadlineAtPaystacksTimeout() {
-        runner.withPropertyValues("shopfi.webhook.settlement-deadline-ms=30000").run(ctx -> {
+        runner.withPropertyValues("app.webhook.settlement-deadline-ms=30000").run(ctx -> {
             assertThat(ctx).hasFailed();
             assertThat(ctx.getStartupFailure()).rootCause().hasMessageContaining("is 30000 ms");
         });
@@ -75,6 +75,6 @@ class WebhookLockTimeoutValidationTest {
             assertThat(ctx.getBean(WebhookLockTimeout.class).deadlineMillis()).isEqualTo(20_000L);
             assertThat(ctx.getBean(WebhookLockTimeout.class).timeoutMillis()).isEqualTo(8_000L);
         });
-        runner.withPropertyValues("shopfi.webhook.settlement-deadline-ms=5000").run(ctx -> assertThat(ctx).hasNotFailed());
+        runner.withPropertyValues("app.webhook.settlement-deadline-ms=5000").run(ctx -> assertThat(ctx).hasNotFailed());
     }
 }

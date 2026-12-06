@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class BrandingUploadServiceTest {
 
     FakeBrandingStorage storage = new FakeBrandingStorage("test");
-    BrandingUploadService service = new BrandingUploadService(storage);
+    BrandingUploadService service = new BrandingUploadService(storage, "stores");
 
     @BeforeEach
     void tenant() {
@@ -45,11 +45,11 @@ class BrandingUploadServiceTest {
         String bg = service.upload(BrandingUploadService.Kind.BACKGROUND, null, file(FakeBrandingStorage.jpeg(800, 600), "image/jpeg")).url();
         String hero = service.upload(BrandingUploadService.Kind.SECTION_IMAGE, "hero", file(FakeBrandingStorage.webpLossy(640, 480), "image/webp")).url();
         assertThat(storage.uploads).hasSize(3);
-        assertThat(storage.uploads.get(0)).matches("shopfi/acme/branding/logo-[0-9a-f]{16}");
-        assertThat(storage.uploads.get(1)).matches("shopfi/acme/branding/background-[0-9a-f]{16}");
-        assertThat(storage.uploads.get(2)).matches("shopfi/acme/branding/section-hero-[0-9a-f]{16}");
+        assertThat(storage.uploads.get(0)).matches("stores/acme/branding/logo-[0-9a-f]{16}");
+        assertThat(storage.uploads.get(1)).matches("stores/acme/branding/background-[0-9a-f]{16}");
+        assertThat(storage.uploads.get(2)).matches("stores/acme/branding/section-hero-[0-9a-f]{16}");
         assertThat(logo).startsWith("https://res.cloudinary.com/test/image/upload/");
-        assertThat(bg).contains("shopfi/acme/branding/background");
+        assertThat(bg).contains("stores/acme/branding/background");
         assertThat(hero).contains("section-hero");
     }
 
@@ -119,7 +119,7 @@ class BrandingUploadServiceTest {
     void filenameNeverInfluencesStoragePath() {
         service.upload(BrandingUploadService.Kind.LOGO, null,
                 new BrandingFile(FakeBrandingStorage.png(5, 5), "image/png", "../../bravo/branding/logo.svg"));
-        assertThat(storage.uploads).singleElement().asString().matches("shopfi/acme/branding/logo-[0-9a-f]{16}");
+        assertThat(storage.uploads).singleElement().asString().matches("stores/acme/branding/logo-[0-9a-f]{16}");
     }
 
     @Test

@@ -115,7 +115,7 @@ class OrderServiceImplTest {
 
         testProduct = Product.builder()
                 .id(1L)
-                .name("Perfume A")
+                .name("Widget A")
                 .price(new Money(new BigDecimal("100.00"), CurrencyCode.GHS))
                 .stockQuantity(10)
                 .isActive(true)
@@ -163,7 +163,7 @@ class OrderServiceImplTest {
         OrderItem orderItem = OrderItem.builder()
                 .id(1L)
                 .productId(1L)
-                .productName("Perfume A")
+                .productName("Widget A")
                 .quantity(2)
                 .unitPrice(new Money(new BigDecimal("100.00"), CurrencyCode.GHS))
                 .totalPrice(new Money(new BigDecimal("200.00"), CurrencyCode.GHS))
@@ -233,7 +233,7 @@ class OrderServiceImplTest {
         testProduct.setStockQuantity(1); // cart wants 2
 
         BadRequestException e = assertThrows(BadRequestException.class, () -> orderService.checkout(null, null, null));
-        assertEquals("Insufficient stock for: Perfume A", e.getMessage());
+        assertEquals("Insufficient stock for: Widget A", e.getMessage());
         verify(gatewayAPIService, never()).initiatePaystackTransaction(any());
         verify(inventoryManagementService, never()).reserveOrderInventory(anyString(), anyList());
     }

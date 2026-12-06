@@ -84,7 +84,7 @@ public class PaymentApplyService {
         }
         if (!BillingReferences.matchesEnvironment(reference, env)) {
             audit.write(actor, null, null, "PAYMENT_FLAGGED", reference, "ENVIRONMENT_MISMATCH", null, null);
-            meters.counter("shopfi.billing.payment.flagged", "reason", "ENVIRONMENT_MISMATCH").increment();
+            meters.counter("app.billing.payment.flagged", "reason", "ENVIRONMENT_MISMATCH").increment();
             return Outcome.VERIFY_MISMATCH;
         }
         Optional<Payment> peek = payments.find(env, reference);
@@ -104,7 +104,7 @@ public class PaymentApplyService {
                 after.put("flagReason", mismatch);
                 audit.write(actor, p.tenantId(), p.tenantSlug(), "PAYMENT_FLAGGED", reference, mismatch, null, after);
             }
-            meters.counter("shopfi.billing.payment.flagged", "reason", mismatch).increment();
+            meters.counter("app.billing.payment.flagged", "reason", mismatch).increment();
             return Outcome.VERIFY_MISMATCH;
         }
         Instant now = clock.now();
@@ -248,7 +248,7 @@ public class PaymentApplyService {
     /** The money was taken but nothing may change: flag (once), audit with the REAL reason, meter, and a finding for refund review. */
     private void flagSettled(Payment p, String why, BillingActor actor) {
         int changed = payments.flag(p.id(), why);
-        meters.counter("shopfi.billing.payment.flagged", "reason", why).increment();
+        meters.counter("app.billing.payment.flagged", "reason", why).increment();
         if (changed == 0) {
             return; // already flagged (with its own reason): the audit must not claim another one
         }

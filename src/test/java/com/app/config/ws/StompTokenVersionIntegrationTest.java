@@ -32,8 +32,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** API-RD-08: STOMP CONNECT refuses a token minted before a password change (token_version bump) and accepts a current one. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "tenant.platform-domains=shopfi.example",
+        "tenant.base-domain=example.test",
+        "tenant.platform-domains=platform.example",
         "platform.cors.allowed-origins=https://console.example.com",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0"
@@ -48,7 +48,7 @@ class StompTokenVersionIntegrationTest extends AbstractPostgresIntegrationTest {
     StompSession connect(String bearer) throws Exception {
         var client = new WebSocketStompClient(new SockJsClient(List.of(new WebSocketTransport(new StandardWebSocketClient()))));
         WebSocketHttpHeaders h = new WebSocketHttpHeaders();
-        h.setOrigin("http://acme.shopfi.test");
+        h.setOrigin("http://acme.example.test");
         StompHeaders c = new StompHeaders();
         c.add("Authorization", "Bearer " + bearer);
         return client.connectAsync("http://127.0.0.1:" + port + "/ws", h, c, new StompSessionHandlerAdapter() { }).get(15, TimeUnit.SECONDS);

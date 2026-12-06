@@ -200,7 +200,7 @@ class BookkeepingServiceTest {
         // Arrange
         Product product = Product.builder()
                 .id(1L)
-                .name("Perfume X")
+                .name("Widget X")
                 .costPrice(new Money(new BigDecimal("50.00"), CurrencyCode.GHS))
                 .build();
         User user = User.builder().fullName("Admin").build();
@@ -224,7 +224,7 @@ class BookkeepingServiceTest {
     @DisplayName("Record Inventory Decrease - Success")
     void recordInventoryAdjustment_Success() {
         // Arrange
-        Product product = Product.builder().id(1L).name("Perfume X").build();
+        Product product = Product.builder().id(1L).name("Widget X").build();
         User user = User.builder().fullName("Admin").build();
         BigDecimal initialBalance = inventoryAccount.getBalance();
         
@@ -246,7 +246,7 @@ class BookkeepingServiceTest {
     @Test
     @DisplayName("Record Inventory Increase - Success")
     void recordInventoryAdjustmentIn_Success() {
-        Product product = Product.builder().id(1L).name("Perfume X").build();
+        Product product = Product.builder().id(1L).name("Widget X").build();
         User user = User.builder().fullName("Admin").build();
         BigDecimal initialBalance = inventoryAccount.getBalance();
 

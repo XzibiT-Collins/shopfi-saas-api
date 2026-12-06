@@ -12,7 +12,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * BILL-06 (BILL-04 L5): the Prometheus alert on {@code shopfi.billing.grace.expiry-forced} exists, watches the metric the billing round
+ * BILL-06 (BILL-04 L5): the Prometheus alert on {@code app.billing.grace.expiry-forced} exists, watches the metric the billing round
  * emits (the exact name, dots as underscores plus {@code _total}) and fires on ANY increase; the release metric has its own rule; the source
  * still names both metrics (a rename of the metric in code fails here until the rule follows).
  */
@@ -28,32 +28,32 @@ class BillingConsoleAlertRulesTest {
     @Test
     void theForcedGraceExpiryAlertWatchesTheMetricTheRoundEmits() throws IOException {
         Map<String, Object> r = rule("BillingGraceExpiryForced");
-        assertThat((String) r.get("expr")).contains("shopfi_billing_grace_expiry_forced_total").contains("> 0");
+        assertThat((String) r.get("expr")).contains("app_billing_grace_expiry_forced_total").contains("> 0");
         assertThat(((Map<?, ?>) r.get("labels")).get("severity")).isEqualTo("critical");
         assertThat(String.valueOf(((Map<?, ?>) r.get("annotations")).get("description"))).contains("release");
         assertThat(Files.readString(Path.of("src/main/java/com/app/platform/billing/job/RenewalService.java")))
-                .contains("\"shopfi.billing.grace.expiry-forced\"");
+                .contains("\"app.billing.grace.expiry-forced\"");
     }
 
     @Test
     void theReleaseHasItsOwnAlert() throws IOException {
         Map<String, Object> r = rule("BillingPaymentReleased");
-        assertThat((String) r.get("expr")).contains("shopfi_billing_payment_released_total");
+        assertThat((String) r.get("expr")).contains("app_billing_payment_released_total");
         assertThat(Files.readString(Path.of("src/main/java/com/app/platform/billing/console/PaymentReleaseService.java")))
-                .contains("\"shopfi.billing.payment.released\"");
+                .contains("\"app.billing.payment.released\"");
     }
 
     @Test
     void unresolvedAndStalePendingRefundsHaveAlerts_onTheMetricsTheCodeEmits() throws IOException {
         Map<String, Object> unresolved = rule("BillingRefundUnresolved");
-        assertThat((String) unresolved.get("expr")).contains("shopfi_billing_refund_unresolved_total").contains("> 0");
+        assertThat((String) unresolved.get("expr")).contains("app_billing_refund_unresolved_total").contains("> 0");
         Map<String, Object> stale = rule("BillingRefundPendingStale");
-        assertThat((String) stale.get("expr")).contains("shopfi_billing_refund_pending_stale").contains("> 0");
+        assertThat((String) stale.get("expr")).contains("app_billing_refund_pending_stale").contains("> 0");
         assertThat(((Map<?, ?>) stale.get("labels")).get("severity")).isEqualTo("critical");
         assertThat(Files.readString(Path.of("src/main/java/com/app/platform/billing/console/PlatformRefundService.java")))
-                .contains("\"shopfi.billing.refund.unresolved\"");
+                .contains("\"app.billing.refund.unresolved\"");
         assertThat(Files.readString(Path.of("src/main/java/com/app/platform/billing/recon/ReconciliationService.java")))
-                .contains("\"shopfi.billing.refund.pending.stale\"");
+                .contains("\"app.billing.refund.pending.stale\"");
     }
 
     @Test

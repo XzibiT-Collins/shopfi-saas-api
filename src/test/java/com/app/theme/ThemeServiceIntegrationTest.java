@@ -433,9 +433,9 @@ class ThemeServiceIntegrationTest extends AbstractPostgresIntegrationTest {
         doc.with("assets").putObject("logo").put("alt", "Theme A");
         ThemeUploads up = new ThemeUploads(new BrandingFile(FakeBrandingStorage.png(64, 64), "image/png", "whatever.exe"), null, Map.of());
         ThemeSnapshot saved = as(a, () -> themes.updateTheme(doc, null, up, "admin"));
-        assertThat(storage.uploads).singleElement().asString().matches("shopfi/themea/branding/logo-[0-9a-f]{16}");
-        assertThat(saved.theme().at("/assets/logo/url").asText()).matches("https://res\\.cloudinary\\.com/test/image/upload/v1/shopfi/themea/branding/logo-[0-9a-f]{16}\\.png");
-        assertThat(get(a).theme().at("/assets/logo/url").asText()).contains("/shopfi/themea/branding/");
+        assertThat(storage.uploads).singleElement().asString().matches("stores/themea/branding/logo-[0-9a-f]{16}");
+        assertThat(saved.theme().at("/assets/logo/url").asText()).matches("https://res\\.cloudinary\\.com/test/image/upload/v1/stores/themea/branding/logo-[0-9a-f]{16}\\.png");
+        assertThat(get(a).theme().at("/assets/logo/url").asText()).contains("/stores/themea/branding/");
         // B never sees it
         assertThat(get(b).theme().at("/assets/logo").isNull()).isTrue();
     }
@@ -458,7 +458,7 @@ class ThemeServiceIntegrationTest extends AbstractPostgresIntegrationTest {
     void foreignTenantAssetUrlCannotBeAttached() {
         ObjectNode doc = defaults();
         doc.with("assets").putObject("logo").put("alt", "x")
-                .put("url", "https://res.cloudinary.com/test/image/upload/v1/shopfi/themeb/branding/logo.png");
+                .put("url", "https://res.cloudinary.com/test/image/upload/v1/stores/themeb/branding/logo.png");
         assertThatThrownBy(() -> put(a, doc, null)).isInstanceOfSatisfying(ThemeValidationException.class, e ->
                 assertThat(e.getErrors()).anyMatch(x -> x.code().equals("ASSET_URL_NOT_OWNED") && x.path().equals("assets.logo.url")));
     }
@@ -484,7 +484,7 @@ class ThemeServiceIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     private String logoKey(String url) {
-        return url.substring(url.indexOf("shopfi/")).replaceAll("\\.png$", "");
+        return url.substring(url.indexOf("stores/")).replaceAll("\\.png$", "");
     }
 
     /**

@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <ul>
  *   <li>DB connection: see {@link PostgresTestDatabase} (env vars + defaults). Skipped with a reason when
- *       unreachable, unless {@code SHOPFI_TEST_DB_REQUIRED=true}.</li>
+ *       unreachable, unless {@code APP_TEST_DB_REQUIRED=true}.</li>
  *   <li>Before the first context boot all app schemas are dropped (so boot really starts from an empty DB),
  *       and a JVM shutdown hook drops them again afterwards.</li>
  *   <li>Redis is mocked (no server needed); caching uses {@link TenantAwareCacheManager} over an in-memory
@@ -64,7 +64,7 @@ public abstract class AbstractPostgresIntegrationTest {
                 } catch (RuntimeException ignored) {
                     // best effort
                 }
-            }, "shopfi-test-schema-cleanup"));
+            }, "app-test-schema-cleanup"));
         }
     }
 

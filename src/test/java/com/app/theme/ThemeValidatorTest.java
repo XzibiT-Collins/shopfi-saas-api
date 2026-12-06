@@ -29,7 +29,7 @@ class ThemeValidatorTest {
 
     @BeforeEach
     void setUp() {
-        validator = new ThemeValidator(MAPPER, products, categories, "shopfi-demo");
+        validator = new ThemeValidator(MAPPER, products, categories, "demo-cloud", "stores");
         // acme-full references products 12,15,... and categories 1,2,...: treat 1..100 as existing by default
         when(products.findExistingIds(anyCollection())).thenAnswer(i -> existing(i.getArgument(0)));
         when(categories.findExistingIds(anyCollection())).thenAnswer(i -> existing(i.getArgument(0)));
@@ -317,8 +317,8 @@ class ThemeValidatorTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"https://evil.example/a.png", "http://res.cloudinary.com/x/image/upload/a.png",
-            "data:image/svg+xml;base64,PHN2Zz4=", "javascript:alert(1)", "https://res.cloudinary.com/shopfi-demo/image/upload/x.svg\"onerror=\"x",
-            "https://res.cloudinary.com.evil.com/shopfi-demo/image/upload/a.png"})
+            "data:image/svg+xml;base64,PHN2Zz4=", "javascript:alert(1)", "https://res.cloudinary.com/demo-cloud/image/upload/x.svg\"onerror=\"x",
+            "https://res.cloudinary.com.evil.com/demo-cloud/image/upload/a.png"})
     void imageUrlsMustBeCloudinary(String url) {
         assertThat(run(mutated(x -> ((ObjectNode) x.get("assets").get("logo")).put("url", url))))
                 .anySatisfy(e -> assertThat(e.path()).isEqualTo("assets.logo.url"));
@@ -472,13 +472,13 @@ class ThemeValidatorTest {
     @Test
     void foreignCloudinaryUrlsAreNotOwned() {
         ObjectNode other = mutated(x -> ((ObjectNode) x.get("assets").get("logo"))
-                .put("url", "https://res.cloudinary.com/shopfi-demo/image/upload/v1/shopfi/bravo/branding/logo.png"));
+                .put("url", "https://res.cloudinary.com/demo-cloud/image/upload/v1/stores/bravo/branding/logo.png"));
         assertHas(run(other), "assets.logo.url", "ASSET_URL_NOT_OWNED");
         ObjectNode otherCloud = mutated(x -> ((ObjectNode) x.get("assets").get("logo"))
-                .put("url", "https://res.cloudinary.com/someone-else/image/upload/v1/shopfi/acme/branding/logo.png"));
+                .put("url", "https://res.cloudinary.com/someone-else/image/upload/v1/stores/acme/branding/logo.png"));
         assertHas(run(otherCloud), "assets.logo.url", "ASSET_URL_NOT_OWNED");
         ObjectNode outside = mutated(x -> ((ObjectNode) x.get("assets").get("logo"))
-                .put("url", "https://res.cloudinary.com/shopfi-demo/image/upload/v1/images/random.png"));
+                .put("url", "https://res.cloudinary.com/demo-cloud/image/upload/v1/images/random.png"));
         assertThat(run(outside)).anySatisfy(e -> {
             assertThat(e.path()).isEqualTo("assets.logo.url");
             assertThat(e.code()).isIn("URL_NOT_ALLOWED", "ASSET_URL_NOT_OWNED"); // the tightened schema pattern fires first
@@ -486,19 +486,19 @@ class ThemeValidatorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"v1/shopfi/acme/branding/../../bravo/branding/logo.png", "v1/shopfi/acme/branding/sub/logo.png",
-            "v1/shopfi/acme/branding/%2e%2e/logo.png", "v1/shopfi/acmeX/branding/logo.png", "v1/evil/shopfi/acme/branding/logo.png",
-            "shopfi/acme/branding/", "shopfi/acme/branding"})
+    @ValueSource(strings = {"v1/stores/acme/branding/../../bravo/branding/logo.png", "v1/stores/acme/branding/sub/logo.png",
+            "v1/stores/acme/branding/%2e%2e/logo.png", "v1/stores/acmeX/branding/logo.png", "v1/evil/stores/acme/branding/logo.png",
+            "stores/acme/branding/", "stores/acme/branding"})
     void traversalAndLookalikeFoldersAreNotOwned(String tail) {
-        assertThat(validator.ownedByTenant("https://res.cloudinary.com/shopfi-demo/image/upload/" + tail, "acme")).isFalse();
+        assertThat(validator.ownedByTenant("https://res.cloudinary.com/demo-cloud/image/upload/" + tail, "acme")).isFalse();
     }
 
-    private static final String UP = "https://res.cloudinary.com/shopfi-demo/image/upload/";
+    private static final String UP = "https://res.cloudinary.com/demo-cloud/image/upload/";
 
     @ParameterizedTest
-    @ValueSource(strings = {"v12/shopfi/acme/branding/logo.png", "shopfi/acme/branding/logo.png", "v1/shopfi/acme/branding/background.jpg",
-            "v1/shopfi/acme/branding/background.jpeg", "v1/shopfi/acme/branding/section-hero.webp", "v1/shopfi/acme/branding/section-promo-2.png",
-            "v1731500000/shopfi/acme/branding/logo-0123456789abcdef.png", "v1/shopfi/acme/branding/section-hero-0123456789abcdef.jpg"})
+    @ValueSource(strings = {"v12/stores/acme/branding/logo.png", "stores/acme/branding/logo.png", "v1/stores/acme/branding/background.jpg",
+            "v1/stores/acme/branding/background.jpeg", "v1/stores/acme/branding/section-hero.webp", "v1/stores/acme/branding/section-promo-2.png",
+            "v1731500000/stores/acme/branding/logo-0123456789abcdef.png", "v1/stores/acme/branding/section-hero-0123456789abcdef.jpg"})
     void exactBrandingUrlsAreOwned(String tail) {
         assertThat(validator.ownedByTenant(UP + tail, "acme")).as(tail).isTrue();
         assertThat(validator.ownedByTenant(UP + tail, "bravo")).as(tail + " for another tenant").isFalse();
@@ -506,40 +506,40 @@ class ThemeValidatorTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "l_fetch:aHR0cHM6Ly9ldmlsLmNvbS94LnBuZw/shopfi/acme/branding/logo.png",
-            "l_text:Arial_200:BUY_NOW/shopfi/acme/branding/logo.png", "fl_attachment/shopfi/acme/branding/logo.png",
-            "f_auto,q_auto/v12/shopfi/acme/branding/logo.png", "w_100/shopfi/acme/branding/logo.png", "h_10/v1/shopfi/acme/branding/logo.png",
-            "x_5/shopfi/acme/branding/logo.png", "y_5/shopfi/acme/branding/logo.png", "e_blur:100/shopfi/acme/branding/logo.png",
-            "l_fetch:aaa/v1/shopfi/acme/branding/logo.png", "v1/v2/shopfi/acme/branding/logo.png", "v1/fl_attachment/shopfi/acme/branding/logo.png",
-            "v1/shopfi/acme/branding/logo.svg", "v1/shopfi/acme/branding/logo", "v1/shopfi/acme/branding/logo.gif",
-            "v1/shopfi/acme/branding/logo.png.exe", "v1/shopfi/acme/branding/Logo.png", "v1/shopfi/acme/branding/avatar.png",
-            "v1/shopfi/acme/branding/.png", "v1/shopfi/acme/branding/logo-xyz.png", "v1/shopfi/acme/branding/section-.png",
-            "v1/shopfi/acme/branding/logo.png?x=1", "v1/shopfi/acme/branding/logo.png#a", "v1/shopfi/acme/branding/logo.png\n",
-            "v/shopfi/acme/branding/logo.png", "va1/shopfi/acme/branding/logo.png", "v1234567890123/shopfi/acme/branding/logo.png"})
+            "l_fetch:aHR0cHM6Ly9ldmlsLmNvbS94LnBuZw/stores/acme/branding/logo.png",
+            "l_text:Arial_200:BUY_NOW/stores/acme/branding/logo.png", "fl_attachment/stores/acme/branding/logo.png",
+            "f_auto,q_auto/v12/stores/acme/branding/logo.png", "w_100/stores/acme/branding/logo.png", "h_10/v1/stores/acme/branding/logo.png",
+            "x_5/stores/acme/branding/logo.png", "y_5/stores/acme/branding/logo.png", "e_blur:100/stores/acme/branding/logo.png",
+            "l_fetch:aaa/v1/stores/acme/branding/logo.png", "v1/v2/stores/acme/branding/logo.png", "v1/fl_attachment/stores/acme/branding/logo.png",
+            "v1/stores/acme/branding/logo.svg", "v1/stores/acme/branding/logo", "v1/stores/acme/branding/logo.gif",
+            "v1/stores/acme/branding/logo.png.exe", "v1/stores/acme/branding/Logo.png", "v1/stores/acme/branding/avatar.png",
+            "v1/stores/acme/branding/.png", "v1/stores/acme/branding/logo-xyz.png", "v1/stores/acme/branding/section-.png",
+            "v1/stores/acme/branding/logo.png?x=1", "v1/stores/acme/branding/logo.png#a", "v1/stores/acme/branding/logo.png\n",
+            "v/stores/acme/branding/logo.png", "va1/stores/acme/branding/logo.png", "v1234567890123/stores/acme/branding/logo.png"})
     void transformationsSvgAndOddFileNamesAreNotOwned(String tail) {
         assertThat(validator.ownedByTenant(UP + tail, "acme")).as(tail).isFalse();
     }
 
     @Test
     void ownershipRejectsNullTenantAndBadSlugs() {
-        assertThat(validator.ownedByTenant(UP + "shopfi/acme/branding/logo.png", null)).isFalse();
-        assertThat(validator.ownedByTenant(UP + "shopfi/acme/branding/logo.png", "AC ME")).isFalse();
+        assertThat(validator.ownedByTenant(UP + "stores/acme/branding/logo.png", null)).isFalse();
+        assertThat(validator.ownedByTenant(UP + "stores/acme/branding/logo.png", "AC ME")).isFalse();
     }
 
     @Test
     void schemaPatternRejectsTransformationUrlsToo() {
-        for (String tail : new String[]{"l_fetch:aHR0/shopfi/acme/branding/logo.png", "f_auto/v1/shopfi/acme/branding/logo.png",
-                "v1/shopfi/acme/branding/logo.svg", "v1/images/random.png", "v1/shopfi/acme/branding/logo.png?x=1"}) {
+        for (String tail : new String[]{"l_fetch:aHR0/stores/acme/branding/logo.png", "f_auto/v1/stores/acme/branding/logo.png",
+                "v1/stores/acme/branding/logo.svg", "v1/images/random.png", "v1/stores/acme/branding/logo.png?x=1"}) {
             ObjectNode d = mutated(x -> ((ObjectNode) x.get("assets").get("logo")).put("url", UP + tail));
             assertThat(validator.validateStructure(d)).as(tail).anySatisfy(e -> assertThat(e.path()).isEqualTo("assets.logo.url"));
         }
-        ObjectNode ok = mutated(x -> ((ObjectNode) x.get("assets").get("logo")).put("url", UP + "v1/shopfi/acme/branding/logo-0123456789abcdef.png"));
+        ObjectNode ok = mutated(x -> ((ObjectNode) x.get("assets").get("logo")).put("url", UP + "v1/stores/acme/branding/logo-0123456789abcdef.png"));
         assertThat(validator.validateStructure(ok)).isEmpty();
     }
 
     @Test
     void storedUrlsAreAlwaysAcceptedEvenIfNotOwned() {
-        String legacy = "https://res.cloudinary.com/shopfi-demo/image/upload/v1/shopfi/bravo/branding/logo.png"; // schema-valid, other tenant
+        String legacy = "https://res.cloudinary.com/demo-cloud/image/upload/v1/stores/bravo/branding/logo.png"; // schema-valid, other tenant
         ObjectNode d = mutated(x -> ((ObjectNode) x.get("assets").get("logo")).put("url", legacy));
         assertThat(validator.validate(d, "acme", Set.of(legacy))).isEmpty();
         assertHas(validator.validate(d, "acme", Set.of()), "assets.logo.url", "ASSET_URL_NOT_OWNED");

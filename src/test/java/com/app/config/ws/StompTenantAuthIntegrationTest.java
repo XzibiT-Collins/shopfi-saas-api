@@ -77,8 +77,8 @@ import static org.awaitility.Awaitility.await;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "tenant.platform-domains=shopfi.example",
+        "tenant.base-domain=example.test",
+        "tenant.platform-domains=platform.example",
         "platform.cors.allowed-origins=https://console.example.com",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0"
@@ -203,7 +203,7 @@ class StompTenantAuthIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     private static String origin(TestTenant tenant) {
-        return "http://" + tenant.slug() + ".shopfi.test";
+        return "http://" + tenant.slug() + ".example.test";
     }
 
     /** Hands the raw frame body to the test, whatever its content type. */
@@ -337,7 +337,7 @@ class StompTenantAuthIntegrationTest extends AbstractPostgresIntegrationTest {
         String acmeToken = token(acme, SHARED_STAFF);
         // no Origin, no Referer (the dev header is a non-prod HTTP convenience only; a browser cannot send it here)
         assertConnectRefused(connect(null, acmeToken, null), null);
-        assertConnectRefused(connect("http://nobody.shopfi.test", acmeToken, null), null);
+        assertConnectRefused(connect("http://nobody.example.test", acmeToken, null), null);
 
         TestTenant parked = tenants.ensureTenant("wsparked");
         String parkedToken = token(parked, parked.adminEmail());

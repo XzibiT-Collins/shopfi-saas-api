@@ -35,8 +35,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.datasource.hikari.maximum-pool-size=3",
         "spring.datasource.hikari.minimum-idle=1",
         "spring.servlet.multipart.max-file-size=20MB", // as in application-dev/prod; Boot's 1 MB default would abort earlier
-        "tenant.base-domain=shopfi.test",
-        "cors.allowed-origins=https://thmsrv.shopfi.test"
+        "tenant.base-domain=example.test",
+        "cors.allowed-origins=https://thmsrv.example.test"
 })
 class StoreThemeServerLimitsTest extends AbstractPostgresIntegrationTest {
 
@@ -49,7 +49,7 @@ class StoreThemeServerLimitsTest extends AbstractPostgresIntegrationTest {
         }
     }
 
-    static final String ORIGIN = "https://thmsrv.shopfi.test";
+    static final String ORIGIN = "https://thmsrv.example.test";
 
     @LocalServerPort int port;
     @Autowired TestTenants tenants;

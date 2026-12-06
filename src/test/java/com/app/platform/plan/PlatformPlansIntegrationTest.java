@@ -87,7 +87,7 @@ class PlatformPlansIntegrationTest extends AbstractPlansIntegrationTest {
         MockHttpServletResponse form = call(post(PLANS).cookie(adminCookie).header("Origin", CONSOLE)
                 .contentType("application/x-www-form-urlencoded").content("code=EVIL&name=x"));
         assertThat(form.getStatus()).isEqualTo(415);
-        for (String origin : List.of("https://evil.example", "https://acme.shopfi.test")) {
+        for (String origin : List.of("https://evil.example", "https://acme.example.test")) {
             MockHttpServletResponse r = call(put(PLANS + "/2").cookie(adminCookie).header("Origin", origin)
                     .contentType("application/json").content(body));
             assertThat(r.getStatus()).as(origin).isEqualTo(403);

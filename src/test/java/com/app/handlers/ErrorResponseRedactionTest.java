@@ -51,7 +51,7 @@ class ErrorResponseRedactionTest {
 
     static final String EMAIL = "leak@x.test";
     static final String PII = "ERROR: duplicate key value violates unique constraint \"uc_users_email\"\n"
-            + "  Detail: Key (email)=(" + EMAIL + ") already exists. jdbc:postgresql://db.internal:5432/shopfi?password=hunter2";
+            + "  Detail: Key (email)=(" + EMAIL + ") already exists. jdbc:postgresql://db.internal:5432/appdb?password=hunter2";
 
     private final ObjectMapper json = new ObjectMapper();
     private MockMvc mvc;

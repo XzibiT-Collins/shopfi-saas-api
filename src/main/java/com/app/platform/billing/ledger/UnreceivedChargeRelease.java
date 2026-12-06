@@ -88,7 +88,7 @@ public class UnreceivedChargeRelease {
         audit.write(BillingActor.SYSTEM, p.tenantId(), p.tenantSlug(), "PAYMENT_FAILED", p.reference(), "NOT_RECEIVED",
                 Map.of("status", p.status()), Map.of("status", "FAILED"));
         failures.onChargeFailed(p, BillingActor.SYSTEM, now);
-        meters.counter("shopfi.billing.charge.released", "purpose", p.purpose()).increment();
+        meters.counter("app.billing.charge.released", "purpose", p.purpose()).increment();
         return true;
     }
 }

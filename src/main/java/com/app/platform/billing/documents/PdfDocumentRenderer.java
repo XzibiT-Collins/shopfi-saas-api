@@ -61,6 +61,12 @@ public class PdfDocumentRenderer {
 
     static final long BUSY_WAIT_MILLIS = 3000;
     final Semaphore permits = new Semaphore(MAX_CONCURRENT);
+    private final String producer;
+
+    /** BRAND-01: the PDF producer is "{@code <APP_NAME> billing}", never a hard-coded product name. */
+    public PdfDocumentRenderer(com.app.config.brand.BrandProperties brand) {
+        this.producer = brand.name() + " billing";
+    }
 
     private static byte[] font(String path) {
         try (InputStream in = PdfDocumentRenderer.class.getResourceAsStream(path)) {
@@ -222,10 +228,10 @@ public class PdfDocumentRenderer {
         return BigDecimal.valueOf(bps).movePointLeft(2).stripTrailingZeros().toPlainString();
     }
 
-    private static void metadata(PDDocument doc, DocumentView d) {
+    private void metadata(PDDocument doc, DocumentView d) {
         PDDocumentInformation info = doc.getDocumentInformation();
         info.setTitle(title(d) + " " + printable(d.number()));
-        info.setProducer("Shopfi billing");
+        info.setProducer(producer);
         GregorianCalendar cal = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
         cal.setTimeInMillis(d.issuedAt().toEpochMilli());
         info.setCreationDate(cal);

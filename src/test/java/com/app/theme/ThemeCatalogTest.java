@@ -27,7 +27,7 @@ class ThemeCatalogTest {
     static final String[][] PAIRS = {{"text", "background"}, {"text", "surface"}, {"mutedText", "background"},
             {"mutedText", "surface"}, {"onPrimary", "primary"}, {"onAccent", "accent"}};
 
-    final ThemeValidator validator = new ThemeValidator(MAPPER, mock(ProductRepository.class), mock(CategoryRepository.class), "test");
+    final ThemeValidator validator = new ThemeValidator(MAPPER, mock(ProductRepository.class), mock(CategoryRepository.class), "test", "stores");
     final ThemeCatalog catalog = new ThemeCatalog(MAPPER);
 
     static JsonNode file() throws IOException {

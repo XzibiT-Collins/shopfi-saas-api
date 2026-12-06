@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** billing.md 10.4 / AC4: the layout, golden text, determinism and the absence of every active PDF feature. */
 class PdfDocumentRendererTest {
 
-    private final PdfDocumentRenderer renderer = new PdfDocumentRenderer();
+    private final PdfDocumentRenderer renderer = new PdfDocumentRenderer(new com.app.config.brand.BrandProperties("Brandtest"));
     private static final Instant ISSUED = Instant.parse("2026-12-11T09:30:07Z");
 
     static Map<String, String> fullBusiness() {
@@ -73,20 +73,20 @@ class PdfDocumentRendererTest {
 
     @Test
     void anInvoice_showsItsTitleNumberDatePeriodReferenceTotalAndStatus() throws Exception {
-        byte[] pdf = renderer.render(doc("INVOICE", "SUB-2026-000001", Map.of(), Map.of("shopName", "Acme Perfumes", "ownerEmail", "owner@acme.example"),
+        byte[] pdf = renderer.render(doc("INVOICE", "SUB-2026-000001", Map.of(), Map.of("shopName", "Acme Widgets", "ownerEmail", "owner@acme.example"),
                 plain(39900), "Growth plan, monthly, 11 Dec 2026 to 11 Jan 2027"));
         String t = flat(pdf);
         assertThat(t).contains("INVOICE").contains("No. SUB-2026-000001").contains("Date: 11 Dec 2026").contains("Status: PAID")
                 .contains("Period: 11 Dec 2026 to 11 Jan 2027").contains("Payment reference: sub-l-12-tc-0-1")
                 .contains("Growth plan, monthly, 11 Dec 2026 to 11 Jan 2027").contains("GHS 399.00").contains("Total")
-                .contains("Acme Perfumes").contains("owner@acme.example").contains("Plan: Growth (monthly)");
+                .contains("Acme Widgets").contains("owner@acme.example").contains("Plan: Growth (monthly)");
         assertThat(t).doesNotContain("RECEIPT").doesNotContain("CREDIT NOTE");
         assertThat(new String(pdf, 0, 8, java.nio.charset.StandardCharsets.ISO_8859_1)).startsWith("%PDF-");
     }
 
     @Test
     void aReceiptIsVisiblyDifferent_itsTitleSaysReceipt_andItShowsPAID() throws Exception {
-        String t = flat(renderer.render(doc("RECEIPT", "REC-2026-000001", Map.of(), Map.of("shopName", "Acme Perfumes", "ownerEmail", "owner@acme.example"),
+        String t = flat(renderer.render(doc("RECEIPT", "REC-2026-000001", Map.of(), Map.of("shopName", "Acme Widgets", "ownerEmail", "owner@acme.example"),
                 plain(39900), "Growth plan")));
         assertThat(t).contains("RECEIPT").contains("No. REC-2026-000001").contains("PAID. Payment of GHS 399.00 received").contains("Total paid");
         assertThat(t).doesNotContain("INVOICE").doesNotContain("CREDIT NOTE");
@@ -158,7 +158,7 @@ class PdfDocumentRendererTest {
         DocumentView d = doc("INVOICE", "SUB-2026-000001", fullBusiness(), member(), new Amounts(34696, 5204, 39900, 1500, true, "VAT"), "Growth plan");
         byte[] a = renderer.render(d);
         Thread.sleep(1100);
-        byte[] b = new PdfDocumentRenderer().render(d);
+        byte[] b = new PdfDocumentRenderer(new com.app.config.brand.BrandProperties("Brandtest")).render(d);
         assertThat(b).isEqualTo(a);
         // a different document is different bytes
         assertThat(renderer.render(doc("RECEIPT", "REC-2026-000001", fullBusiness(), member(), plain(39900), "Growth plan"))).isNotEqualTo(a);
@@ -172,7 +172,7 @@ class PdfDocumentRendererTest {
             assertThat(info.getCreationDate().toInstant()).isEqualTo(ISSUED);
             assertThat(info.getModificationDate().toInstant()).isEqualTo(ISSUED);
             assertThat(info.getTitle()).isEqualTo("INVOICE SUB-2026-000001");
-            assertThat(info.getProducer()).isEqualTo("Shopfi billing");
+            assertThat(info.getProducer()).isEqualTo("Brandtest billing");
             assertThat(info.getAuthor()).isNull();
             assertThat(info.getKeywords()).isNull();
             assertThat(info.getSubject()).isNull();

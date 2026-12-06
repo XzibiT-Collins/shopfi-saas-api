@@ -128,4 +128,34 @@ class BillingSecretCipherTest {
                     assertThat(e.getCause()).isNull();
                 });
     }
+
+    /**
+     * BRAND-01: the key-derivation label is {@code <billing.encryption.kdf-label-prefix><version>}, configurable so a deployment
+     * keeps decrypting what it stored under its old label; another prefix derives another key.
+     */
+    @Test
+    void theKdfLabelPrefixIsConfigurable_andAStoredCiphertextNeedsItsOwnPrefix() throws Exception {
+        String key = "billing-key-for-unit-tests-0123456789ab";
+        MockEnvironment legacy = env(key, 1).withProperty("billing.encryption.kdf-label-prefix", "legacy.label.v");
+        String ct = new BillingSecretCipher(legacy).encrypt(SECRET, AAD);
+        assertThat(new BillingSecretCipher(legacy).decrypt(ct, AAD)).isEqualTo(SECRET);
+        assertThatThrownBy(() -> new BillingSecretCipher(env(key, 1)).decrypt(ct, AAD)).hasMessage("Decryption failed");
+
+        // known answer: the AES key is exactly HMAC-SHA256(passphrase, prefix + version)
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(key.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+        byte[] aes = mac.doFinal("legacy.label.v1".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] all = Base64.getDecoder().decode(ct.substring(3));
+        javax.crypto.Cipher gcm = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        gcm.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(aes, "AES"),
+                new javax.crypto.spec.GCMParameterSpec(128, all, 0, 12));
+        gcm.updateAAD(AAD.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(new String(gcm.doFinal(all, 12, all.length - 12), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(SECRET);
+
+        // unset = the brand-free default
+        String fresh = new BillingSecretCipher(env(key, 1)).encrypt(SECRET, AAD);
+        assertThat(new BillingSecretCipher(env(key, 1).withProperty("billing.encryption.kdf-label-prefix",
+                BillingSecretCipher.DEFAULT_KDF_LABEL_PREFIX)).decrypt(fresh, AAD)).isEqualTo(SECRET);
+        assertThat(BillingSecretCipher.DEFAULT_KDF_LABEL_PREFIX).isEqualTo("app.billing.secret.v");
+    }
 }

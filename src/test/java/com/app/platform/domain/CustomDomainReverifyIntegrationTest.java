@@ -44,8 +44,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "tenant.platform-domains=shopfi.example",
+        "tenant.base-domain=example.test",
+        "tenant.platform-domains=platform.example",
         "cors.tenant-cache.ttl-seconds=30",
         "cors.tenant-cache.negative-ttl-seconds=30",
         "cors.tenant-cache.max-lookups-per-second=1000",
@@ -140,11 +140,11 @@ class CustomDomainReverifyIntegrationTest extends AbstractTenantWebTest {
     }
 
     private void publish(String domain, String token) {
-        dns.put("_shopfi-verification." + domain, "shopfi-verification=" + token);
+        dns.put("_domain-verification." + domain, "domain-verification=" + token);
     }
 
     private void unpublish(String domain) {
-        dns.remove("_shopfi-verification." + domain);
+        dns.remove("_domain-verification." + domain);
     }
 
     private Map<String, Object> row(String slug) {
@@ -310,14 +310,14 @@ class CustomDomainReverifyIntegrationTest extends AbstractTenantWebTest {
     void aWrongTokenIsADefiniteMissToo() {
         props.setMissesRequired(1);
         props.setGrace(Duration.ZERO);
-        dns.put("_shopfi-verification." + ACME_HOST, "shopfi-verification=somebody-elses-token", "v=spf1 -all");
+        dns.put("_domain-verification." + ACME_HOST, "domain-verification=somebody-elses-token", "v=spf1 -all");
         assertThat(round().downgraded()).isEqualTo(1);
         assertThat(status("acme")).isEqualTo("FAILED");
     }
 
     @Test
     void transientDnsErrorsNeverDowngradeNoMatterHowLong() {
-        dns.fail("_shopfi-verification." + ACME_HOST);
+        dns.fail("_domain-verification." + ACME_HOST);
         for (int i = 0; i < 12; i++) { // 12 x 3 days of outage
             CustomDomainReverifier.RoundResult r = round();
             assertThat(r.dnsErrors()).isEqualTo(1);
@@ -335,7 +335,7 @@ class CustomDomainReverifyIntegrationTest extends AbstractTenantWebTest {
     void dnsErrorSchedulesARetryAndLeavesTheMissStreakAlone() {
         unpublish(ACME_HOST);
         round(); // miss 1
-        dns.fail("_shopfi-verification." + ACME_HOST);
+        dns.fail("_domain-verification." + ACME_HOST);
         clock.advance(Duration.ofHours(6));
         assertThat(round().dnsErrors()).isEqualTo(1);
         assertThat(misses("acme")).isEqualTo(1); // neither extended nor reset
@@ -365,7 +365,7 @@ class CustomDomainReverifyIntegrationTest extends AbstractTenantWebTest {
 
     @Test
     void aStoredDomainThatBreaksTheRulesIsDowngradedAtOnceWithItsCode() {
-        verified("acme", "acme.shopfi.test", ACME_TOKEN); // under the platform base domain (legacy/direct edit)
+        verified("acme", "acme.example.test", ACME_TOKEN); // under the platform base domain (legacy/direct edit)
         CustomDomainReverifier.RoundResult r = round();
         assertThat(r.downgraded()).isEqualTo(1);
         assertThat(row("acme").get("custom_domain_failure")).isEqualTo("DOMAIN_PLATFORM");
@@ -645,7 +645,7 @@ class CustomDomainReverifyIntegrationTest extends AbstractTenantWebTest {
     @Test
     void neverLogsATokenOrTheTxtValueOrDnsErrorText() {
         unpublish(ACME_HOST);
-        dns.fail("_shopfi-verification." + BRAVO_HOST);
+        dns.fail("_domain-verification." + BRAVO_HOST);
         round(); // miss path (misses-required 3): logs "TXT proof missing ... still trusted"; bravo: DNS error
         assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage).anyMatch(m -> m.contains("still trusted"));
         props.setMissesRequired(1);
@@ -656,7 +656,7 @@ class CustomDomainReverifyIntegrationTest extends AbstractTenantWebTest {
         for (ILoggingEvent e : logs.list) {
             String text = e.getFormattedMessage() + " " + e.getThrowableProxy();
             assertThat(text).doesNotContain(ACME_TOKEN).doesNotContain(BRAVO_TOKEN)
-                    .doesNotContain("shopfi-verification=").doesNotContain("fake timeout");
+                    .doesNotContain("domain-verification=").doesNotContain("fake timeout");
         }
     }
 
@@ -724,7 +724,7 @@ class CustomDomainReverifyIntegrationTest extends AbstractTenantWebTest {
             service.request("acme", ACME_HOST, platform()); // same domain, NEW token
             String newToken = (String) row("acme").get("custom_domain_token");
             unpublish(ACME_HOST); // the old token's record is gone; the new one is published
-            dns.put("_shopfi-verification." + ACME_HOST, "shopfi-verification=" + newToken);
+            dns.put("_domain-verification." + ACME_HOST, "domain-verification=" + newToken);
             service.verify("acme", platform()); // VERIFIED again: same domain, same status, different token
             snap[0] = state("acme");
         });

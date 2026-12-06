@@ -86,8 +86,8 @@ public class OAuth2RedirectValidator {
     /**
      * AUTH-02 AC2: the host of a redirect URL, or null unless the URL is a plain web URL: scheme {@code https} (or
      * {@code http} only in dev: header resolution on, or a localhost host), no user-info
-     * ({@code https://evil.com@acme.shopfi.test/}), and no port other than the default one (any port in dev). A
-     * host-only check accepted {@code javascript://acme.shopfi.test/%0aalert(1)}.
+     * ({@code https://evil.com@acme.example.test/}), and no port other than the default one (any port in dev). A
+     * host-only check accepted {@code javascript://acme.example.test/%0aalert(1)}.
      */
     String hostFromUrl(String value) {
         if (value == null || value.isBlank()) {

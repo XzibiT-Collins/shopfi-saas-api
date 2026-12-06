@@ -220,7 +220,7 @@ class FrontDeskAdminLoginIntegrationTest extends AbstractTenantWebTest {
         Matcher m = LINK.matcher(mail.getValue().html());
         assertThat(m.find()).as("reset link on tenant.base-domain").isTrue();
         assertThat(m.group(1)).isEqualTo("acme");
-        assertThat(mail.getValue().html()).doesNotContain("shopfi.test");
+        assertThat(mail.getValue().html()).doesNotContain("example.test");
 
         String next = "N3w-Desk!pass";
         MockHttpServletRequestBuilder reset = MockMvcRequestBuilders.post("/api/v1/auth/reset-password")
@@ -365,7 +365,7 @@ class FrontDeskAdminLoginIntegrationTest extends AbstractTenantWebTest {
         assertThat(ok.getStatus()).isEqualTo(200);
         assertThat(ok.getHeader("Access-Control-Allow-Origin")).isEqualTo(ACME);
         assertThat(ok.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
-        for (String foreign : List.of("https://acme.shopfi.test", "https://acme.shop.uniitflow.com", "https://acme.example.com",
+        for (String foreign : List.of("https://acme.example.test", "https://acme.shop.uniitflow.com", "https://acme.example.com",
                 "https://" + BASE, "https://x.acme." + BASE)) {
             MockHttpServletResponse no = mvc.perform(MockMvcRequestBuilders.options("/api/v1/auth/login")
                     .header("Origin", foreign).header("Access-Control-Request-Method", "POST")).andReturn().getResponse();

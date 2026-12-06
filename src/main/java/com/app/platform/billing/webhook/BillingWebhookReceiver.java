@@ -64,7 +64,7 @@ public class BillingWebhookReceiver {
         String dedupe = DedupeKey.of(event, data, rawBody);
         String reference = reference(data);
         boolean handled = HANDLED.contains(event);
-        meters.counter("shopfi.billing.webhook.received", "env", env.name(), "event", handled ? event : "other").increment();
+        meters.counter("app.billing.webhook.received", "env", env.name(), "event", handled ? event : "other").increment();
         try {
             String payload = subject(event, data); // identifiers only: the body (customer e-mail, card data) is never stored
             String bodyHash = DedupeKey.sha256Hex(rawBody);
@@ -86,7 +86,7 @@ public class BillingWebhookReceiver {
             }, (rs, i) -> rs.getLong(1));
             jdbc.update("UPDATE master.billing_paystack_credentials SET last_webhook_at = now() WHERE environment = ?", env.name());
             if (inserted.isEmpty()) {
-                meters.counter("shopfi.billing.webhook.duplicate", "env", env.name()).increment();
+                meters.counter("app.billing.webhook.duplicate", "env", env.name()).increment();
                 return Result.DUPLICATE;
             }
             return handled ? Result.ACCEPTED : Result.IGNORED;
@@ -121,7 +121,7 @@ public class BillingWebhookReceiver {
 
     /** The uniform rejection: ONLY a counter is incremented (no event row, no DB write, no body logged). */
     public Result invalid(BillingEnvironment env) {
-        meters.counter("shopfi.billing.webhook.invalid", "env", env.name()).increment();
+        meters.counter("app.billing.webhook.invalid", "env", env.name()).increment();
         return Result.INVALID_SIGNATURE;
     }
 

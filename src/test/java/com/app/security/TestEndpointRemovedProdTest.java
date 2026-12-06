@@ -15,9 +15,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureMockMvc
 @ActiveProfiles("prod")
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "tenant.header-resolution.enabled=false",
-        "cors.allowed-origins=https://acme.shopfi.test"
+        "cors.allowed-origins=https://acme.example.test"
 })
 class TestEndpointRemovedProdTest extends AbstractPostgresIntegrationTest {
 
@@ -25,7 +25,7 @@ class TestEndpointRemovedProdTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void testWsRejectedUnderProd() throws Exception {
-        int withOrigin = mvc.perform(post("/test/ws").header("Origin", "https://acme.shopfi.test"))
+        int withOrigin = mvc.perform(post("/test/ws").header("Origin", "https://acme.example.test"))
                 .andReturn().getResponse().getStatus();
         int noSignal = mvc.perform(post("/test/ws")).andReturn().getResponse().getStatus();
         assertThat(withOrigin).isIn(401, 403, 404);

@@ -17,16 +17,16 @@ import java.util.function.Supplier;
  * thread with no limit, each holding a pooled connection while it waited for row locks (product, order, coupon,
  * ledger), so a burst of webhooks for one hot product could take the whole Hikari pool and stall unrelated requests.
  *
- * <p>At most {@code shopfi.payments.webhook.max-concurrent-settlements} (default 3) settlements run at once. The permit
+ * <p>At most {@code app.payments.webhook.max-concurrent-settlements} (default 3) settlements run at once. The permit
  * is taken BEFORE any connection: the caller must not be in a transaction, and the wait for a free permit is short
- * ({@code shopfi.payments.webhook.permit-wait-ms}, at most {@value #MAX_WAIT_MILLIS} ms). No free permit means
+ * ({@code app.payments.webhook.permit-wait-ms}, at most {@value #MAX_WAIT_MILLIS} ms). No free permit means
  * {@link WebhookBusyException}: the webhook answers 503 and Paystack redelivers later (the settlement is idempotent).
  * The permit is released however the settlement ends.
  *
  * <p><b>Per-tenant fairness (EVT-01d).</b> The permits are shared by all tenants, and a tenant knows its own Paystack
  * secret, so it could flood signed webhooks (for orders stuck behind a held row) and keep every permit busy, delaying
  * every other tenant's settlements. So one tenant holds at most
- * {@code shopfi.payments.webhook.max-concurrent-settlements-per-tenant} (default 1) of them at a time: a webhook first
+ * {@code app.payments.webhook.max-concurrent-settlements-per-tenant} (default 1) of them at a time: a webhook first
  * takes its tenant's slot, then a shared permit, both within the same short wait; a tenant whose slot is taken gets the
  * same 503 without ever competing for a shared permit. With the defaults a flooding tenant holds at most 1 of the 3
  * permits and the other tenants keep 2. The tenant is the one the webhook token selected ({@link TenantContext}).
@@ -46,9 +46,9 @@ public class WebhookSettlementBulkhead {
     private final ConcurrentMap<String, Semaphore> tenantSlots = new ConcurrentHashMap<>();
 
     @Autowired
-    public WebhookSettlementBulkhead(@Value("${shopfi.payments.webhook.max-concurrent-settlements:3}") int maxConcurrent,
-                                     @Value("${shopfi.payments.webhook.max-concurrent-settlements-per-tenant:1}") int maxPerTenant,
-                                     @Value("${shopfi.payments.webhook.permit-wait-ms:50}") long waitMillis) {
+    public WebhookSettlementBulkhead(@Value("${app.payments.webhook.max-concurrent-settlements:3}") int maxConcurrent,
+                                     @Value("${app.payments.webhook.max-concurrent-settlements-per-tenant:1}") int maxPerTenant,
+                                     @Value("${app.payments.webhook.permit-wait-ms:50}") long waitMillis) {
         this.permits = new Semaphore(Math.max(1, maxConcurrent));
         this.perTenant = Math.max(1, maxPerTenant);
         this.waitMillis = Math.min(MAX_WAIT_MILLIS, Math.max(0, waitMillis));

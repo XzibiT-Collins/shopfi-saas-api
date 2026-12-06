@@ -49,8 +49,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @TestPropertySource(properties = {
         "spring.datasource.hikari.maximum-pool-size=3",
         "spring.datasource.hikari.minimum-idle=1",
-        "tenant.base-domain=shopfi.test",
-        "cors.allowed-origins=https://thmctla.shopfi.test,https://thmctlb.shopfi.test,https://thmctlf.shopfi.test,https://nobodyhere.shopfi.test"
+        "tenant.base-domain=example.test",
+        "cors.allowed-origins=https://thmctla.example.test,https://thmctlb.example.test,https://thmctlf.example.test,https://nobodyhere.example.test"
 })
 class StoreThemeControllerIntegrationTest extends AbstractPostgresIntegrationTest {
 
@@ -70,8 +70,8 @@ class StoreThemeControllerIntegrationTest extends AbstractPostgresIntegrationTes
         }
     }
 
-    static final String A = "https://thmctla.shopfi.test";
-    static final String B = "https://thmctlb.shopfi.test";
+    static final String A = "https://thmctla.example.test";
+    static final String B = "https://thmctlb.example.test";
     static final String CACHE = "public, max-age=60, s-maxage=300, stale-while-revalidate=600";
     static final String URL = "/api/v1/theme";
 
@@ -191,7 +191,7 @@ class StoreThemeControllerIntegrationTest extends AbstractPostgresIntegrationTes
 
     @Test
     void get_freshTenantReturnsSchemaValidDefaults() throws Exception {
-        MvcResult r = fetch("https://thmctlf.shopfi.test");
+        MvcResult r = fetch("https://thmctlf.example.test");
         assertThat(r.getResponse().getStatus()).isEqualTo(200);
         assertSchemaValid(data(r));
         // SF-BE-01: an untouched default document resolves to the default theme (morrow), in memory
@@ -218,7 +218,7 @@ class StoreThemeControllerIntegrationTest extends AbstractPostgresIntegrationTes
 
     @Test
     void get_unknownTenantOrigin_is404() throws Exception {
-        assertThat(mvc.perform(get(URL).header("Origin", "https://nobodyhere.shopfi.test")).andReturn()
+        assertThat(mvc.perform(get(URL).header("Origin", "https://nobodyhere.example.test")).andReturn()
                 .getResponse().getStatus()).isEqualTo(404);
     }
 
@@ -382,14 +382,14 @@ class StoreThemeControllerIntegrationTest extends AbstractPostgresIntegrationTes
         MvcResult r = mvc.perform(putMultipart(A, adminA).file(themePart(d)).file(logo).file(bg).file(hero)).andReturn();
         assertThat(r.getResponse().getStatus()).as(r.getResponse().getContentAsString()).isEqualTo(200);
         JsonNode t = data(r);
-        assertThat(t.at("/assets/logo/url").asText()).contains("/shopfi/thmctla/branding/logo");
+        assertThat(t.at("/assets/logo/url").asText()).contains("/stores/thmctla/branding/logo");
         assertThat(t.at("/assets/background").isNull()).as("the background part is retired and ignored").isTrue();
         assertThat(t.at("/pages/home/0/props/imageUrl").asText()).contains("section-hero");
         assertSchemaValid(t);
         // every upload gets a unique public id (THEME-02b): <base>-<16 hex>
         assertThat(storage.uploads).hasSize(2);
-        assertThat(storage.uploads).anyMatch(k -> k.matches("shopfi/thmctla/branding/logo-[0-9a-f]{16}"));
-        assertThat(storage.uploads).anyMatch(k -> k.matches("shopfi/thmctla/branding/section-hero-[0-9a-f]{16}"));
+        assertThat(storage.uploads).anyMatch(k -> k.matches("stores/thmctla/branding/logo-[0-9a-f]{16}"));
+        assertThat(storage.uploads).anyMatch(k -> k.matches("stores/thmctla/branding/section-hero-[0-9a-f]{16}"));
         // a following public GET (other tenant untouched)
         assertThat(data(fetch(A)).at("/assets/logo/url").asText()).contains("thmctla");
         JsonNode bLogo = data(fetch(B)).at("/assets/logo");

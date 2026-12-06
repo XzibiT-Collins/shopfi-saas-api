@@ -118,7 +118,7 @@ public class ChargeRunner {
                 return resolve(pay, true, false);
             }
         }
-        meters.counter("shopfi.billing.charge.unresolved").increment();
+        meters.counter("app.billing.charge.unresolved").increment();
         return Outcome.PENDING;
     }
 
@@ -157,7 +157,7 @@ public class ChargeRunner {
                     p.amountPesewas(), t.status(), t.amountPesewas(), null);
             failures.onChargeFailed(p, BillingActor.SYSTEM, clock.now(), false);
         }));
-        meters.counter("shopfi.billing.charge.verify-mismatch").increment();
+        meters.counter("app.billing.charge.verify-mismatch").increment();
         return Outcome.MISMATCH;
     }
 }

@@ -34,7 +34,7 @@ public class BillingOutboxScheduler implements SmartLifecycle {
         this.drainer = drainer;
         this.intervalMs = Math.max(100, intervalMs);
         this.enabled = enabled;
-        Gauge.builder("shopfi.billing.outbox.depth", drainer, d -> {
+        Gauge.builder("app.billing.outbox.depth", drainer, d -> {
             try {
                 return d.depth();
             } catch (RuntimeException e) {

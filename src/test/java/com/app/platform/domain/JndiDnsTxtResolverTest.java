@@ -101,24 +101,24 @@ class JndiDnsTxtResolverTest {
     @Test
     void txtRecordsAreReturned_multiStringRecordsJoined_quotesRemoved() throws Exception {
         String dns = start(q -> answer(q, 0, List.of(
-                List.of("shopfi-verification=abc123"),
+                List.of("domain-verification=abc123"),
                 List.of("v=spf1 include:mail.example", " -all"),
-                List.of("shopfi-", "verification=split"))));
-        List<String> txt = new JndiDnsTxtResolver(List.of(dns), 500, 1).lookupTxt("_shopfi-verification.shop.acme-brand.com");
-        assertThat(txt).containsExactlyInAnyOrder("shopfi-verification=abc123", "v=spf1 include:mail.example -all",
-                "shopfi-verification=split");
+                List.of("domain-", "verification=split"))));
+        List<String> txt = new JndiDnsTxtResolver(List.of(dns), 500, 1).lookupTxt("_domain-verification.shop.acme-brand.com");
+        assertThat(txt).containsExactlyInAnyOrder("domain-verification=abc123", "v=spf1 include:mail.example -all",
+                "domain-verification=split");
     }
 
     @Test
     void nxdomainIsADefinitiveEmptyAnswer() throws Exception {
         String dns = start(q -> answer(q, 3, List.of()));
-        assertThat(new JndiDnsTxtResolver(List.of(dns), 500, 1).lookupTxt("_shopfi-verification.nope.acme-brand.com")).isEmpty();
+        assertThat(new JndiDnsTxtResolver(List.of(dns), 500, 1).lookupTxt("_domain-verification.nope.acme-brand.com")).isEmpty();
     }
 
     @Test
     void noTxtRecordsIsAnEmptyAnswer() throws Exception {
         String dns = start(q -> answer(q, 0, List.of()));
-        assertThat(new JndiDnsTxtResolver(List.of(dns), 500, 1).lookupTxt("_shopfi-verification.empty.acme-brand.com")).isEmpty();
+        assertThat(new JndiDnsTxtResolver(List.of(dns), 500, 1).lookupTxt("_domain-verification.empty.acme-brand.com")).isEmpty();
     }
 
     @Test
@@ -151,9 +151,9 @@ class JndiDnsTxtResolverTest {
             assertThatThrownBy(() -> r.lookupTxt(bad)).as(String.valueOf(bad)).isInstanceOf(DnsTxtResolver.DnsLookupException.class);
         }
         assertThat(queries.get()).as("nothing was sent").isZero();
-        assertThat(JndiDnsTxtResolver.isPlainName("_shopfi-verification.shop.acme-brand.com")).isTrue();
+        assertThat(JndiDnsTxtResolver.isPlainName("_domain-verification.shop.acme-brand.com")).isTrue();
         assertThat(JndiDnsTxtResolver.isPlainName("xn--bcher-kva.de")).isTrue();
-        assertThat(r.lookupTxt("_shopfi-verification.shop.acme-brand.com")).containsExactly("x");
+        assertThat(r.lookupTxt("_domain-verification.shop.acme-brand.com")).containsExactly("x");
     }
 
     /** L-b: the 253-character DNS name limit is enforced by the resolver itself. */
@@ -172,9 +172,9 @@ class JndiDnsTxtResolverTest {
 
     @Test
     void zeroRetriesStillSendsOneQuery_neverAnAutomaticFailure() throws Exception {
-        String dns = start(q -> answer(q, 0, List.of(List.of("shopfi-verification=one"))));
+        String dns = start(q -> answer(q, 0, List.of(List.of("domain-verification=one"))));
         assertThat(new JndiDnsTxtResolver(List.of(dns), 500, 0).lookupTxt("_x.shop.acme-brand.com"))
-                .containsExactly("shopfi-verification=one");
+                .containsExactly("domain-verification=one");
         assertThat(queries.get()).isEqualTo(1);
     }
 

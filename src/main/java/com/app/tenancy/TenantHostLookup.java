@@ -17,7 +17,7 @@ import java.util.Optional;
  *   <li>a platform domain: no tenant;</li>
  *   <li>the base domain or a host under it: ONLY {@code <slug>.<base-domain>} with exactly one valid slug label, looked
  *       up by slug. A custom domain is never consulted here, so a (legacy, directly edited) custom domain under the
- *       base domain cannot capture another tenant's subdomain (the {@code ydom}/{@code acme.shopfi.test} collision);</li>
+ *       base domain cannot capture another tenant's subdomain (the {@code ydom}/{@code acme.example.test} collision);</li>
  *   <li>anything else: the tenant whose custom domain equals the host AND is VERIFIED
  *       ({@link TenantRegistryService#findByVerifiedCustomDomain}); PENDING/FAILED claims are ignored.</li>
  * </ol>

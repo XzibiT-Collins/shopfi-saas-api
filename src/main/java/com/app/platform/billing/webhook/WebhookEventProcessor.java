@@ -229,7 +229,7 @@ public class WebhookEventProcessor {
         String reference = data.path("transaction").hasNonNull("reference") ? data.path("transaction").get("reference").asText() : null;
         var payment = reference == null ? java.util.Optional.<com.app.platform.billing.ledger.Payment>empty()
                 : payments.find(env, reference);
-        meters.counter("shopfi.billing.dispute", "env", env.name()).increment();
+        meters.counter("app.billing.dispute", "env", env.name()).increment();
         log.error("ALERT: a payment dispute was reported for a billing transaction ({})", env);
         tx.executeWithoutResult(s -> audit.write(BillingActor.WEBHOOK, payment.map(p -> p.tenantId()).orElse(null),
                 payment.map(p -> p.tenantSlug()).orElse(null), "DISPUTE_RECEIVED", reference, null, null, Map.of("environment", env.name())));
@@ -244,13 +244,13 @@ public class WebhookEventProcessor {
             case IGNORED -> jdbc.update("UPDATE master.billing_webhook_events SET status = 'IGNORED', processed_at = now() "
                     + "WHERE id = ? AND status = 'PROCESSING'", c.id());
             case MISMATCH, UNKNOWN -> {
-                meters.counter("shopfi.billing.webhook.failed", "class", failureClass).increment();
+                meters.counter("app.billing.webhook.failed", "class", failureClass).increment();
                 jdbc.update("UPDATE master.billing_webhook_events SET status = 'FAILED', failure_class = ?, processed_at = now() "
                         + "WHERE id = ? AND status = 'PROCESSING'", failureClass, c.id());
             }
             case RETRY -> {
                 if (c.attempts() >= MAX_ATTEMPTS) {
-                    meters.counter("shopfi.billing.webhook.failed", "class", "POISON").increment();
+                    meters.counter("app.billing.webhook.failed", "class", "POISON").increment();
                     jdbc.update("UPDATE master.billing_webhook_events SET status = 'FAILED', failure_class = 'POISON', processed_at = now() "
                             + "WHERE id = ? AND status = 'PROCESSING'", c.id());
                 } else {

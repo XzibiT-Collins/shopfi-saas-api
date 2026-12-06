@@ -81,7 +81,7 @@ class DbErrorLogRedactionIntegrationTest extends AbstractPostgresIntegrationTest
         request.setAttribute(RequestDispatcher.ERROR_REQUEST_URI, "/api/v1/x");
         request.setAttribute(RequestDispatcher.ERROR_MESSAGE, "Key (email)=(boot-leak@x.test) already exists");
         request.setAttribute(RequestDispatcher.ERROR_EXCEPTION,
-                new IllegalStateException("jdbc:postgresql://db.internal/shopfi Key (email)=(boot-leak@x.test)"));
+                new IllegalStateException("jdbc:postgresql://db.internal/appdb Key (email)=(boot-leak@x.test)"));
         ResponseEntity<Map<String, Object>> r = errorController.error(request);
         assertThat(r.getStatusCode().value()).isEqualTo(500);
         assertThat(r.getBody()).doesNotContainKeys("message", "trace", "exception", "errors");

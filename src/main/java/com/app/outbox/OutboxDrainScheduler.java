@@ -36,8 +36,8 @@ public class OutboxDrainScheduler implements SmartLifecycle {
     private volatile ScheduledExecutorService executor;
 
     public OutboxDrainScheduler(OutboxDrainer drainer,
-                                @Value("${shopfi.outbox.drain-interval-ms:30000}") long intervalMs,
-                                @Value("${shopfi.outbox.drain-initial-delay-ms:60000}") long initialDelayMs) {
+                                @Value("${app.outbox.drain-interval-ms:30000}") long intervalMs,
+                                @Value("${app.outbox.drain-initial-delay-ms:60000}") long initialDelayMs) {
         this.drainer = drainer;
         this.intervalMs = Math.max(1, intervalMs);
         this.initialDelayMs = Math.max(0, initialDelayMs);

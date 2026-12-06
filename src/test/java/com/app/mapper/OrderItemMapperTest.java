@@ -16,7 +16,7 @@ class OrderItemMapperTest {
     @Test
     void toOrderItemResponse_Success() {
         OrderItem item = OrderItem.builder()
-                .productId(1L).productName("Perfume").quantity(2)
+                .productId(1L).productName("Widget").quantity(2)
                 .unitPrice(new Money(BigDecimal.TEN, CurrencyCode.USD))
                 .totalPrice(new Money(BigDecimal.valueOf(20), CurrencyCode.USD))
                 .build();

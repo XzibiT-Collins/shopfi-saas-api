@@ -120,7 +120,7 @@ class AuthorizationLifecycleIntegrationTest extends AbstractCardIntegrationTest 
     @Test
     void aFailedDeactivation_leavesTheRowAsItIs_retriesWithBackoff_alertsAfterRepeatedFailures_thenSucceeds() throws Exception {
         storeCard(tenantId, FakeCard.INSUFFICIENT_FUNDS); // authId is REPLACED
-        double failedBefore = meters.counter("shopfi.billing.authorization.cleanup.failed").count();
+        double failedBefore = meters.counter("app.billing.authorization.cleanup.failed").count();
         fake.outage(503);
         Instant t0 = billingClock.now();
         round.runOnce(t0);
@@ -132,7 +132,7 @@ class AuthorizationLifecycleIntegrationTest extends AbstractCardIntegrationTest 
         round.runOnce(t0.plus(10, ChronoUnit.MINUTES));
         round.runOnce(t0.plus(2, ChronoUnit.HOURS));
         assertThat(scalar("SELECT deactivation_attempts FROM master.billing_authorizations WHERE id = ?", authId)).isEqualTo(3);
-        assertThat(meters.counter("shopfi.billing.authorization.cleanup.failed").count()).isGreaterThan(failedBefore);
+        assertThat(meters.counter("app.billing.authorization.cleanup.failed").count()).isGreaterThan(failedBefore);
         assertThat(scalar("SELECT count(*) FROM master.billing_audit_log WHERE action = 'CARD_DEACTIVATION_FAILED'")).isEqualTo(1);
         fake.reset();
         fake.acceptSecret(TEST_SK);

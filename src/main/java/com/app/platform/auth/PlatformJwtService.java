@@ -33,7 +33,7 @@ public class PlatformJwtService {
 
     public static final String TYPE_ACCESS = "access";
     public static final String TYPE_REFRESH = "refresh";
-    static final String KEY_LABEL = "shopfi-platform-jwt-v1";
+    static final String KEY_LABEL = "app-platform-jwt-v1";
 
     private final SecretKey key;
     private final PlatformAuthProperties properties;

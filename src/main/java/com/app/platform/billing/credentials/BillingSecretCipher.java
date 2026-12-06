@@ -33,6 +33,8 @@ public class BillingSecretCipher {
     private static final int IV_LENGTH = 12;
     private static final int TAG_BITS = 128;
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
+    /** Brand-free default of {@code billing.encryption.kdf-label-prefix} (fresh deployments only). */
+    static final String DEFAULT_KDF_LABEL_PREFIX = "app.billing.secret.v";
 
     private final Environment env;
     private final int currentVersion;
@@ -122,7 +124,10 @@ public class BillingSecretCipher {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(passphrase.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            return new SecretKeySpec(mac.doFinal(("shopfi.billing.secret.v" + version).getBytes(StandardCharsets.UTF_8)), "AES");
+            // BRAND-01: the label prefix is configuration (billing.encryption.kdf-label-prefix); a deployment keeps the value its
+            // stored ciphertexts were written with, or they no longer decrypt.
+            String label = env.getProperty("billing.encryption.kdf-label-prefix", DEFAULT_KDF_LABEL_PREFIX);
+            return new SecretKeySpec(mac.doFinal((label + version).getBytes(StandardCharsets.UTF_8)), "AES");
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Key derivation failed");
         }

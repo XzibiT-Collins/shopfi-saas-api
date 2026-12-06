@@ -49,7 +49,7 @@ class BillingCredentialsIntegrationTest extends AbstractBillingIntegrationTest {
         JsonNode d = data(r);
         assertThat(d.toString()).isEqualTo("{\"environment\":\"TEST\",\"configured\":true,\"status\":\"UNVERIFIED\",\"publicKeyLast4\":\"0001\","
                 + "\"secretKeyLast4\":\"0002\",\"verifiedAt\":null,\"failureCode\":null,\"lastWebhookAt\":null,\"lastWebhookOkAt\":null,"
-                + "\"webhookUrl\":\"https://api.shopfi.test/api/v1/platform/billing/webhooks/paystack/test\",\"version\":1,"
+                + "\"webhookUrl\":\"https://api.example.test/api/v1/platform/billing/webhooks/paystack/test\",\"version\":1,"
                 + "\"updatedAt\":" + d.get("updatedAt") + ",\"updatedBy\":\"" + admin.getEmail() + "\"}");
 
         String cipherText = stored("secret_key_encrypted", "TEST");

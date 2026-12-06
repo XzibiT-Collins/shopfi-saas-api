@@ -84,7 +84,7 @@ public class RefundApplyService {
                 audit.write(actor, r.tenantId(), p.tenantSlug(), "REFUND_MISMATCH", p.reference(), "VERIFY_MISMATCH", null,
                         Map.of("refundId", r.id()));
             }
-            meters.counter("shopfi.billing.refund.mismatch").increment();
+            meters.counter("app.billing.refund.mismatch").increment();
             return Outcome.MISMATCH;
         }
         if (r.status().equals("COMPLETED") || r.status().equals("FAILED")) {

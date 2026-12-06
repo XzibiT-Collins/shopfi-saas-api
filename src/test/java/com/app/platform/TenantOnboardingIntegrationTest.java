@@ -41,10 +41,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 @Import(TenantOnboardingIntegrationTest.OtpCapture.class)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0",
-        "cors.allowed-origins=https://onb-happy.shopfi.test",
+        "cors.allowed-origins=https://onb-happy.example.test",
         "onboarding.max-otp-attempts=3",
         "onboarding.signup-ip.capacity=6",
         "onboarding.signup-email.capacity=2",
@@ -176,8 +176,8 @@ class TenantOnboardingIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(body(v)).contains("PROVISIONING");
 
         String done = waitForStatus("onb-happy", ip, "ACTIVE");
-        assertThat(done).contains("\"storefrontUrl\":\"https://onb-happy.shopfi.test\"")
-                .contains("\"adminLoginUrl\":\"https://onb-happy.shopfi.test/admin/login\"")
+        assertThat(done).contains("\"storefrontUrl\":\"https://onb-happy.example.test\"")
+                .contains("\"adminLoginUrl\":\"https://onb-happy.example.test/admin/login\"")
                 .doesNotContain("happy@onb.test").doesNotContain("tenant_onb_happy");
 
         // async worker started with a clean context (dedicated executor, no PLATFORM context inherited)
@@ -188,7 +188,7 @@ class TenantOnboardingIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(count("SELECT count(*) FROM tenant_onb_happy.users WHERE email='happy@onb.test' AND roles='ADMIN'")).isEqualTo(1);
 
         // the stripped password is the admin credential
-        MvcResult login = mvc.perform(post("/api/v1/auth/login").header("Origin", "https://onb-happy.shopfi.test")
+        MvcResult login = mvc.perform(post("/api/v1/auth/login").header("Origin", "https://onb-happy.example.test")
                 .contentType("application/json")
                 .content("{\"email\":\"happy@onb.test\",\"password\":\"" + PASSWORD + "\"}")).andReturn();
         assertThat(login.getResponse().getStatus()).as(body(login)).isEqualTo(200);

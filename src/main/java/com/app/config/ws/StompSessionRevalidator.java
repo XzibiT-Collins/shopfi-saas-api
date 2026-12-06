@@ -23,7 +23,7 @@ import java.util.function.LongSupplier;
 /**
  * SEC-03e F5: periodically re-checks every authenticated STOMP session and closes the ones that are no longer valid:
  * the CONNECT token has expired, the tenant is no longer ACTIVE, or the user is gone or disabled. A session therefore
- * outlives such an event by at most {@code shopfi.ws.revalidate-interval-ms} (15 s by default). A database failure
+ * outlives such an event by at most {@code app.ws.revalidate-interval-ms} (15 s by default). A database failure
  * during a check leaves the sessions open (the next pass retries); only class names are logged.
  */
 @Slf4j
@@ -50,7 +50,7 @@ public class StompSessionRevalidator {
     }
 
     @NotPlanGated(reason = "drops sessions of revoked users; auth, never plan-gated")
-    @Scheduled(fixedDelayString = "${shopfi.ws.revalidate-interval-ms:15000}")
+    @Scheduled(fixedDelayString = "${app.ws.revalidate-interval-ms:15000}")
     public void revalidate() {
         long now = clock.getAsLong();
         // expiry first: no lookups needed

@@ -155,7 +155,7 @@ public class TrialEndService {
             return new Prepared(Result.CHARGED, null, false, null, tenantId);
         }
         if (authorizations.chargeToken(tenantId, env).isEmpty()) {
-            meters.counter("shopfi.billing.charge.no-card").increment(); // a PAYSTACK subscription always has a card: alert
+            meters.counter("app.billing.charge.no-card").increment(); // a PAYSTACK subscription always has a card: alert
             log.error("Subscription {} is due with no usable card authorization", tenantId);
             return new Prepared(Result.SKIPPED, null, false, null, tenantId);
         }

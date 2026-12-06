@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
  *   <li>{@link #PLATFORM}: equal to, under, or a parent of {@code tenant.base-domain}, one of
  *       {@code tenant.platform-domains}, or a host of the static CORS lists (platform-owned names).</li>
  *   <li>{@link #CONFUSABLE}: visually confusable with one of those platform names (Unicode NFKD, combining marks dropped,
- *       Cyrillic/Greek/Armenian look-alikes, {@code 0/5} mapped to Latin, {@code i/l/1} folded into one class and {@code rn/vv} read as {@code m/w}), e.g. {@code xn--shpfi-...} with a
+ *       Cyrillic/Greek/Armenian look-alikes, {@code 0/5} mapped to Latin, {@code i/l/1} folded into one class and {@code rn/vv} read as {@code m/w}), e.g. {@code xn--pltform-...} with a
  *       Cyrillic "o".</li>
  *   <li>{@link #RESERVED}: {@code localhost} or a reserved / internal name or suffix (RFC 2606/6761/7686, {@code .internal},
  *       {@code .local}, {@code .lan}, {@code .corp}, {@code .home.arpa}, {@code example.com}, ...).</li>
@@ -298,7 +298,7 @@ public final class CustomDomains {
             String mapped = CONFUSABLES.get(c);
             out.append(mapped != null ? mapped : String.valueOf(c));
         }
-        // i, l and 1 are one class (shopfi / shopfl / shopf1), as are rn/m and vv/w
+        // i, l and 1 are one class (portalsite / portalslte / portals1te), as are rn/m and vv/w
         return out.toString().replace('i', 'l').replace("rn", "m").replace("vv", "w");
     }
 

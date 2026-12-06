@@ -136,10 +136,10 @@ class WebhookSettlementBulkheadTest {
         assertThat(c.isAnnotationPresent(org.springframework.beans.factory.annotation.Autowired.class))
                 .as("Spring uses the 3-argument constructor").isTrue();
         Parameter[] ps = c.getParameters();
-        assertThat(ps[0].getAnnotation(Value.class).value()).isEqualTo("${shopfi.payments.webhook.max-concurrent-settlements:3}");
+        assertThat(ps[0].getAnnotation(Value.class).value()).isEqualTo("${app.payments.webhook.max-concurrent-settlements:3}");
         assertThat(ps[1].getAnnotation(Value.class).value())
-                .isEqualTo("${shopfi.payments.webhook.max-concurrent-settlements-per-tenant:1}");
-        assertThat(ps[2].getAnnotation(Value.class).value()).isEqualTo("${shopfi.payments.webhook.permit-wait-ms:50}");
+                .isEqualTo("${app.payments.webhook.max-concurrent-settlements-per-tenant:1}");
+        assertThat(ps[2].getAnnotation(Value.class).value()).isEqualTo("${app.payments.webhook.permit-wait-ms:50}");
         assertThat(WebhookSettlementBulkhead.MAX_WAIT_MILLIS).isLessThanOrEqualTo(100);
     }
 

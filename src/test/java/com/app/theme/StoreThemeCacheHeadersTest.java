@@ -25,7 +25,7 @@ class StoreThemeCacheHeadersTest {
     @Test
     void varyNamesBothOriginAndReferer_onTheControllerResponse_200And304() {
         MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/v1/theme");
-        req.addHeader("Origin", "https://a.shopfi.test");
+        req.addHeader("Origin", "https://a.example.test");
         for (ResponseEntity<?> r : new ResponseEntity<?>[]{get(req, null), get(req, "W/\"1\"")}) {
             assertThat(String.join(",", r.getHeaders().getValuesAsList("Vary"))).contains("Origin").contains("Referer");
         }
@@ -35,7 +35,7 @@ class StoreThemeCacheHeadersTest {
     @Test
     void originPresent_isPubliclyCacheable() {
         MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/v1/theme");
-        req.addHeader("Origin", "https://a.shopfi.test");
+        req.addHeader("Origin", "https://a.example.test");
         assertThat(get(req, null).getHeaders().getFirst("Cache-Control"))
                 .isEqualTo("public, max-age=60, s-maxage=300, stale-while-revalidate=600");
     }
@@ -44,10 +44,10 @@ class StoreThemeCacheHeadersTest {
     void noOrigin_orRefererFallback_orUnusableOrigin_isPrivateNoStore_including304() {
         MockHttpServletRequest none = new MockHttpServletRequest("GET", "/api/v1/theme");
         MockHttpServletRequest refererOnly = new MockHttpServletRequest("GET", "/api/v1/theme");
-        refererOnly.addHeader("Referer", "https://a.shopfi.test/page");
+        refererOnly.addHeader("Referer", "https://a.example.test/page");
         MockHttpServletRequest nullOrigin = new MockHttpServletRequest("GET", "/api/v1/theme");
         nullOrigin.addHeader("Origin", "null"); // sandboxed iframe: no host, the resolver falls back to Referer
-        nullOrigin.addHeader("Referer", "https://a.shopfi.test/page");
+        nullOrigin.addHeader("Referer", "https://a.example.test/page");
         for (MockHttpServletRequest req : new MockHttpServletRequest[]{none, refererOnly, nullOrigin}) {
             for (String inm : new String[]{null, "W/\"1\""}) {
                 ResponseEntity<?> r = get(req, inm);

@@ -97,6 +97,6 @@ class WebhookConfigCacheTest {
         req.setContent("{}".getBytes());
         req.addHeader("x-paystack-signature", "ab".repeat(64));
         assertThat(controller.receive("test", req).getStatusCode().value()).isEqualTo(404);
-        assertThat(meters.counter("shopfi.billing.webhook.allowlist.error").count()).isEqualTo(1);
+        assertThat(meters.counter("app.billing.webhook.allowlist.error").count()).isEqualTo(1);
     }
 }

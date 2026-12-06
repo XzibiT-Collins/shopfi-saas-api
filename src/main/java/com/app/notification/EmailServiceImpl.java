@@ -1,5 +1,6 @@
 package com.app.notification;
 
+import com.app.config.brand.BrandProperties;
 import com.app.events.OrderStatusChangeEvent;
 import com.app.model.DeliveryDetail;
 import com.app.model.Order;
@@ -21,19 +22,22 @@ public class EmailServiceImpl implements EmailService{
     private final DeliveryDetailRepository deliveryDetailRepository;
     private final String adminEmail;
     private final TenantLinkBuilder tenantLinkBuilder;
+    private final String appName;
 
     public EmailServiceImpl(
             MailTransport mailTransport,
             TemplateEngine templateEngine,
             DeliveryDetailRepository deliveryDetailRepository,
-            @Value("${perfume.budget.admin.email}") String adminEmail,
-            TenantLinkBuilder tenantLinkBuilder
+            @Value("${app.admin.email}") String adminEmail,
+            TenantLinkBuilder tenantLinkBuilder,
+            BrandProperties brand
     ) {
         this.mailTransport = mailTransport;
         this.templateEngine = templateEngine;
         this.deliveryDetailRepository = deliveryDetailRepository;
         this.adminEmail = adminEmail;
         this.tenantLinkBuilder = tenantLinkBuilder;
+        this.appName = brand.name();
     }
 
     @Override
@@ -42,7 +46,7 @@ public class EmailServiceImpl implements EmailService{
             Order order = payment.getOrder();
             User user = getUserFromOrder(order);
             DeliveryDetail deliveryAddress = deliveryDetailRepository.findByUserAndIsDefaultTrue(user).orElse(null);
-            Context context = new Context();
+            Context context = context();
             context.setVariable("recipientName", user.getFullName());
             context.setVariable("order", order);
             context.setVariable("payment", payment);
@@ -62,7 +66,7 @@ public class EmailServiceImpl implements EmailService{
     public void sendAdminOrderNotification(Payment payment) {
         try{
             Order order = payment.getOrder();
-            Context context = new Context();
+            Context context = context();
             context.setVariable("order", order);
             context.setVariable("payment", payment);
             String subject = "Payment successful for order #" + order.getOrderNumber() + ": Awaiting Processing and Delivery";
@@ -77,7 +81,7 @@ public class EmailServiceImpl implements EmailService{
     @Override
     public void notifyAdminOnSuccessfulOrderCreation(Order order) {
         try{
-            Context context = new Context();
+            Context context = context();
             context.setVariable("order", order);
             String subject = "New Order Received - " + order.getOrderNumber() + ": Awaiting payment from customer";
 
@@ -92,7 +96,7 @@ public class EmailServiceImpl implements EmailService{
     @Override
     public void sendForgotPasswordEmail(String recipientEmail, String recipientName, String token, String tenantSlug) {
         try{
-            Context context = new Context();
+            Context context = context();
             String resetPasswordUrl = tenantLinkBuilder.resetPasswordLink(tenantSlug, token);
             context.setVariable("recipientName", recipientName);
             context.setVariable("resetPasswordLink", resetPasswordUrl);
@@ -108,7 +112,7 @@ public class EmailServiceImpl implements EmailService{
     @Override
     public void sendStoreLoginLinkEmail(String ownerEmail, String storeName, String tenantSlug) {
         try{
-            Context context = new Context();
+            Context context = context();
             context.setVariable("storeName", storeName);
             context.setVariable("loginLink", tenantLinkBuilder.adminLoginLink(tenantSlug)
                     .orElseThrow(() -> new IllegalStateException("No tenant origin for tenant " + tenantSlug)));
@@ -124,7 +128,7 @@ public class EmailServiceImpl implements EmailService{
     @Override
     public void sendOtpEmail(String recipientEmail, String otpCode) {
         try{
-            Context context = new Context();
+            Context context = context();
             context.setVariable("otpCode", otpCode);
 
             String htmlContent = templateEngine.process("verify-otp", context);
@@ -139,7 +143,7 @@ public class EmailServiceImpl implements EmailService{
     @Override
     public void notifyCustomerOnOrderStatusChange(OrderStatusChangeEvent event) {
         try{
-            Context context = new Context();
+            Context context = context();
             context.setVariable("orderNumber", event.orderNumber());
             context.setVariable("orderStatus", event.status());
 
@@ -153,6 +157,13 @@ public class EmailServiceImpl implements EmailService{
     }
 
     // HELPER METHODS
+
+    /** BRAND-01: every template gets {@code appName} (APP_NAME), never a hard-coded product name. */
+    private Context context() {
+        Context context = new Context();
+        context.setVariable("appName", appName);
+        return context;
+    }
 
     /**
      * EVT-01b (L2): the receipt, admin payment and admin new-order e-mails run from the side-effect outbox, so they

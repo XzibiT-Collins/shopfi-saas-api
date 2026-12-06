@@ -39,14 +39,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureMockMvc
 // CORS uses an exact-match origin list (SecurityConfig), so the tenant origins used below are listed explicitly.
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "tenant.header-resolution.enabled=true",
-        "cors.allowed-origins=https://acme.shopfi.test,https://bravo.shopfi.test,https://susp.shopfi.test,https://nobody.shopfi.test"
+        "cors.allowed-origins=https://acme.example.test,https://bravo.example.test,https://susp.example.test,https://nobody.example.test"
 })
 class TenantJwtIsolationTest extends AbstractPostgresIntegrationTest {
 
-    static final String ACME_ORIGIN = "https://acme.shopfi.test";
-    static final String BRAVO_ORIGIN = "https://bravo.shopfi.test";
+    static final String ACME_ORIGIN = "https://acme.example.test";
+    static final String BRAVO_ORIGIN = "https://bravo.example.test";
 
     @Autowired MockMvc mvc;
     @Autowired JWTUtil jwtUtil;
@@ -101,7 +101,7 @@ class TenantJwtIsolationTest extends AbstractPostgresIntegrationTest {
         for (TestTenant t : new TestTenant[]{acme, bravo}) {
             clearLookups();
             MvcResult r = mvc.perform(post("/api/v1/auth/login")
-                            .header("Origin", "https://" + t.slug() + ".shopfi.test")
+                            .header("Origin", "https://" + t.slug() + ".example.test")
                             .contentType("application/json")
                             .content("{\"email\":\"" + t.adminEmail() + "\",\"password\":\"" + t.adminPassword() + "\"}"))
                     .andReturn();
@@ -246,9 +246,9 @@ class TenantJwtIsolationTest extends AbstractPostgresIntegrationTest {
         TestTenant susp = tenants.ensureTenant("susp");
         String token = accessTokenFor(susp);
         clearLookups();
-        mvc.perform(get("/api/v1/auth/me").header("Origin", "https://susp.shopfi.test").cookie(new Cookie("accessToken", token)))
+        mvc.perform(get("/api/v1/auth/me").header("Origin", "https://susp.example.test").cookie(new Cookie("accessToken", token)))
                 .andExpect(r -> assertThat(r.getResponse().getStatus()).isEqualTo(423));
-        mvc.perform(post("/api/v1/auth/login").header("Origin", "https://susp.shopfi.test")
+        mvc.perform(post("/api/v1/auth/login").header("Origin", "https://susp.example.test")
                         .contentType("application/json")
                         .content("{\"email\":\"" + susp.adminEmail() + "\",\"password\":\"" + susp.adminPassword() + "\"}"))
                 .andExpect(r -> assertThat(r.getResponse().getStatus()).isEqualTo(423));
@@ -257,7 +257,7 @@ class TenantJwtIsolationTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void ac5_unknownOrigin_is404_throughFullChain() throws Exception {
-        mvc.perform(get("/api/v1/category").header("Origin", "https://nobody.shopfi.test"))
+        mvc.perform(get("/api/v1/category").header("Origin", "https://nobody.example.test"))
                 .andExpect(r -> assertThat(r.getResponse().getStatus()).isEqualTo(404));
     }
 

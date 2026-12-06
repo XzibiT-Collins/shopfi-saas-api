@@ -68,7 +68,7 @@ class RequestPathsTest {
                 new PlatformCorsProperties(), new TenantResolutionProperties(), new MockEnvironment());
         for (String uri : List.of("/api/v1/%70latform/auth/login", "/api/v1/plat%66orm/auth/login", "/api/v1/%50LATFORM/tenants")) {
             MockHttpServletRequest r = req(uri);
-            r.addHeader("Origin", "https://acme.shopfi.test");
+            r.addHeader("Origin", "https://acme.example.test");
             CorsConfiguration c = source.getCorsConfiguration(r);
             assertThat(c.getAllowedOrigins()).as("platform zone, tenant origin denied: " + uri).isEmpty();
         }
@@ -96,7 +96,7 @@ class RequestPathsTest {
             }
         };
         MockHttpServletRequest r = req("/api/v1/%70latform/auth/login");
-        r.addHeader("Origin", "https://acme.shopfi.test");
+        r.addHeader("Origin", "https://acme.example.test");
         filter.doFilter(r, new MockHttpServletResponse(), chain);
         assertThat(seen.get()).isEqualTo(TenantScope.PLATFORM);
         Mockito.verifyNoInteractions(registry);

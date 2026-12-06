@@ -14,8 +14,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** TENANT-10 AC1: the unauthenticated POST /test/ws trigger no longer exists (test + pgtest profiles). */
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "cors.allowed-origins=https://acme.shopfi.test"
+        "tenant.base-domain=example.test",
+        "cors.allowed-origins=https://acme.example.test"
 })
 class TestEndpointRemovedTest extends AbstractPostgresIntegrationTest {
 
@@ -36,7 +36,7 @@ class TestEndpointRemovedTest extends AbstractPostgresIntegrationTest {
     @Test
     void testWsForARealTenantIsUnauthorizedOrNotFound_neverServed() throws Exception {
         tenants.ensureTenant("acme");
-        int status = mvc.perform(post("/test/ws").header("Origin", "https://acme.shopfi.test"))
+        int status = mvc.perform(post("/test/ws").header("Origin", "https://acme.example.test"))
                 .andReturn().getResponse().getStatus();
         assertThat(status).as("a real, resolvable tenant: the path is simply not served").isIn(401, 404);
     }
@@ -48,7 +48,7 @@ class TestEndpointRemovedTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void testWsRejectedWithTenantOrigin() throws Exception {
-        int status = mvc.perform(post("/test/ws").header("Origin", "https://acme.shopfi.test"))
+        int status = mvc.perform(post("/test/ws").header("Origin", "https://acme.example.test"))
                 .andReturn().getResponse().getStatus();
         assertThat(status).isIn(401, 403, 404);
     }

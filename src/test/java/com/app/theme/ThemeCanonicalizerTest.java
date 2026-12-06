@@ -183,8 +183,8 @@ class ThemeCanonicalizerTest {
     @Test
     void logoKeptBackgroundNulled_logoMissingBecomesNull() {
         ObjectNode in = defaults();
-        in.with("assets").putObject("logo").put("alt", "x").put("url", "https://res.cloudinary.com/test/image/upload/shopfi/a/branding/logo.png");
-        in.with("assets").putObject("background").put("url", "https://res.cloudinary.com/test/image/upload/shopfi/a/branding/background.png");
+        in.with("assets").putObject("logo").put("alt", "x").put("url", "https://res.cloudinary.com/test/image/upload/stores/a/branding/logo.png");
+        in.with("assets").putObject("background").put("url", "https://res.cloudinary.com/test/image/upload/stores/a/branding/background.png");
         ObjectNode out = run(in, currentMorrow());
         assertThat(out.at("/assets/logo/alt").asText()).isEqualTo("x");
         assertThat(out.at("/assets/background").isNull()).isTrue();
@@ -345,7 +345,7 @@ class ThemeCanonicalizerTest {
         assertThat(f.get("id").asText()).isEqualTo("footer");
         assertThat(f.at("/props").fieldNames()).toIterable().containsExactly("linkGroups");
         assertThat(f.at("/props/linkGroups")).isEqualTo(section(acme(), "footer").at("/props/linkGroups"));
-        assertThat(out.toString()).doesNotContain("Fragrance, simply.").doesNotContain("Acme Perfumes Ltd").doesNotContain("instagram.com/acmeperfumes");
+        assertThat(out.toString()).doesNotContain("Fragrance, simply.").doesNotContain("Acme Widgets Ltd").doesNotContain("instagram.com/acmewidgets");
         ObjectNode none = acme();
         ((ObjectNode) section(none, "footer").get("props")).putArray("linkGroups");
         assertThat(run(none, currentMorrow()).at("/pages/footer")).isEmpty();

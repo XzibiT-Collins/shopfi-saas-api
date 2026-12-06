@@ -2,7 +2,7 @@ package com.app.theme;
 
 import com.app.tenancy.TenantContext;
 import com.app.tenancy.TenantScope;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -11,11 +11,10 @@ import java.util.regex.Pattern;
 /**
  * Validates and stores tenant branding images. The type is decided by sniffing magic bytes (PNG/JPEG/WebP
  * only); the client's Content-Type must agree but is never trusted and the filename is ignored. The Cloudinary
- * folder is {@code shopfi/<tenantSlug>/branding} with the slug taken from {@link TenantContext}, never from
- * input; if no tenant is bound the call fails.
+ * folder is {@code <storage.cloudinary.folder>/<tenantSlug>/branding} with the slug taken from {@link TenantContext}, never
+ * from input; if no tenant is bound the call fails.
  */
 @Service
-@RequiredArgsConstructor
 public class BrandingUploadService {
 
     public static final int MAX_DIMENSION_PX = 4096;
@@ -38,7 +37,25 @@ public class BrandingUploadService {
         }
     }
 
+    /** BRAND-01: allowed values of {@code storage.cloudinary.folder} (no '_', so it can never look like a transformation). */
+    public static final Pattern FOLDER = Pattern.compile("^[a-z0-9][a-z0-9-]{0,63}$");
+
     private final BrandingStorage storage;
+    private final String rootFolder;
+
+    public BrandingUploadService(BrandingStorage storage, @Value("${storage.cloudinary.folder}") String rootFolder) {
+        this.storage = storage;
+        this.rootFolder = requireFolder(rootFolder);
+    }
+
+    /** BRAND-01: the configured Cloudinary root folder, checked once at startup. */
+    public static String requireFolder(String folder) {
+        if (folder == null || !FOLDER.matcher(folder).matches()) {
+            throw new IllegalStateException("storage.cloudinary.folder (env CLOUDINARY_FOLDER) must be 1-64 lower-case letters, "
+                    + "digits or '-', starting with a letter or digit");
+        }
+        return folder;
+    }
 
     /** Slug of the bound tenant. @throws IllegalStateException when no (valid) tenant is bound */
     public static String currentSlug() {
@@ -51,8 +68,8 @@ public class BrandingUploadService {
     }
 
     /** Folder for the bound tenant. @throws IllegalStateException when no (valid) tenant is bound */
-    public static String brandingFolder() {
-        return "shopfi/" + currentSlug() + "/branding";
+    public String brandingFolder() {
+        return rootFolder + "/" + currentSlug() + "/branding";
     }
 
     /** Fixed public id (no client-controlled characters). */

@@ -57,8 +57,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @TestPropertySource(properties = {
         "spring.datasource.hikari.maximum-pool-size=3",
         "spring.datasource.hikari.minimum-idle=1",
-        "tenant.base-domain=shopfi.test",
-        "cors.allowed-origins=https://thmcata.shopfi.test,https://thmcatb.shopfi.test"
+        "tenant.base-domain=example.test",
+        "cors.allowed-origins=https://thmcata.example.test,https://thmcatb.example.test"
 })
 class ThemeCatalogHttpIntegrationTest extends AbstractPostgresIntegrationTest {
 
@@ -77,8 +77,8 @@ class ThemeCatalogHttpIntegrationTest extends AbstractPostgresIntegrationTest {
         }
     }
 
-    static final String A = "https://thmcata.shopfi.test";
-    static final String B = "https://thmcatb.shopfi.test";
+    static final String A = "https://thmcata.example.test";
+    static final String B = "https://thmcatb.example.test";
     static final String URL = "/api/v1/theme";
     static final String MORROW_PRIMARY = "#35432f";
 
@@ -352,8 +352,8 @@ class ThemeCatalogHttpIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(s.at("/pages/home/0/props/subheading").asText()).isEqualTo("Small batch");
         assertThat(s.at("/pages/home/0/props/ctaLabel").asText()).isEqualTo("Browse");
         assertThat(s.at("/pages/home/0/props/imageAlt").asText()).isEqualTo("Bottles");
-        assertThat(s.at("/pages/home/0/props/imageUrl").asText()).contains("/shopfi/thmcata/branding/section-hero");
-        assertThat(s.at("/assets/logo/url").asText()).contains("/shopfi/thmcata/branding/logo");
+        assertThat(s.at("/pages/home/0/props/imageUrl").asText()).contains("/stores/thmcata/branding/section-hero");
+        assertThat(s.at("/assets/logo/url").asText()).contains("/stores/thmcata/branding/logo");
         assertThat(s.at("/assets/background").isNull()).isTrue();
         assertThat(storage.uploads).hasSize(2); // logo + hero; the background part is ignored, nothing uploaded for it
         assertSchemaValid(s);

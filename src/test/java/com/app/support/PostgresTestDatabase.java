@@ -15,22 +15,22 @@ import java.util.List;
  * <p>Settings come from environment variables, with defaults matching the local test role
  * described in QUICK_START.md:
  * <ul>
- *   <li>{@code SHOPFI_TEST_DB_URL} (default {@code jdbc:postgresql://localhost:5432/shopfi_test})</li>
- *   <li>{@code SHOPFI_TEST_DB_USER} (default {@code shopfi_test})</li>
- *   <li>{@code SHOPFI_TEST_DB_PASSWORD} (default {@code shopfi_test}; a throwaway local-only credential)</li>
+ *   <li>{@code APP_TEST_DB_URL} (default {@code jdbc:postgresql://localhost:5432/app_test})</li>
+ *   <li>{@code APP_TEST_DB_USER} (default {@code app_test})</li>
+ *   <li>{@code APP_TEST_DB_PASSWORD} (default {@code app_test}; a throwaway local-only credential)</li>
  * </ul>
- * Set {@code SHOPFI_TEST_DB_REQUIRED=true} to fail (instead of skip) when the database is unreachable.
+ * Set {@code APP_TEST_DB_REQUIRED=true} to fail (instead of skip) when the database is unreachable.
  *
  * <p>Only the schemas the app creates ({@code master}, {@code tenant_template}, {@code tenant_*}) are ever
  * dropped, so point this at a dedicated database, never at one holding real data. {@link TestDatabaseGuard} enforces
- * it: the database name must start with {@code shopfi_test} or end with {@code _test} / {@code _integ} and the host
- * must be local (override: {@code SHOPFI_TEST_DB_ALLOW_REMOTE=true}); otherwise no DROP is issued.
+ * it: the database name must start with {@code app_test} or end with {@code _test} / {@code _integ} and the host
+ * must be local (override: {@code APP_TEST_DB_ALLOW_REMOTE=true}); otherwise no DROP is issued.
  */
 public final class PostgresTestDatabase {
 
-    public static final String URL = env("SHOPFI_TEST_DB_URL", "jdbc:postgresql://localhost:5432/shopfi_test");
-    public static final String USER = env("SHOPFI_TEST_DB_USER", "shopfi_test");
-    public static final String PASSWORD = env("SHOPFI_TEST_DB_PASSWORD", "shopfi_test");
+    public static final String URL = env("APP_TEST_DB_URL", "jdbc:postgresql://localhost:5432/app_test");
+    public static final String USER = env("APP_TEST_DB_USER", "app_test");
+    public static final String PASSWORD = env("APP_TEST_DB_PASSWORD", "app_test");
 
     private PostgresTestDatabase() {
     }
@@ -41,7 +41,7 @@ public final class PostgresTestDatabase {
     }
 
     public static boolean required() {
-        return Boolean.parseBoolean(System.getenv("SHOPFI_TEST_DB_REQUIRED"));
+        return Boolean.parseBoolean(System.getenv("APP_TEST_DB_REQUIRED"));
     }
 
     public static Connection connect() throws SQLException {

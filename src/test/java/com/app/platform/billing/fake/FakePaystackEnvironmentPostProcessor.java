@@ -28,7 +28,7 @@ public final class FakePaystackEnvironmentPostProcessor implements EnvironmentPo
                 host = first == null ? null : first.split(",")[0].trim();
             }
             if (host == null || host.isBlank()) {
-                host = "shopfi.test";
+                host = "example.test";
                 m.put("tenant.platform-domains", host);
             }
             m.put("billing.callback-base-url", "https://" + host);
@@ -42,8 +42,8 @@ public final class FakePaystackEnvironmentPostProcessor implements EnvironmentPo
                 "billing.paystack.checkout-url-prefix", fake.checkoutPrefix(),
                 // a dedicated billing key (LIVE activation requires one); the missing-key tests blank it for one call
                 "billing.encryption.key", "a-dedicated-billing-key-for-tests-0123456789",
-                "billing.webhook-base-url", "https://api.shopfi.test",
-                "billing.callback-base-url", "https://shopfi.test")));
+                "billing.webhook-base-url", "https://api.example.test",
+                "billing.callback-base-url", "https://example.test")));
     }
 
     private static String domain(ConfigurableEnvironment environment, String key) {

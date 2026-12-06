@@ -173,7 +173,7 @@ public class PlatformRefundService {
                 tx.executeWithoutResult(s -> refundApply.apply(prep.env(), event, v, admin));
             } catch (RuntimeException e) {
                 // Paystack HAS the refund: the request stays PENDING (202, stored with the key) and the webhook or reconciliation applies it
-                meters.counter("shopfi.billing.refund.unresolved").increment();
+                meters.counter("app.billing.refund.unresolved").increment();
             }
         } else if (res instanceof PaystackResult.Unavailable<RefundResult> u && notSent(u.reason())) {
             failRequest(refundId, prep, admin, "NOT_SENT");
@@ -184,7 +184,7 @@ public class PlatformRefundService {
         } else if (res instanceof PaystackResult.Rejected<RefundResult>) {
             failRequest(refundId, prep, admin, "REJECTED"); // Paystack understood and refused: no refund exists
         } else {
-            meters.counter("shopfi.billing.refund.unresolved").increment(); // unknown outcome: PENDING, never sent again from here
+            meters.counter("app.billing.refund.unresolved").increment(); // unknown outcome: PENDING, never sent again from here
         }
         try {
             ConsoleViews.Refund view = refundView(refundId);
@@ -232,17 +232,17 @@ public class PlatformRefundService {
         if (res instanceof PaystackResult.Ok<Transaction> ok) {
             Transaction t = ok.value();
             if ("success".equals(t.status()) && p.reference().equals(t.reference()) && "GHS".equals(t.currency()) && t.amountPesewas() > 0) {
-                meters.counter("shopfi.billing.refund.flagged-verify", "outcome", "success").increment();
+                meters.counter("app.billing.refund.flagged-verify", "outcome", "success").increment();
                 return new Verified(t.amountPesewas(), t.currency(), t.customerEmail(), t.customerCode(), t.paidAt(), clock.now());
             }
-            meters.counter("shopfi.billing.refund.flagged-verify", "outcome", "not-refundable").increment();
+            meters.counter("app.billing.refund.flagged-verify", "outcome", "not-refundable").increment();
             throw BillingErrors.refundNotAllowed("PAYMENT_NOT_SUCCESSFUL");
         }
         if (res instanceof PaystackResult.NotConfigured<Transaction> || res instanceof PaystackResult.KeyRejected<Transaction>) {
             throw BillingErrors.billingNotConfigured();
         }
         if (res instanceof PaystackResult.Rejected<Transaction>) {
-            meters.counter("shopfi.billing.refund.flagged-verify", "outcome", "not-refundable").increment();
+            meters.counter("app.billing.refund.flagged-verify", "outcome", "not-refundable").increment();
             throw BillingErrors.refundNotAllowed("PAYMENT_NOT_SUCCESSFUL"); // Paystack does not know it as a transaction: nothing to refund
         }
         throw BillingErrors.providerUnavailable(); // unknown: nothing was written, the key is free, the admin tries again

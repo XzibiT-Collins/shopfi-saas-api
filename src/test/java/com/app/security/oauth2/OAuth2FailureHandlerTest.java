@@ -27,7 +27,7 @@ class OAuth2FailureHandlerTest {
     }
 
     private OAuth2AuthenticationFailureHandler handler(OAuth2RedirectValidator validator) {
-        TenantLinkBuilder links = TestLinkBuilders.linkBuilder("shopfi.test", "http://localhost:3000/reset-password");
+        TenantLinkBuilder links = TestLinkBuilders.linkBuilder("example.test", "http://localhost:3000/reset-password");
         OAuth2AuthenticationFailureHandler h = new OAuth2AuthenticationFailureHandler(validator, links);
         ReflectionTestUtils.setField(h, "fallbackRedirectUri", "https://fallback.example.com/oauth2/redirect");
         return h;
@@ -47,12 +47,12 @@ class OAuth2FailureHandlerTest {
     @Test
     void tenantKnown_validatedRedirectUriIsUsed_withFixedErrorCode() throws Exception {
         OAuth2RedirectValidator v = mock(OAuth2RedirectValidator.class);
-        when(v.isAllowedForTenant("https://acme.shopfi.test/oauth2/return", "acme")).thenReturn(true);
+        when(v.isAllowedForTenant("https://acme.example.test/oauth2/return", "acme")).thenReturn(true);
         TenantContext.set(TenantIdentity.tenant("acme", "tenant_acme"));
 
-        String loc = locationFor(handler(v), "https://acme.shopfi.test/oauth2/return");
+        String loc = locationFor(handler(v), "https://acme.example.test/oauth2/return");
 
-        assertThat(loc).isEqualTo("https://acme.shopfi.test/oauth2/return?error=oauth2_failed");
+        assertThat(loc).isEqualTo("https://acme.example.test/oauth2/return?error=oauth2_failed");
         assertThat(loc).doesNotContain("secret").doesNotContain("jane");
     }
 
@@ -64,7 +64,7 @@ class OAuth2FailureHandlerTest {
 
         String loc = locationFor(handler(v), "https://evil.example.net/steal");
 
-        assertThat(loc).isEqualTo("https://acme.shopfi.test/login?error=oauth2_failed");
+        assertThat(loc).isEqualTo("https://acme.example.test/login?error=oauth2_failed");
     }
 
     @Test

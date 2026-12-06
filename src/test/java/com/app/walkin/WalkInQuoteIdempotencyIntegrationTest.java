@@ -136,7 +136,7 @@ class WalkInQuoteIdempotencyIntegrationTest extends AbstractCheckoutIntegrationT
 
     @Test
     void quoteReturnsServerComputedTotalsAndWritesNothing() throws Exception {
-        long p = product(acme, "Quote Perfume", "50.00", 10);
+        long p = product(acme, "Quote Widget", "50.00", 10);
         String before = snapshot(p);
 
         Map<String, Object> req = new LinkedHashMap<>();
@@ -222,7 +222,7 @@ class WalkInQuoteIdempotencyIntegrationTest extends AbstractCheckoutIntegrationT
 
     @Test
     void sameKeySameBodyReturnsTheSameOrderWithoutASecondSale() throws Exception {
-        long p = product(acme, "Idem Perfume", "50.00", 10);
+        long p = product(acme, "Idem Widget", "50.00", 10);
         Map<String, Object> req = sale(p, 2);
 
         MvcResult first = place(req, "walkin-key-0001");

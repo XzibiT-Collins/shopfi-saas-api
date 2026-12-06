@@ -26,7 +26,7 @@ class ResendMailTransportTest {
                 .andExpect(header("Content-Type", MediaType.APPLICATION_JSON_VALUE))
                 .andExpect(content().json("""
                         {
-                          "from": "Perfume Budget <sender@example.com>",
+                          "from": "Widget Budget <sender@example.com>",
                           "to": ["user@example.com"],
                           "subject": "Hello",
                           "html": "<strong>hello</strong>"
@@ -39,7 +39,7 @@ class ResendMailTransportTest {
                 "resend-api-key",
                 "https://api.resend.com",
                 "sender@example.com",
-                "Perfume Budget"
+                "Widget Budget"
         );
 
         transport.send(new MailMessage("ignored@example.com", "user@example.com", "Hello", "<strong>hello</strong>"));

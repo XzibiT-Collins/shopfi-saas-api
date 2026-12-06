@@ -17,21 +17,21 @@ class TestDatabaseGuardTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "jdbc:postgresql://localhost:5432/shopfi_test",
-            "jdbc:postgresql://localhost/shopfi_test",
-            "jdbc:postgresql://127.0.0.1:5432/shopfi_integ",
-            "jdbc:postgresql://localhost:5432/shopfi_test_2?user=a&password=b",
+            "jdbc:postgresql://localhost:5432/app_test",
+            "jdbc:postgresql://localhost/app_test",
+            "jdbc:postgresql://127.0.0.1:5432/app_integ",
+            "jdbc:postgresql://localhost:5432/app_test_2?user=a&password=b",
             "jdbc:postgresql://localhost:5432/orders_test",
             "jdbc:postgresql://localhost:5432/Shop_INTEG",
             "jdbc:postgresql://[::1]:5432/ci_test",
-            "jdbc:postgresql://localhost:5432/shopfi_test_ci42"})
+            "jdbc:postgresql://localhost:5432/app_test_ci42"})
     void disposableLocalDatabasesAreAccepted(String url) {
         assertThatCode(() -> TestDatabaseGuard.requireDisposable(url, NO_ENV)).doesNotThrowAnyException();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "jdbc:postgresql://localhost:5432/shopfi",
+            "jdbc:postgresql://localhost:5432/app",
             "jdbc:postgresql://localhost:5432/postgres",
             "jdbc:postgresql://localhost:5432/latest_orders",
             "jdbc:postgresql://localhost:5432/contest",
@@ -39,22 +39,22 @@ class TestDatabaseGuardTest {
             "jdbc:postgresql://localhost:5432/test_prod",
             "jdbc:postgresql://localhost:5432/prod_test_backup",
             // FIX-H (FIX-G review L6): a bare prefix match let these through
-            "jdbc:postgresql://localhost:5432/shopfi_testing",
-            "jdbc:postgresql://localhost:5432/shopfi_testprod",
-            "jdbc:postgresql://localhost:5432/shopfi_test_production",
-            "jdbc:postgresql://localhost:5432/shopfi_test_live",
-            "jdbc:postgresql://localhost:5432/shopfi_test_a_b",
-            "jdbc:postgresql://localhost:5432/shopfi_test__x",
-            "jdbc:postgresql://localhost:5432/shopfi_test-x",
-            "jdbc:postgresql://localhost:5432/shopfi_test_",
+            "jdbc:postgresql://localhost:5432/app_testing",
+            "jdbc:postgresql://localhost:5432/app_testprod",
+            "jdbc:postgresql://localhost:5432/app_test_production",
+            "jdbc:postgresql://localhost:5432/app_test_live",
+            "jdbc:postgresql://localhost:5432/app_test_a_b",
+            "jdbc:postgresql://localhost:5432/app_test__x",
+            "jdbc:postgresql://localhost:5432/app_test-x",
+            "jdbc:postgresql://localhost:5432/app_test_",
             "jdbc:postgresql://localhost:5432/prod_test",
             "jdbc:postgresql://localhost:5432/live_integ",
             "jdbc:postgresql://localhost:5432/main_test",
-            "jdbc:postgresql://localhost:5432/shopfi_test_averyveryverylongsuffix1",
+            "jdbc:postgresql://localhost:5432/app_test_averyveryverylongsuffix1",
             "jdbc:postgresql://localhost:5432/",
             "jdbc:postgresql://localhost:5432",
-            "jdbc:postgresql:shopfi_test",
-            "jdbc:mysql://localhost:3306/shopfi_test",
+            "jdbc:postgresql:app_test",
+            "jdbc:mysql://localhost:3306/app_test",
             "not a url", ""})
     void everythingElseIsRefusedBeforeAnyConnection(String url) {
         assertThatThrownBy(() -> TestDatabaseGuard.requireDisposable(url, NO_ENV))
@@ -64,16 +64,16 @@ class TestDatabaseGuardTest {
 
     @Test
     void aTestNamedDatabaseOnARemoteHostIsRefusedUnlessOverridden() {
-        String remote = "jdbc:postgresql://db.example.com:5432/shopfi_test";
+        String remote = "jdbc:postgresql://db.example.com:5432/app_test";
         assertThatThrownBy(() -> TestDatabaseGuard.requireDisposable(remote, NO_ENV))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("non-local host");
-        assertThatThrownBy(() -> TestDatabaseGuard.requireDisposable(remote, Map.of("SHOPFI_TEST_DB_ALLOW_REMOTE", "false")))
+        assertThatThrownBy(() -> TestDatabaseGuard.requireDisposable(remote, Map.of("APP_TEST_DB_ALLOW_REMOTE", "false")))
                 .isInstanceOf(IllegalStateException.class);
-        assertThatCode(() -> TestDatabaseGuard.requireDisposable(remote, Map.of("SHOPFI_TEST_DB_ALLOW_REMOTE", "true")))
+        assertThatCode(() -> TestDatabaseGuard.requireDisposable(remote, Map.of("APP_TEST_DB_ALLOW_REMOTE", "true")))
                 .doesNotThrowAnyException();
         // the override never relaxes the name rule
         assertThatThrownBy(() -> TestDatabaseGuard.requireDisposable("jdbc:postgresql://db.example.com/prod",
-                Map.of("SHOPFI_TEST_DB_ALLOW_REMOTE", "true"))).isInstanceOf(IllegalStateException.class);
+                Map.of("APP_TEST_DB_ALLOW_REMOTE", "true"))).isInstanceOf(IllegalStateException.class);
     }
 
     /** AC2: dropAppSchemas on a rejected URL fails fast; the guard runs before a connection exists, so no DROP can be issued. */

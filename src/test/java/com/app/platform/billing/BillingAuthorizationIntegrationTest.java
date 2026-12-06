@@ -76,7 +76,7 @@ class BillingAuthorizationIntegrationTest extends AbstractBillingIntegrationTest
             assertThat(call(put(CREDS + "/test").cookie(adminCookie).header("Origin", CONSOLE).contentType(type).content(credBody(TEST_PK, TEST_SK))).getStatus())
                     .as(type).isEqualTo(415);
         }
-        for (String origin : List.of("https://evil.example", "https://acme.shopfi.test")) {
+        for (String origin : List.of("https://evil.example", "https://acme.example.test")) {
             assertThat(call(put(SETTINGS).cookie(adminCookie).header("Origin", origin).contentType("application/json").content(body)).getStatus())
                     .as(origin).isEqualTo(403);
             assertThat(call(put(CREDS + "/test").cookie(adminCookie).header("Origin", origin).contentType("application/json")

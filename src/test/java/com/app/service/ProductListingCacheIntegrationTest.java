@@ -69,8 +69,8 @@ class ProductListingCacheIntegrationTest extends AbstractPostgresIntegrationTest
         Pageable pageable = PageRequest.of(0, 10);
         Product product = Product.builder()
                 .id(1L)
-                .name("Cached Perfume")
-                .slug("cached-perfume")
+                .name("Cached Widget")
+                .slug("cached-widget")
                 .shortDescription("Short")
                 .price(new Money(new BigDecimal("100.00"), com.app.enums.CurrencyCode.GHS))
                 .stockQuantity(5)
@@ -101,8 +101,8 @@ class ProductListingCacheIntegrationTest extends AbstractPostgresIntegrationTest
     void getFeaturedProducts_CachesRepeatedRequests() {
         Product product = Product.builder()
                 .id(2L)
-                .name("Featured Perfume")
-                .slug("featured-perfume")
+                .name("Featured Widget")
+                .slug("featured-widget")
                 .shortDescription("Short")
                 .price(new Money(new BigDecimal("150.00"), CurrencyCode.GHS))
                 .stockQuantity(5)
@@ -125,8 +125,8 @@ class ProductListingCacheIntegrationTest extends AbstractPostgresIntegrationTest
     void getProductDetailsPage_CachesDataAndHitsRepositoryOnce() {
         Product product = Product.builder()
                 .id(3L)
-                .name("Detail Perfume")
-                .slug("detail-perfume")
+                .name("Detail Widget")
+                .slug("detail-widget")
                 .shortDescription("Short")
                 .description("Detailed")
                 .price(new Money(new BigDecimal("175.00"), CurrencyCode.GHS))
@@ -134,14 +134,14 @@ class ProductListingCacheIntegrationTest extends AbstractPostgresIntegrationTest
                 .isActive(true)
                 .isEnlisted(true)
                 .build();
-        when(productRepository.findBySlugAndIsActiveTrueAndIsEnlistedTrue("detail-perfume"))
+        when(productRepository.findBySlugAndIsActiveTrueAndIsEnlistedTrue("detail-widget"))
                 .thenReturn(java.util.Optional.of(product));
 
-        ProductDetailsPageResponse first = productService.getProductDetailsPage("detail-perfume");
-        ProductDetailsPageResponse second = productService.getProductDetailsPage("detail-perfume");
+        ProductDetailsPageResponse first = productService.getProductDetailsPage("detail-widget");
+        ProductDetailsPageResponse second = productService.getProductDetailsPage("detail-widget");
 
-        assertEquals("detail-perfume", first.slug());
-        assertEquals("detail-perfume", second.slug());
-        verify(productRepository, times(1)).findBySlugAndIsActiveTrueAndIsEnlistedTrue("detail-perfume");
+        assertEquals("detail-widget", first.slug());
+        assertEquals("detail-widget", second.slug());
+        verify(productRepository, times(1)).findBySlugAndIsActiveTrueAndIsEnlistedTrue("detail-widget");
     }
 }

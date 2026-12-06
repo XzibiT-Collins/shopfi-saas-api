@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * resolves a real tenant (Origin wins) and when it names another tenant (no cross-tenant steering).
  */
 @ActiveProfiles("prod")
-@TestPropertySource(properties = {"tenant.base-domain=shopfi.test", "tenant.header-resolution.enabled=false"})
+@TestPropertySource(properties = {"tenant.base-domain=example.test", "tenant.header-resolution.enabled=false"})
 class TenantHeaderDisabledPropertyTest extends AbstractPostgresIntegrationTest {
 
     @Autowired TenantResolutionFilter filter;
@@ -50,7 +50,7 @@ class TenantHeaderDisabledPropertyTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void headerCannotSteerAwayFromOriginTenant() throws Exception {
-        assertThat(bound("https://acme.shopfi.test", "bravo").slug()).isEqualTo("acme");
+        assertThat(bound("https://acme.example.test", "bravo").slug()).isEqualTo("acme");
     }
 
     @Test

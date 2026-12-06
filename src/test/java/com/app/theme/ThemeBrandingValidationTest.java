@@ -17,7 +17,7 @@ import static org.mockito.Mockito.mock;
 /** Owner decisions 2026-11-24: caps, enums and error codes of the announcement, story, footer links and social links. */
 class ThemeBrandingValidationTest {
 
-    final ThemeValidator validator = new ThemeValidator(MAPPER, mock(ProductRepository.class), mock(CategoryRepository.class), "test");
+    final ThemeValidator validator = new ThemeValidator(MAPPER, mock(ProductRepository.class), mock(CategoryRepository.class), "test", "stores");
     final ThemeCanonicalizer canon = new ThemeCanonicalizer(new ThemeCatalog(MAPPER), MAPPER);
 
     /** A canonical document with every branding member filled in. */

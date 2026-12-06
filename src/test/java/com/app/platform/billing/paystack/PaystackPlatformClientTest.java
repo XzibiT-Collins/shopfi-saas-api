@@ -52,7 +52,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PaystackPlatformClientTest {
 
     static final String SECRET = "sk_test_DOCSEXAMPLEONLYNOTAKEY0002";
-    static final String CALLBACK = "https://api.shopfi.test/api/v1/platform/onboarding/card/callback";
+    static final String CALLBACK = "https://api.example.test/api/v1/platform/onboarding/card/callback";
 
     FakePaystackServer fake;
     MutableClock clock;
@@ -60,7 +60,7 @@ class PaystackPlatformClientTest {
     PaystackPlatformClient client;
 
     static BillingProperties props(String base, String checkoutPrefix, int readMs, int maxConcurrent) {
-        return new BillingProperties(base, base, checkoutPrefix, "https://api.shopfi.test", "https://api.shopfi.test", 1000, readMs, maxConcurrent);
+        return new BillingProperties(base, base, checkoutPrefix, "https://api.example.test", "https://api.example.test", 1000, readMs, maxConcurrent);
     }
 
     PaystackPlatformClient newClient(BillingProperties props, Optional<String> secret) {
@@ -223,7 +223,7 @@ class PaystackPlatformClientTest {
 
     @Test
     void aCallbackUrlOutsideTheConfiguredBaseIsRefusedBeforeAnythingIsSent() {
-        for (String bad : new String[]{"https://evil.example/cb", "https://api.shopfi.test.evil.example/cb", "http://api.shopfi.test/cb", null, "/relative"}) {
+        for (String bad : new String[]{"https://evil.example/cb", "https://api.example.test.evil.example/cb", "http://api.example.test/cb", null, "/relative"}) {
             assertThatThrownBy(() -> client.initialize(BillingEnvironment.TEST,
                     new InitializeCommand("o@acme.example", 100, "sub-card-t-abc", Map.of(), bad))).isInstanceOf(IllegalArgumentException.class);
         }

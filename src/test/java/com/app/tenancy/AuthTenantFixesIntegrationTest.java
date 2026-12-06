@@ -53,9 +53,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "tenant.header-resolution.enabled=true",
-        "cors.allowed-origins=https://acme.shopfi.test,https://bravo.shopfi.test",
+        "cors.allowed-origins=https://acme.example.test,https://bravo.example.test",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0",
         "application.auth.rate-limit.resend-otp-ip.capacity=6",
@@ -69,8 +69,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 })
 class AuthTenantFixesIntegrationTest extends AbstractPostgresIntegrationTest {
 
-    static final String ACME = "https://acme.shopfi.test";
-    static final String BRAVO = "https://bravo.shopfi.test";
+    static final String ACME = "https://acme.example.test";
+    static final String BRAVO = "https://bravo.example.test";
     static final String JSON = "application/json";
     static final AtomicInteger SEQ = new AtomicInteger();
 
@@ -99,7 +99,7 @@ class AuthTenantFixesIntegrationTest extends AbstractPostgresIntegrationTest {
     // ------------------------------------------------------------------------------------------ helpers
 
     static String origin(TestTenant t) {
-        return "https://" + t.slug() + ".shopfi.test";
+        return "https://" + t.slug() + ".example.test";
     }
 
     private MockHttpServletRequestBuilder with(MockHttpServletRequestBuilder b, String origin, Cookie... cookies) {
@@ -359,7 +359,7 @@ class AuthTenantFixesIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     private static final Pattern LINK = Pattern.compile(
-            "https://([a-z0-9-]+)\\.shopfi\\.test/reset-password\\?resetPasswordToken=([A-Za-z0-9_-]+)");
+            "https://([a-z0-9-]+)\\.example\\.test/reset-password\\?resetPasswordToken=([A-Za-z0-9_-]+)");
 
     private Matcher requestResetLink(TestTenant t, String email) throws Exception {
         Mockito.clearInvocations(mailTransport);

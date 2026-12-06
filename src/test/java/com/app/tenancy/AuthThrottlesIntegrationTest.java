@@ -24,9 +24,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** AUTH-02 AC3 on the real filter chain: forgot-password and resend-login-otp are throttled (429 + Retry-After). */
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "tenant.header-resolution.enabled=true",
-        "cors.allowed-origins=https://acme.shopfi.test",
+        "cors.allowed-origins=https://acme.example.test",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0",
         "application.auth.rate-limit.forgot-password-ip.capacity=50",
@@ -49,7 +49,7 @@ class AuthThrottlesIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     private MockHttpServletResponse send(String path, String json, String ip) throws Exception {
-        MockHttpServletRequestBuilder b = post(path).header("Origin", "https://acme.shopfi.test")
+        MockHttpServletRequestBuilder b = post(path).header("Origin", "https://acme.example.test")
                 .contentType("application/json").content(json);
         b.with(req -> {
             req.setRemoteAddr(ip);

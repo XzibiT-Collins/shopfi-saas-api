@@ -104,7 +104,7 @@ class WalkInOrderServiceImplTest {
 
         product = Product.builder()
                 .id(1L)
-                .name("Perfume A")
+                .name("Widget A")
                 .sku("SKU-1")
                 .price(new Money(new BigDecimal("100.00"), CurrencyCode.GHS))
                 .costPrice(new Money(new BigDecimal("60.00"), CurrencyCode.GHS))

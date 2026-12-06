@@ -62,7 +62,7 @@ public class WebhookEventWorker implements SmartLifecycle {
         try {
             return processor.processBatch(batchSize);
         } catch (RuntimeException | Error e) {
-            meters.counter("shopfi.billing.job.failures", "job", "webhook-worker").increment();
+            meters.counter("app.billing.job.failures", "job", "webhook-worker").increment();
             log.error("Billing webhook worker round failed ({}); the next round runs as scheduled", e.getClass().getSimpleName());
             return 0;
         } finally {

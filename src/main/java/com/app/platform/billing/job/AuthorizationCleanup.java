@@ -27,7 +27,7 @@ import java.util.Map;
  * and its ciphertext erased as soon as it is not needed: when it was REPLACED, {@code cardTokenRetentionDaysAfterEnd} days after
  * its subscription ENDED, and when its tenant was purged. Order: Paystack first, then ONE update that sets DEACTIVATED and nulls
  * the code and the fingerprint hash together; the display data and the reference stay. A failed call leaves the row untouched and
- * is retried with backoff; repeated failures raise {@code shopfi.billing.authorization.cleanup.failed} and an audit row.
+ * is retried with backoff; repeated failures raise {@code app.billing.authorization.cleanup.failed} and an audit row.
  */
 @Service
 @NotPlanGated(reason = "platform-scope billing job: master tables and Paystack only, never a tenant schema or a gated service")
@@ -101,7 +101,7 @@ public class AuthorizationCleanup {
                     audit.write(BillingActor.SYSTEM, r.tenantId(), r.slug(), "CARD_DEACTIVATED", r.reference(), null, null, Map.of("authorizationId", r.id()));
                 }
             });
-            meters.counter("shopfi.billing.authorization.deactivated").increment();
+            meters.counter("app.billing.authorization.deactivated").increment();
             return true;
         }
         return failed(r, now, res.getClass().getSimpleName());
@@ -119,7 +119,7 @@ public class AuthorizationCleanup {
             }
         });
         if (attempts >= ALERT_AFTER_ATTEMPTS) {
-            meters.counter("shopfi.billing.authorization.cleanup.failed").increment();
+            meters.counter("app.billing.authorization.cleanup.failed").increment();
             log.error("Card authorization {} could not be deactivated after {} attempts ({})", r.id(), attempts, why);
         }
         return false;

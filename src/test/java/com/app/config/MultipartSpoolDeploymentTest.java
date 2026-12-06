@@ -16,12 +16,12 @@ class MultipartSpoolDeploymentTest {
     @Test
     void dockerfileSetsAServiceOwnedSpoolDirectoryOutsideTmp() throws Exception {
         String docker = Files.readString(Path.of("Dockerfile"));
-        assertThat(docker).contains("ENV MULTIPART_TMP_DIR=/app/shopfi-multipart");
-        assertThat(docker).contains("chown appuser:appgroup /app/shopfi-multipart");
+        assertThat(docker).contains("ENV MULTIPART_TMP_DIR=/app/app-multipart");
+        assertThat(docker).contains("chown appuser:appgroup /app/app-multipart");
         assertThat(docker.indexOf("MULTIPART_TMP_DIR")).as("set before the service user takes over (USER appuser)")
                 .isLessThan(docker.indexOf("USER appuser"));
         // the directory name is the one MultipartTempDirInitializer recognises as ours
-        assertThat(Path.of("/app/shopfi-multipart").getFileName().toString()).isEqualTo(MultipartTempDirInitializer.DIR_NAME);
+        assertThat(Path.of("/app/app-multipart").getFileName().toString()).isEqualTo(MultipartTempDirInitializer.DIR_NAME);
     }
 
     @Test

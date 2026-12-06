@@ -72,7 +72,7 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
     }
 
     double stale() {
-        return meters.get("shopfi.billing.refund.pending.stale").tag("env", "TEST").gauge().value();
+        return meters.get("app.billing.refund.pending.stale").tag("env", "TEST").gauge().value();
     }
 
     /** The gauge counts every TEST refund PENDING for over an hour (other classes may have left some): what it must show now. */
@@ -94,14 +94,14 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         exec("CREATE FUNCTION master.bill06b_fail_adjustment() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'simulated failure'; END; $$ LANGUAGE plpgsql");
         exec("CREATE TRIGGER trg_bill06b_fail_adjustment BEFORE INSERT ON master.billing_adjustments FOR EACH ROW WHEN (NEW.tenant_id = " + tenantId
                 + ") EXECUTE FUNCTION master.bill06b_fail_adjustment()");
-        double unresolved = meters.counter("shopfi.billing.refund.unresolved").count();
+        double unresolved = meters.counter("app.billing.refund.unresolved").count();
         String key = idem();
         MockHttpServletResponse r = cPost("/payments/" + p + "/refund", json(5000), key);
         assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(202);
         conforms("RefundResultEnvelope", r);
         assertThat(body(r).at("/data/refund/status").asText()).isEqualTo("PENDING");
         assertThat(body(r).at("/data/payment/pendingRefundPesewas").asLong()).isEqualTo(5000);
-        assertThat(meters.counter("shopfi.billing.refund.unresolved").count()).isEqualTo(unresolved + 1);
+        assertThat(meters.counter("app.billing.refund.unresolved").count()).isEqualTo(unresolved + 1);
         long refundId = body(r).at("/data/refund/id").asLong();
         assertThat(refundStatus(refundId)).isEqualTo("PENDING");
         assertThat(fake.requests("POST", "/refund")).hasSize(1);
@@ -141,13 +141,13 @@ class ConsoleRefundRecoveryIntegrationTest extends AbstractConsoleIntegrationTes
         fake.outage(0);
         assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(2);
         // after the window, another complete listing without it: FAILED, NOT_RECEIVED, the amount is free again
-        double released = meters.counter("shopfi.billing.refund.released").count();
+        double released = meters.counter("app.billing.refund.released").count();
         reconcileAt(now.plus(Duration.ofHours(2)));
         assertThat(refundStatus(refundId)).isEqualTo("FAILED");
         assertThat(audit("REFUND_UNCONFIRMED")).isEqualTo(3);
         assertThat(lastAudit("REFUND_FAILED").get("reason")).isEqualTo("NOT_RECEIVED");
         assertThat(lastAudit("REFUND_FAILED").get("actor_type")).isEqualTo("SYSTEM");
-        assertThat(meters.counter("shopfi.billing.refund.released").count()).isEqualTo(released + 1);
+        assertThat(meters.counter("app.billing.refund.released").count()).isEqualTo(released + 1);
         assertThat(scalar("SELECT coalesce(sum(amount_pesewas), 0) FROM master.billing_refunds WHERE payment_id = ? AND status IN ('COMPLETED','PENDING')", p)).isZero();
         assertThat(scalar("SELECT count(*) FROM master.billing_adjustments WHERE payment_id = ?", p)).isZero();
         assertThat(counted(refundId)).isFalse();

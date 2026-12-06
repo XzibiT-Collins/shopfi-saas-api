@@ -32,7 +32,7 @@ class ProdProfileConfigTest {
                 "spring.security.oauth2.client.registration.google.client-secret",
                 "platform.encryption.key", "platform.api-base-url", "storage.cloudinary.api-key",
                 "storage.cloudinary.api-secret", "storage.cloudinary.cloud-name",
-                "perfume.budget.admin.password", "perfume.budget.admin.email",
+                "app.admin.password", "app.admin.email",
                 "frontend.change-password-url", "tenant.base-domain",
                 "tenant.platform-domains", "application.oauth2.authorized-redirect-uris"
         };

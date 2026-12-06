@@ -40,8 +40,8 @@ class TenantHostLookupTest {
         when(registry.findBySlug(anyString())).thenReturn(Optional.empty());
         when(registry.findByVerifiedCustomDomain(anyString())).thenReturn(Optional.empty());
         props = new TenantResolutionProperties();
-        props.setBaseDomain("shopfi.test");
-        props.setPlatformDomains(List.of("shopfi.example", "api.shopfi.example"));
+        props.setBaseDomain("example.test");
+        props.setPlatformDomains(List.of("platform.example", "api.platform.example"));
         lookup = new TenantHostLookup(registry, props);
     }
 
@@ -57,25 +57,25 @@ class TenantHostLookupTest {
     void hostUnderTheBaseDomainIsResolvedBySlugOnly_neverByCustomDomain() {
         Tenant acme = tenant("acme", null, null);
         when(registry.findBySlug("acme")).thenReturn(Optional.of(acme));
-        assertThat(lookup.findByHost("acme.shopfi.test")).contains(acme);
-        assertThat(lookup.findByHost("a.b.shopfi.test")).isEmpty();
-        assertThat(lookup.findByHost("www.shopfi.test")).isEmpty();
-        assertThat(lookup.findByHost("shopfi.test")).isEmpty();
+        assertThat(lookup.findByHost("acme.example.test")).contains(acme);
+        assertThat(lookup.findByHost("a.b.example.test")).isEmpty();
+        assertThat(lookup.findByHost("www.example.test")).isEmpty();
+        assertThat(lookup.findByHost("example.test")).isEmpty();
         verify(registry, never()).findByVerifiedCustomDomain(anyString());
     }
 
     @Test
     void baseDomainMatchNeedsADotBoundary_aSiblingNameIsAnOrdinaryCustomDomain() {
-        Tenant evil = tenant("evil", "evilshopfi.test", CustomDomainStatus.VERIFIED);
-        when(registry.findByVerifiedCustomDomain("evilshopfi.test")).thenReturn(Optional.of(evil));
-        assertThat(lookup.findByHost("evilshopfi.test")).contains(evil);
-        assertThat(lookup.findByHost("xshopfi.test")).isEmpty();
+        Tenant evil = tenant("evil", "evilexample.test", CustomDomainStatus.VERIFIED);
+        when(registry.findByVerifiedCustomDomain("evilexample.test")).thenReturn(Optional.of(evil));
+        assertThat(lookup.findByHost("evilexample.test")).contains(evil);
+        assertThat(lookup.findByHost("xexample.test")).isEmpty();
         verify(registry, never()).findBySlug(anyString());
     }
 
     @Test
     void platformDomainsAndBlankHostsResolveNothing() {
-        assertThat(lookup.findByHost("api.shopfi.example")).isEmpty();
+        assertThat(lookup.findByHost("api.platform.example")).isEmpty();
         assertThat(lookup.findByHost(null)).isEmpty();
         assertThat(lookup.findByHost(" ")).isEmpty();
         verify(registry, never()).findByVerifiedCustomDomain(anyString());
@@ -97,10 +97,10 @@ class TenantHostLookupTest {
         when(registry.findBySlug("bravo")).thenReturn(Optional.of(tenant("bravo", "shop.bravo-goods.net", CustomDomainStatus.PENDING)));
         when(registry.findBySlug("carol")).thenReturn(Optional.of(tenant("carol", "shop.carol-store.org", CustomDomainStatus.FAILED)));
         assertThat(links.resetPasswordLink("acme", "T")).isEqualTo("https://shop.acme-brand.com/reset-password?resetPasswordToken=T");
-        assertThat(links.resetPasswordLink("bravo", "T")).isEqualTo("https://bravo.shopfi.test/reset-password?resetPasswordToken=T");
-        assertThat(links.resetPasswordLink("carol", "T")).isEqualTo("https://carol.shopfi.test/reset-password?resetPasswordToken=T");
+        assertThat(links.resetPasswordLink("bravo", "T")).isEqualTo("https://bravo.example.test/reset-password?resetPasswordToken=T");
+        assertThat(links.resetPasswordLink("carol", "T")).isEqualTo("https://carol.example.test/reset-password?resetPasswordToken=T");
         assertThat(links.oauth2FailureRedirect("acme")).contains("https://shop.acme-brand.com/login");
-        assertThat(links.oauth2FailureRedirect("bravo")).contains("https://bravo.shopfi.test/login");
+        assertThat(links.oauth2FailureRedirect("bravo")).contains("https://bravo.example.test/login");
     }
 
     @Test
@@ -117,6 +117,6 @@ class TenantHostLookupTest {
         assertThat(v.resolveAllowedTenant("https://shop.bravo-goods.net/oauth2/redirect", null)).isEmpty();
         assertThat(v.isAllowedForTenant("https://shop.acme-brand.com/oauth2/redirect", "acme")).isTrue();
         assertThat(v.isAllowedForTenant("https://shop.bravo-goods.net/oauth2/redirect", "bravo")).isFalse();
-        assertThat(v.isAllowedForTenant("https://bravo.shopfi.test/oauth2/redirect", "bravo")).isTrue();
+        assertThat(v.isAllowedForTenant("https://bravo.example.test/oauth2/redirect", "bravo")).isTrue();
     }
 }

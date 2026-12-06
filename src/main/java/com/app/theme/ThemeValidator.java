@@ -59,14 +59,17 @@ public class ThemeValidator {
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
     private final String cloudName;
+    private final String folder;
 
     public ThemeValidator(ObjectMapper mapper,
                           ProductRepository productRepository,
                           CategoryRepository categoryRepository,
-                          @Value("${storage.cloudinary.cloud-name}") String cloudName) {
+                          @Value("${storage.cloudinary.cloud-name}") String cloudName,
+                          @Value("${storage.cloudinary.folder}") String folder) {
         this.productRepository = productRepository;
         this.categoryRepository = categoryRepository;
         this.cloudName = cloudName;
+        this.folder = BrandingUploadService.requireFolder(folder);
         JsonNode root;
         try (InputStream in = ThemeValidator.class.getClassLoader().getResourceAsStream(SCHEMA_RESOURCE)) {
             if (in == null) {
@@ -364,7 +367,7 @@ public class ThemeValidator {
         }
     }
 
-    /** True if {@code url} is on the configured cloud and points at exactly {@code shopfi/<slug>/branding/<file>}. */
+    /** True if {@code url} is on the configured cloud and points at exactly {@code <folder>/<slug>/branding/<file>}. */
     boolean ownedByTenant(String url, String tenantSlug) {
         if (tenantSlug == null || !SLUG.matcher(tenantSlug).matches()) {
             return false;
@@ -377,20 +380,20 @@ public class ThemeValidator {
         if (rest.indexOf('%') >= 0 || rest.contains("..") || rest.indexOf('?') >= 0 || rest.indexOf('#') >= 0) {
             return false;
         }
-        // Exactly: [v<digits>/]shopfi/<slug>/branding/<file>. No transformation segments (l_fetch, l_text,
+        // Exactly: [v<digits>/]<folder>/<slug>/branding/<file>. No transformation segments (l_fetch, l_text,
         // fl_attachment, w_/h_/e_ ...): the platform cloud must never be made to fetch or compose third-party content.
         String[] seg = rest.split("/", -1);
         int i = 0;
         if (seg.length > 0 && VERSION_SEGMENT.matcher(seg[0]).matches()) {
             i = 1;
         }
-        return seg.length == i + 4 && seg[i].equals("shopfi") && seg[i + 1].equals(tenantSlug)
+        return seg.length == i + 4 && seg[i].equals(folder) && seg[i + 1].equals(tenantSlug)
                 && seg[i + 2].equals("branding") && BRANDING_FILE.matcher(seg[i + 3]).matches();
     }
 
     /** Synthetic tenant-owned URL used while an upload is pending (replaced by the real secure URL). */
     String placeholderUrl(String tenantSlug, String name) {
-        return "https://res.cloudinary.com/" + cloudName + "/image/upload/shopfi/" + tenantSlug + "/branding/" + name + ".png";
+        return "https://res.cloudinary.com/" + cloudName + "/image/upload/" + folder + "/" + tenantSlug + "/branding/" + name + ".png";
     }
 
     /** Public id (relative to the folder) of a tenant-owned URL, e.g. {@code logo}; null if not owned. */

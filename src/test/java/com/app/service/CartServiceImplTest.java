@@ -65,7 +65,7 @@ class CartServiceImplTest {
 
         testProduct = Product.builder()
                 .id(1L)
-                .name("Perfume A")
+                .name("Widget A")
                 .price(new Money(new BigDecimal("100.00"), CurrencyCode.GHS))
                 .build();
 

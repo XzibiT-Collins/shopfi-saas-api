@@ -267,7 +267,7 @@ class PaymentReleaseIntegrationTest extends AbstractConsoleIntegrationTest {
         Instant failed = Instant.parse(string("SELECT to_char(grace_started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM master.tenant_subscriptions WHERE tenant_id = ?", tenantId));
         fake.script(rn, com.app.platform.billing.fake.FakeOutcome.DELAYED);
         fake.delayedSeconds(10 * 86400);
-        double before = meters.counter("shopfi.billing.grace.expiry-forced").count();
+        double before = meters.counter("app.billing.grace.expiry-forced").count();
         Instant d1 = failed.plus(Duration.ofDays(1));
         billingClock.moveTo(d1);
         round.runOnce(d1);
@@ -279,7 +279,7 @@ class PaymentReleaseIntegrationTest extends AbstractConsoleIntegrationTest {
             round.runOnce(at);
         }
         assertThat(subscriptionField("access_state")).as("restricted although a charge is still pending").isEqualTo("READ_ONLY");
-        assertThat(meters.counter("shopfi.billing.grace.expiry-forced").count()).isGreaterThan(before);
+        assertThat(meters.counter("app.billing.grace.expiry-forced").count()).isGreaterThan(before);
         assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE tenant_id = ? AND finding_key = 'grace-expiry-forced'", tenantId)).isEqualTo(1);
         // the console frees the slot of the charge that never completes
         assertThat(allowed()).contains("RELEASE_PAYMENT");

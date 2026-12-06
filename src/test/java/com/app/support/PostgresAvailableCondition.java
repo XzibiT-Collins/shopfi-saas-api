@@ -6,7 +6,7 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 
 /**
  * Skips Postgres-backed tests (with a clear reason) when no database is reachable, unless
- * {@code SHOPFI_TEST_DB_REQUIRED=true}, in which case the test fails loudly. Runs before the
+ * {@code APP_TEST_DB_REQUIRED=true}, in which case the test fails loudly. Runs before the
  * Spring context is created, so an absent database never produces a confusing boot error.
  */
 public class PostgresAvailableCondition implements ExecutionCondition {
@@ -18,7 +18,7 @@ public class PostgresAvailableCondition implements ExecutionCondition {
             return ConditionEvaluationResult.enabled("PostgreSQL reachable");
         }
         if (PostgresTestDatabase.required()) {
-            throw new IllegalStateException(reason + " (SHOPFI_TEST_DB_REQUIRED=true)");
+            throw new IllegalStateException(reason + " (APP_TEST_DB_REQUIRED=true)");
         }
         return ConditionEvaluationResult.disabled(reason);
     }

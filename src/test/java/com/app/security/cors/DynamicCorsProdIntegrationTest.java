@@ -26,8 +26,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureMockMvc
 @ActiveProfiles("prod")
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "tenant.platform-domains=shopfi.example",
+        "tenant.base-domain=example.test",
+        "tenant.platform-domains=platform.example",
         "tenant.header-resolution.enabled=false",
         "cors.allowed-origins=",
         "platform.cors.allowed-origins=",
@@ -52,10 +52,10 @@ class DynamicCorsProdIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(corsProps.getAllowedOrigins()).isEmpty();
         assertThat(platformCorsProps.getAllowedOrigins()).isEmpty();
         tenants.acme();
-        assertThat(preflight("/api/v1/category/all", "https://acme.shopfi.test").getStatus()).isEqualTo(200);
-        assertThat(preflight("/api/v1/category/all", "https://acme.shopfi.test").getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
-        for (String bad : List.of("http://acme.shopfi.test", "https://acme.shopfi.test:8443", "https://acme.shopfi.test:443",
-                "http://acme.shopfi.test:3000", "http://localhost:3000", "https://localhost")) {
+        assertThat(preflight("/api/v1/category/all", "https://acme.example.test").getStatus()).isEqualTo(200);
+        assertThat(preflight("/api/v1/category/all", "https://acme.example.test").getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
+        for (String bad : List.of("http://acme.example.test", "https://acme.example.test:8443", "https://acme.example.test:443",
+                "http://acme.example.test:3000", "http://localhost:3000", "https://localhost")) {
             assertThat(preflight("/api/v1/category/all", bad).getStatus()).as(bad).isEqualTo(403);
         }
     }
@@ -63,27 +63,27 @@ class DynamicCorsProdIntegrationTest extends AbstractPostgresIntegrationTest {
     @Test
     void prodPlatformApiIsUnreachableFromBrowsersUntilConfigured() throws Exception {
         tenants.acme();
-        for (String origin : List.of("https://acme.shopfi.test", "https://shopfi.example", "https://console.example.com")) {
+        for (String origin : List.of("https://acme.example.test", "https://platform.example", "https://console.example.com")) {
             assertThat(preflight("/api/v1/platform/auth/login", origin).getStatus()).as(origin).isEqualTo(403);
         }
         // onboarding from the apex (a platform domain) still works without credentials
-        MockHttpServletResponse r = preflight("/api/v1/platform/onboarding/signup", "https://shopfi.example");
-        assertThat(r.getHeader("Access-Control-Allow-Origin")).isEqualTo("https://shopfi.example");
+        MockHttpServletResponse r = preflight("/api/v1/platform/onboarding/signup", "https://platform.example");
+        assertThat(r.getHeader("Access-Control-Allow-Origin")).isEqualTo("https://platform.example");
         assertThat(r.getHeader("Access-Control-Allow-Credentials")).isNull();
-        assertThat(preflight("/api/v1/platform/onboarding/signup", "http://shopfi.example").getStatus()).isEqualTo(403);
-        assertThat(preflight("/api/v1/platform/onboarding/signup", "https://shopfi.example:8443").getStatus()).isEqualTo(403);
+        assertThat(preflight("/api/v1/platform/onboarding/signup", "http://platform.example").getStatus()).isEqualTo(403);
+        assertThat(preflight("/api/v1/platform/onboarding/signup", "https://platform.example:8443").getStatus()).isEqualTo(403);
     }
 
     @Test
     void suspendedTenantLosesCorsInProd_afterTheCacheTtl() throws Exception {
         tenants.ensureTenant("prodsusp");
         policyInvalidate();
-        assertThat(preflight("/api/v1/category/all", "https://prodsusp.shopfi.test").getStatus()).isEqualTo(200);
+        assertThat(preflight("/api/v1/category/all", "https://prodsusp.example.test").getStatus()).isEqualTo(200);
         Tenant t = tenantRepository.findBySlug("prodsusp").orElseThrow();
         t.setStatus(TenantStatus.SUSPENDED);
         tenantRepository.save(t);
         policyInvalidate();
-        assertThat(preflight("/api/v1/category/all", "https://prodsusp.shopfi.test").getStatus()).isEqualTo(403);
+        assertThat(preflight("/api/v1/category/all", "https://prodsusp.example.test").getStatus()).isEqualTo(403);
     }
 
     @Autowired TenantOriginPolicy policy;

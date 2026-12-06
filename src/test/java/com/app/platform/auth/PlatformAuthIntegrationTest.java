@@ -28,9 +28,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "cors.allowed-origins=https://acme.shopfi.test",
-        "platform.cors.allowed-origins=https://console.shopfi.example",
+        "tenant.base-domain=example.test",
+        "cors.allowed-origins=https://acme.example.test",
+        "platform.cors.allowed-origins=https://console.platform.example",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0",
         "platform.auth.login-ip.capacity=8",
@@ -43,8 +43,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class PlatformAuthIntegrationTest extends AbstractPostgresIntegrationTest {
 
     static final String PW = "Sup3r-Admin-pass!";
-    static final String ACME_ORIGIN = "https://acme.shopfi.test";
-    static final String CONSOLE_ORIGIN = "https://console.shopfi.example";
+    static final String ACME_ORIGIN = "https://acme.example.test";
+    static final String CONSOLE_ORIGIN = "https://console.platform.example";
     static final AtomicInteger SEQ = new AtomicInteger();
 
     @Autowired MockMvc mvc;

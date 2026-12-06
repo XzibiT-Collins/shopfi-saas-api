@@ -32,10 +32,10 @@ import java.util.Map;
 public class ReportsService {
 
     private final ReportsRepository repo;
-    /** BILL-07b AC4: the statement timeout of every report query ({@code shopfi.billing.reports.statement-timeout-ms}, default 15 s). */
+    /** BILL-07b AC4: the statement timeout of every report query ({@code app.billing.reports.statement-timeout-ms}, default 15 s). */
     private volatile long statementTimeoutMs;
 
-    public ReportsService(ReportsRepository repo, @Value("${shopfi.billing.reports.statement-timeout-ms:15000}") long statementTimeoutMs) {
+    public ReportsService(ReportsRepository repo, @Value("${app.billing.reports.statement-timeout-ms:15000}") long statementTimeoutMs) {
         this.repo = repo;
         this.statementTimeoutMs = statementTimeoutMs;
     }

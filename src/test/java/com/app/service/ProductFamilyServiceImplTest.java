@@ -63,7 +63,7 @@ class ProductFamilyServiceImplTest {
         family = ProductFamily.builder()
                 .id(100L)
                 .familyCode("FAM-001")
-                .name("Perfume A")
+                .name("Widget A")
                 .brand("Vestrex")
                 .baseUnit(baseUnit)
                 .build();

@@ -65,11 +65,11 @@ class AuthMeDocContractTest {
         assertThat(desk.permissions()).containsExactlyInAnyOrder(FrontDeskPermission.CUSTOMER_SEARCH,
                 FrontDeskPermission.WALK_IN_ORDER_CREATE, FrontDeskPermission.WALK_IN_ORDER_VIEW);
         assertThat(desk.profilePicture()).isEmpty();
-        assertThat(desk.shopName()).isEqualTo("Depot Perfumes");
+        assertThat(desk.shopName()).isEqualTo("Depot Widgets");
         AuthResponse admin = auth(ex.get("auth-me-admin"));
         assertThat(admin.role()).isEqualTo(UserRole.ADMIN);
         assertThat(admin.permissions()).isEmpty();
-        assertThat(admin.shopName()).isEqualTo("Depot Perfumes");
+        assertThat(admin.shopName()).isEqualTo("Depot Widgets");
         // the record holds exactly the documented fields (a new field must be documented, a removed one noticed)
         assertThat(Arrays.stream(AuthResponse.class.getRecordComponents()).map(c -> c.getName()).toList())
                 .containsExactly("id", "email", "fullName", "profilePicture", "role", "permissions", "shopName");

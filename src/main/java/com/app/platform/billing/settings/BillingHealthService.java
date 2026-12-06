@@ -49,7 +49,7 @@ public class BillingHealthService {
         this.subscriptions = subscriptions;
         this.audit = audit;
         this.jdbc = jdbc;
-        Gauge.builder("shopfi.billing.paused", pausedGauge, AtomicInteger::get).register(meters);
+        Gauge.builder("app.billing.paused", pausedGauge, AtomicInteger::get).register(meters);
     }
 
     /** The current health from the stored settings and credentials; {@code since} is when the state was entered. */

@@ -53,7 +53,7 @@ class TenantOnboardingServiceTest {
 
     @BeforeEach
     void setUp() {
-        tenantProps.setBaseDomain("shopfi.test");
+        tenantProps.setBaseDomain("example.test");
         props.setMaxOtpAttempts(3);
         service = new TenantOnboardingService(tenants, signups, provisioning, encoder, events, executor, props,
                 tenantProps, mock(PlatformTransactionManager.class), planService);
@@ -401,8 +401,8 @@ class TenantOnboardingServiceTest {
         tenantWith(TenantStatus.ACTIVE);
         OnboardingStatusResponse r = service.status("ACME");
         assertThat(r.status()).isEqualTo("ACTIVE");
-        assertThat(r.storefrontUrl()).isEqualTo("https://acme.shopfi.test");
-        assertThat(r.adminLoginUrl()).isEqualTo("https://acme.shopfi.test/admin/login");
+        assertThat(r.storefrontUrl()).isEqualTo("https://acme.example.test");
+        assertThat(r.adminLoginUrl()).isEqualTo("https://acme.example.test/admin/login");
         assertThat(r.toString()).doesNotContain("secret-owner").doesNotContain("tenant_acme");
     }
 

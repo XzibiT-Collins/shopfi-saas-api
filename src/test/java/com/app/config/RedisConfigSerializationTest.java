@@ -21,11 +21,11 @@ class RedisConfigSerializationTest {
         List<ProductListing> payload = List.of(
                 ProductListing.builder()
                         .productId(1L)
-                        .productName("Featured Perfume")
+                        .productName("Featured Widget")
                         .productShortDescription("Short")
                         .price("USD 100.00")
                         .isOutOfStock(false)
-                        .slug("featured-perfume")
+                        .slug("featured-widget")
                         .build()
         );
 
@@ -40,7 +40,7 @@ class RedisConfigSerializationTest {
         JdkSerializationRedisSerializer serializer = createSerializer();
         ProductDetailsPageResponse payload = ProductDetailsPageResponse.builder()
                 .productId(1L)
-                .productName("Detail Perfume")
+                .productName("Detail Widget")
                 .productShortDescription("Short")
                 .productDescription("Detailed")
                 .productImageUrl("http://image.com/a.jpg")
@@ -48,7 +48,7 @@ class RedisConfigSerializationTest {
                 .sellingPrice("USD 100.00")
                 .isOutOfStock(false)
                 .isFeatured(true)
-                .slug("detail-perfume")
+                .slug("detail-widget")
                 .build();
 
         byte[] serialized = serializer.serialize(payload);
@@ -56,7 +56,7 @@ class RedisConfigSerializationTest {
                 () -> (ProductDetailsPageResponse) serializer.deserialize(serialized)
         );
 
-        assertEquals("detail-perfume", restored.slug());
+        assertEquals("detail-widget", restored.slug());
     }
 
     /** SEC-03d: the PUBLIC DTOs (what the public caches hold since SEC-03b) survive the real serializer. */

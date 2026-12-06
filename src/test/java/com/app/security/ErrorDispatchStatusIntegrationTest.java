@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0"
 })
@@ -83,7 +83,7 @@ class ErrorDispatchStatusIntegrationTest extends AbstractPostgresIntegrationTest
     @Test
     void aFilterExceptionIs500NotAnonymous401AndLeaksNothing() throws Exception {
         tenants.acme();
-        HttpResponse<String> r = get("/__sec01f-probe/boom", "https://acme.shopfi.test");
+        HttpResponse<String> r = get("/__sec01f-probe/boom", "https://acme.example.test");
         assertThat(r.statusCode()).isEqualTo(500);
         assertThat(r.body()).doesNotContain("errdispatch-leak@x.test");
     }
@@ -96,7 +96,7 @@ class ErrorDispatchStatusIntegrationTest extends AbstractPostgresIntegrationTest
 
     @Test
     void anUnknownTenantOriginIs404() throws Exception {
-        HttpResponse<String> r = getWithReferer("/api/v1/product/listing", "https://nosuchshop.shopfi.test/");
+        HttpResponse<String> r = getWithReferer("/api/v1/product/listing", "https://nosuchshop.example.test/");
         assertThat(r.statusCode()).isEqualTo(404);
     }
 
@@ -104,14 +104,14 @@ class ErrorDispatchStatusIntegrationTest extends AbstractPostgresIntegrationTest
     void aSuspendedTenantIs423() throws Exception {
         tenants.ensureTenant("fixa-susp");
         setStatus("fixa-susp", TenantStatus.SUSPENDED);
-        HttpResponse<String> r = getWithReferer("/api/v1/product/listing", "https://fixa-susp.shopfi.test/");
+        HttpResponse<String> r = getWithReferer("/api/v1/product/listing", "https://fixa-susp.example.test/");
         assertThat(r.statusCode()).isEqualTo(423);
     }
 
     @Test
     void aGenuinelyUnauthenticatedProtectedCallIsStill401() throws Exception {
         tenants.acme();
-        HttpResponse<String> r = get("/api/v1/auth/me", "https://acme.shopfi.test");
+        HttpResponse<String> r = get("/api/v1/auth/me", "https://acme.example.test");
         assertThat(r.statusCode()).isEqualTo(401);
     }
 
@@ -119,9 +119,9 @@ class ErrorDispatchStatusIntegrationTest extends AbstractPostgresIntegrationTest
     void permittingTheErrorDispatchDoesNotOpenAnyPath() throws Exception {
         tenants.acme();
         // a protected path called directly (REQUEST dispatch) stays guarded
-        assertThat(get("/api/v1/platform/tenants", "https://acme.shopfi.test").statusCode()).isIn(401, 403);
+        assertThat(get("/api/v1/platform/tenants", "https://acme.example.test").statusCode()).isIn(401, 403);
         // /error itself requested directly is a REQUEST dispatch: not an authenticated-only leak, and not a 500
-        assertThat(get("/error", "https://acme.shopfi.test").statusCode()).isNotEqualTo(500);
+        assertThat(get("/error", "https://acme.example.test").statusCode()).isNotEqualTo(500);
     }
 
     private void setStatus(String slug, TenantStatus status) {

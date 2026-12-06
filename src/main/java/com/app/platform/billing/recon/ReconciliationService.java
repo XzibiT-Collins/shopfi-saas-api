@@ -98,7 +98,7 @@ public class ReconciliationService {
         this.tx = new TransactionTemplate(txManager);
         for (BillingEnvironment e : BillingEnvironment.values()) {
             // BILL-07b QA-L3: read from the database on scrape, so every instance reports the same value (a former leader keeps none)
-            io.micrometer.core.instrument.Gauge.builder("shopfi.billing.refund.pending.stale", this, s -> s.stalePendingRefunds(e))
+            io.micrometer.core.instrument.Gauge.builder("app.billing.refund.pending.stale", this, s -> s.stalePendingRefunds(e))
                     .tag("env", e.name()).strongReference(true).register(meters);
         }
     }
@@ -154,7 +154,7 @@ public class ReconciliationService {
         } catch (RuntimeException e) {
             log.error("Reconciliation run {} failed ({})", run.id(), e.getClass().getSimpleName());
             status = "FAILED";
-            meters.counter("shopfi.billing.job.failures", "job", "reconcile-run").increment();
+            meters.counter("app.billing.job.failures", "job", "reconcile-run").increment();
         }
         jdbc.update("UPDATE master.billing_reconciliation_runs SET status = ?, finished_at = now(), checked = ?, healed = ?, findings = ? "
                 + "WHERE id = ?", status, counts[0], counts[1], counts[2], run.id());
@@ -299,7 +299,7 @@ public class ReconciliationService {
      * starts before the oldest of them. Listed: healed through the shared apply path (processed / failed). Not listed: the absence is
      * recorded ({@code REFUND_UNCONFIRMED}) and, under the rule of {@link #REFUND_MIN_AGE}, the request becomes FAILED with
      * {@code NOT_RECEIVED} and its amount is free again. An incomplete or unavailable listing proves nothing and counts nothing. A request
-     * still PENDING after {@link #REFUND_FINDING_AFTER} raises a {@code STATUS_MISMATCH} finding; the gauge {@code shopfi.billing.refund.pending.stale}
+     * still PENDING after {@link #REFUND_FINDING_AFTER} raises a {@code STATUS_MISMATCH} finding; the gauge {@code app.billing.refund.pending.stale}
      * reports how many are older than an hour (alert rule).
      */
     private void resolveStuckRefunds(BillingEnvironment env, BillingSettingsData cfg, Instant now, long runId, int[] counts) {
@@ -339,7 +339,7 @@ public class ReconciliationService {
         }
     }
 
-    /** The gauge {@code shopfi.billing.refund.pending.stale{env}}: PENDING refund requests older than {@link #REFUND_MIN_AGE}; NaN when unreadable. */
+    /** The gauge {@code app.billing.refund.pending.stale{env}}: PENDING refund requests older than {@link #REFUND_MIN_AGE}; NaN when unreadable. */
     double stalePendingRefunds(BillingEnvironment env) {
         try {
             Long stale = jdbc.queryForObject("SELECT count(*) FROM master.billing_refunds WHERE environment = ? AND status = 'PENDING' AND created_at < ?",
@@ -395,7 +395,7 @@ public class ReconciliationService {
         jdbc.update("UPDATE master.billing_refunds SET status = 'FAILED', completed_at = ? WHERE id = ? AND status = 'PENDING'",
                 java.sql.Timestamp.from(now), r.id());
         audit.write(BillingActor.SYSTEM, r.tenantId(), r.tenantSlug(), "REFUND_FAILED", r.reference(), "NOT_RECEIVED", null, Map.of("refundId", r.id()));
-        meters.counter("shopfi.billing.refund.released").increment();
+        meters.counter("app.billing.refund.released").increment();
         return true;
     }
 

@@ -83,7 +83,7 @@ public class PaymentReleaseService {
         failures.onChargeFailed(p, admin, now, !p.flagged()); // a flagged charge is never retried automatically (21 item 44)
         int resolved = jdbc.update("UPDATE master.billing_reconciliation_findings SET status = 'RESOLVED', resolved_at = now(), resolved_by = ?, "
                 + "resolution = ? WHERE reference = ? AND environment = ? AND status = 'OPEN'", admin.email(), reason, p.reference(), p.environment().name());
-        meters.counter("shopfi.billing.payment.released", "flagged", String.valueOf(p.flagged())).increment();
+        meters.counter("app.billing.payment.released", "flagged", String.valueOf(p.flagged())).increment();
         if (resolved > 0) {
             Map<String, Object> f = new LinkedHashMap<>();
             f.put("resolvedFindings", resolved);

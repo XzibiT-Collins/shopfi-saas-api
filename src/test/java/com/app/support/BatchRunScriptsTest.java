@@ -87,6 +87,6 @@ class BatchRunScriptsTest {
                 assertThat(hits).as("package " + d.getFileName() + " is in exactly one batch").isEqualTo(1);
             }
         }
-        assertThat(sel.get("b4")).endsWith("PerfumeBudgetApplicationTests");
+        assertThat(sel.get("b4")).endsWith("ApplicationTests");
     }
 }

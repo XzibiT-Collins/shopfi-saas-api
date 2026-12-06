@@ -30,7 +30,7 @@ public class MailTransportConfiguration {
             @Value("${notification.email.resend.api-key:}") String apiKey,
             @Value("${notification.email.resend.base-url:https://api.resend.com}") String baseUrl,
             @Value("${notification.email.from-address:${spring.mail.username}}") String fromAddress,
-            @Value("${notification.email.from-name:Perfume Budget}") String fromName
+            @Value("${notification.email.from-name:${app.brand.name}}") String fromName
     ) {
         return new ResendMailTransport(restTemplate, apiKey, baseUrl, fromAddress, fromName);
     }

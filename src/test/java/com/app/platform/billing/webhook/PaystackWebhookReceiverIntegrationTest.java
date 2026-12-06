@@ -31,7 +31,7 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
     }
 
     private double invalidCount() {
-        var c = meters.find("shopfi.billing.webhook.invalid").counters();
+        var c = meters.find("app.billing.webhook.invalid").counters();
         return c.stream().mapToDouble(x -> x.count()).sum();
     }
 

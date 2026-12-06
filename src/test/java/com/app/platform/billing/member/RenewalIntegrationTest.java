@@ -287,7 +287,7 @@ class RenewalIntegrationTest extends AbstractMemberBillingIntegrationTest {
         assertThat(scalar("SELECT count(*) FROM master.billing_payments WHERE tenant_id = ? AND purpose = 'RENEWAL'", tenantId)).isZero();
         assertThat(scalar("SELECT count(*) FROM master.billing_reconciliation_findings WHERE tenant_id = ? AND finding_key = 'in-flight-blocks-renewal'", tenantId))
                 .as("one finding, not one per round").isEqualTo(1);
-        assertThat(meterRegistry().counter("shopfi.billing.renewal.blocked", "purpose", "UPGRADE").count()).isGreaterThanOrEqualTo(1.0);
+        assertThat(meterRegistry().counter("app.billing.renewal.blocked", "purpose", "UPGRADE").count()).isGreaterThanOrEqualTo(1.0);
         // BILL-10 AC1: raised by the renewal job (live processing), not by a reconciliation run: runId null, valid per the schema
         JsonNode page = body(asAdmin(get("/api/v1/platform/billing/reconciliation/findings?type=STATUS_MISMATCH"), null));
         JsonNode finding = null;

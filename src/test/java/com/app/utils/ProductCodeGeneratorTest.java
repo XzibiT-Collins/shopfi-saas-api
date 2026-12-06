@@ -10,7 +10,7 @@ class ProductCodeGeneratorTest {
 
     @Test
     void generateFamilyCode_UsesBrandAndNormalizedSize() {
-        String code = ProductCodeGenerator.generateFamilyCode("Perfume A", "Vanilla Spice", "50 ml");
+        String code = ProductCodeGenerator.generateFamilyCode("Widget A", "Vanilla Spice", "50 ml");
 
         assertTrue(code.startsWith("VSP-"));
         assertTrue(code.endsWith("-50ML"));
@@ -19,9 +19,9 @@ class ProductCodeGeneratorTest {
     @Test
     void generateFamilyCode_ThreeDigitSuffixByDefaultAndFourWhenAsked() {
         for (int i = 0; i < 200; i++) {
-            assertTrue(ProductCodeGenerator.generateFamilyCode("Perfume A", "Vanilla Spice", "50 ml").matches("VSP-\\d{3}-50ML"));
-            assertTrue(ProductCodeGenerator.generateFamilyCode("Perfume A", "Vanilla Spice", "50 ml", 3).matches("VSP-\\d{3}-50ML"));
-            assertTrue(ProductCodeGenerator.generateFamilyCode("Perfume A", "Vanilla Spice", "50 ml", 4).matches("VSP-\\d{4}-50ML"));
+            assertTrue(ProductCodeGenerator.generateFamilyCode("Widget A", "Vanilla Spice", "50 ml").matches("VSP-\\d{3}-50ML"));
+            assertTrue(ProductCodeGenerator.generateFamilyCode("Widget A", "Vanilla Spice", "50 ml", 3).matches("VSP-\\d{3}-50ML"));
+            assertTrue(ProductCodeGenerator.generateFamilyCode("Widget A", "Vanilla Spice", "50 ml", 4).matches("VSP-\\d{4}-50ML"));
             assertTrue(ProductCodeGenerator.generateFamilyCode("Oud", null, null, 4).matches("OUD-\\d{4}"));
         }
     }

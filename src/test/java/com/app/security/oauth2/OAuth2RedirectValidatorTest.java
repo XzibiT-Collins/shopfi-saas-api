@@ -18,7 +18,7 @@ class OAuth2RedirectValidatorTest {
 
     private OAuth2RedirectValidator validator(boolean dev) {
         TenantResolutionProperties props = new TenantResolutionProperties();
-        props.setBaseDomain("shopfi.test");
+        props.setBaseDomain("example.test");
         props.getHeaderResolution().setEnabled(dev);
         TenantRegistryService registry = mock(TenantRegistryService.class);
         when(registry.findBySlug(anyString())).thenAnswer(i -> Optional.of(Tenant.builder().slug(i.getArgument(0)).build()));
@@ -28,23 +28,23 @@ class OAuth2RedirectValidatorTest {
     @Test
     void plainHttpsTenantUrlsAreAllowed() {
         OAuth2RedirectValidator v = validator(false);
-        assertThat(v.isAllowedForTenant("https://acme.shopfi.test/oauth2/redirect", "acme")).isTrue();
-        assertThat(v.isAllowedForTenant("https://acme.shopfi.test:443/oauth2/redirect", "acme")).isTrue();
-        assertThat(v.isAllowedForTenant("https://ACME.shopfi.test", "acme")).isTrue();
+        assertThat(v.isAllowedForTenant("https://acme.example.test/oauth2/redirect", "acme")).isTrue();
+        assertThat(v.isAllowedForTenant("https://acme.example.test:443/oauth2/redirect", "acme")).isTrue();
+        assertThat(v.isAllowedForTenant("https://ACME.example.test", "acme")).isTrue();
     }
 
     @Test
     void anotherSchemeUserInfoOrPortIsRefusedEvenWithTheRightHost() {
         OAuth2RedirectValidator v = validator(false);
         for (String bad : new String[]{
-                "javascript://acme.shopfi.test/%0aalert(1)",
-                "data://acme.shopfi.test/x",
-                "ftp://acme.shopfi.test/x",
-                "http://acme.shopfi.test/x",                  // plain http only in dev
-                "https://evil.com@acme.shopfi.test/",
-                "https://acme.shopfi.test:evil@acme.shopfi.test/",
-                "https://acme.shopfi.test:8443/x",
-                "//acme.shopfi.test/x"}) {
+                "javascript://acme.example.test/%0aalert(1)",
+                "data://acme.example.test/x",
+                "ftp://acme.example.test/x",
+                "http://acme.example.test/x",                  // plain http only in dev
+                "https://evil.com@acme.example.test/",
+                "https://acme.example.test:evil@acme.example.test/",
+                "https://acme.example.test:8443/x",
+                "//acme.example.test/x"}) {
             assertThat(v.isAllowedForTenant(bad, "acme")).as(bad).isFalse();
         }
     }
@@ -52,9 +52,9 @@ class OAuth2RedirectValidatorTest {
     @Test
     void inDevPlainHttpAndPortsAreAllowedButNeverUserInfoOrOtherSchemes() {
         OAuth2RedirectValidator v = validator(true);
-        assertThat(v.isAllowedForTenant("http://acme.shopfi.test:3000/oauth2/redirect", "acme")).isTrue();
+        assertThat(v.isAllowedForTenant("http://acme.example.test:3000/oauth2/redirect", "acme")).isTrue();
         assertThat(v.isAllowedForTenant("http://localhost:3000/oauth2/redirect", "acme")).isTrue();
-        assertThat(v.isAllowedForTenant("javascript://acme.shopfi.test/%0aalert(1)", "acme")).isFalse();
+        assertThat(v.isAllowedForTenant("javascript://acme.example.test/%0aalert(1)", "acme")).isFalse();
         assertThat(v.isAllowedForTenant("http://evil.com@localhost:3000/", "acme")).isFalse();
     }
 }

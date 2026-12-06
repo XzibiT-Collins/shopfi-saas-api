@@ -108,7 +108,7 @@ public class CardVerifyRefunds {
             }
         }
         if (!ok.value().complete()) {
-            meters.counter("shopfi.billing.card.refund.pending").increment();
+            meters.counter("app.billing.card.refund.pending").increment();
             log.warn("Card verification refund {} stays PENDING (the refund listing is not proven complete)", o.refundId());
             return;
         }
@@ -124,7 +124,7 @@ public class CardVerifyRefunds {
             tx.executeWithoutResult(s -> refundApply.apply(env, event, v, BillingActor.SYSTEM));
             return;
         }
-        meters.counter("shopfi.billing.card.refund.pending").increment();
+        meters.counter("app.billing.card.refund.pending").increment();
         log.warn("Card verification refund {} stays PENDING ({})", o.refundId(), r.getClass().getSimpleName());
     }
 

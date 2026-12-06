@@ -76,9 +76,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "cors.allowed-origins=https://static.example.com",
-        "platform.cors.allowed-origins=https://console.shopfi.example",
+        "platform.cors.allowed-origins=https://console.platform.example",
         "platform.tenants.actions-per-minute=1000",
         "cors.tenant-cache.max-lookups-per-ip-per-second=1000",
         "cors.tenant-cache.max-lookups-per-second=1000",
@@ -88,7 +88,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class PlatformTenantManagementIntegrationTest extends AbstractPostgresIntegrationTest {
 
     static final String PW = "Sup3r-Admin-pass!";
-    static final String CONSOLE = "https://console.shopfi.example";
+    static final String CONSOLE = "https://console.platform.example";
     static final String TENANT_PATH = "/api/v1/category/all";
     static final String BASE = "/api/v1/platform/tenants";
     static final AtomicInteger SEQ = new AtomicInteger();
@@ -296,7 +296,7 @@ class PlatformTenantManagementIntegrationTest extends AbstractPostgresIntegratio
                 assertThat(s).as(c.getName() + " " + b).isIn(401, 403);
             }
             // also when the request claims to come from the tenant's own host
-            int s = call(post(BASE + "/plat-b/suspend").cookie(c).header("Origin", "https://plat-a.shopfi.test")).getStatus();
+            int s = call(post(BASE + "/plat-b/suspend").cookie(c).header("Origin", "https://plat-a.example.test")).getStatus();
             assertThat(s).isIn(401, 403);
         }
         assertThat(status("plat-a")).isEqualTo("ACTIVE");
@@ -307,7 +307,7 @@ class PlatformTenantManagementIntegrationTest extends AbstractPostgresIntegratio
     @Test
     void validPlatformSession_worksOnlyFromThePlatformOrigin_notFromATenantOrigin() throws Exception {
         MockHttpServletResponse viaTenantOrigin = call(post(BASE + "/plat-a/suspend").cookie(adminCookie)
-                .header("Origin", "https://plat-b.shopfi.test"));
+                .header("Origin", "https://plat-b.example.test"));
         assertThat(viaTenantOrigin.getStatus()).isEqualTo(403);
         assertThat(viaTenantOrigin.getHeader("Access-Control-Allow-Origin")).isNull();
         assertThat(call(post(BASE + "/plat-a/suspend").cookie(adminCookie).header("Origin", "https://evil.example")).getStatus()).isEqualTo(403);
@@ -398,8 +398,8 @@ class PlatformTenantManagementIntegrationTest extends AbstractPostgresIntegratio
 
     @Test
     void suspend_flipsTenantApiAndCorsImmediately_notAfterTheTtl_andReactivateFlipsBack() throws Exception {
-        String origin = "https://plat-a.shopfi.test";
-        String other = "https://plat-b.shopfi.test";
+        String origin = "https://plat-a.example.test";
+        String other = "https://plat-b.example.test";
         // warm every cache (allowed decisions live 30 s by default)
         assertThat(preflight(origin).getStatus()).isEqualTo(200);
         assertThat(call(get(TENANT_PATH).header("Origin", origin)).getStatus()).isEqualTo(200);
@@ -547,7 +547,7 @@ class PlatformTenantManagementIntegrationTest extends AbstractPostgresIntegratio
     @Test
     void reprovision_failedTenant_runsTheRealSaga_audits_dropsHash_andEnablesCorsImmediately() throws Exception {
         mk("p2-rp-ok", TenantStatus.FAILED, true);
-        String origin = "https://p2-rp-ok.shopfi.test";
+        String origin = "https://p2-rp-ok.example.test";
         assertThat(preflight(origin).getStatus()).isEqualTo(403); // warm the negative CORS cache
         MockHttpServletResponse r = act("p2-rp-ok", "reprovision");
         assertThat(r.getStatus()).as(r.getContentAsString()).isEqualTo(200);

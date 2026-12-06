@@ -48,7 +48,7 @@ import java.util.function.LongSupplier;
 public class AuthChannelInterceptor implements ExecutorChannelInterceptor {
 
     /** Session attribute: expiry (epoch millis) of the token the session connected with. */
-    static final String TOKEN_EXPIRY_ATTR = "shopfi.tokenExpiresAt";
+    static final String TOKEN_EXPIRY_ATTR = "app.tokenExpiresAt";
 
     private final JWTUtil jwtUtil;
     private final CustomUserDetailsService userDetailsService;

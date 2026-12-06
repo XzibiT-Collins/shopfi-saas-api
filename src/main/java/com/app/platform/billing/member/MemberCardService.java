@@ -155,7 +155,7 @@ public class MemberCardService {
                     + "VALUES (?,?,?,?)", reference, caller.tenantId(), env.name(), Timestamp.from(expires)));
             return new CardCheckout(ok.value().authorizationUrl(), reference, cfg.cardVerificationAmountPesewas(), "GHS", expires);
         }
-        meters.counter("shopfi.billing.card.initialize.failed", "result", res.getClass().getSimpleName()).increment();
+        meters.counter("app.billing.card.initialize.failed", "result", res.getClass().getSimpleName()).increment();
         if (res instanceof PaystackResult.NotConfigured<InitializeResult> || res instanceof PaystackResult.KeyRejected<InitializeResult>) {
             throw BillingErrors.billingNotConfigured();
         }
@@ -240,7 +240,7 @@ public class MemberCardService {
         // the hold's refund is requested at once and confirmed by Paystack's refund.processed (PENDING until then, and the billing round
         // re-sends an owed one): it is "refunded" unless Paystack failed it
         boolean refunded = !"FAILED".equals(jdbc.queryForObject("SELECT status FROM master.billing_refunds WHERE id = ?", String.class, done.refundId()));
-        meters.counter("shopfi.billing.card.member.accepted").increment();
+        meters.counter("app.billing.card.member.accepted").increment();
         Card card = MemberSummaryService.card(authorizations.byId(done.authId()).orElseThrow(), clock.now());
         MemberViews.PaymentView retry = null;
         try { // 8.6: while PAST_DUE the new card is charged ONCE now (the next attempt number; never while one is in flight)

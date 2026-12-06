@@ -15,8 +15,8 @@ class TenantContextDisplayNameTest {
 
     @Test
     void aResolvedTenantCarriesItsRegisteredName() {
-        TenantContext.set(TenantIdentity.tenant(7L, "acme", "tenant_acme", "Acme Perfume House"));
-        assertThat(TenantContext.getDisplayName()).isEqualTo("Acme Perfume House");
+        TenantContext.set(TenantIdentity.tenant(7L, "acme", "tenant_acme", "Acme Widget House"));
+        assertThat(TenantContext.getDisplayName()).isEqualTo("Acme Widget House");
         TenantContext.set(TenantIdentity.tenant(7L, "acme", "tenant_acme", "  Padded  "));
         assertThat(TenantContext.getDisplayName()).isEqualTo("Padded");
     }

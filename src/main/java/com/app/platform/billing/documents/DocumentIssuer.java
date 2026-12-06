@@ -265,7 +265,7 @@ public class DocumentIssuer {
                 if (e.getMessage() == null || !e.getMessage().contains("uq_bdoc_number")) {
                     throw e;
                 }
-                meters.counter("shopfi.billing.document.number.collision", "type", type.name()).increment();
+                meters.counter("app.billing.document.number.collision", "type", type.name()).increment();
                 audit.write(BillingActor.SYSTEM, tenantId, slug, "DOCUMENT_NUMBER_COLLISION", reference, type.name() + " " + number, null, null);
             }
         }
@@ -288,7 +288,7 @@ public class DocumentIssuer {
                 type, number, tenantId, slug, paymentId, adjustmentId, related, Timestamp.from(issuedAt),
                 periodStart == null ? null : Timestamp.from(periodStart), periodEnd == null ? null : Timestamp.from(periodEnd),
                 plan.code(), plan.name(), plan.interval(), lines, net, tax, total, rate, inclusive, taxLabel, business, member);
-        meters.counter("shopfi.billing.document.issued", "type", type).increment();
+        meters.counter("app.billing.document.issued", "type", type).increment();
         return id == null ? -1 : id;
     }
 

@@ -46,9 +46,9 @@ import java.util.function.Supplier;
 public class EntitlementCache {
 
     public static final Duration TTL = Duration.ofSeconds(60);
-    public static final String ERRORS_METRIC = "shopfi.entitlement.cache.errors";
+    public static final String ERRORS_METRIC = "app.entitlement.cache.errors";
     /** Counts evictions that failed after every retry (alert on any increase: access may be stale for up to the TTL). */
-    public static final String EVICTION_FAILED_METRIC = "shopfi.entitlement.cache.eviction.failed";
+    public static final String EVICTION_FAILED_METRIC = "app.entitlement.cache.eviction.failed";
     /** Written over an entry whose eviction failed; read as a miss, expires almost at once. */
     static final String MARKER = "!evicted";
     static final Duration MARKER_TTL = Duration.ofSeconds(2);

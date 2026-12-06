@@ -47,9 +47,9 @@ class TenantHandshakeInterceptorTest {
         when(registry.findBySlug("fresh")).thenReturn(Optional.of(tenant("fresh", TenantStatus.PROVISIONING)));
         when(registry.findByVerifiedCustomDomain("shop.acme.example")).thenReturn(Optional.of(tenant("acme", TenantStatus.ACTIVE)));
         props = new TenantResolutionProperties();
-        props.setBaseDomain("shopfi.test");
+        props.setBaseDomain("example.test");
         props.getHeaderResolution().setEnabled(true);
-        props.setPlatformDomains(java.util.List.of("api.shopfi.test"));
+        props.setPlatformDomains(java.util.List.of("api.example.test"));
         env = new MockEnvironment();
         interceptor = new TenantHandshakeInterceptor(new RequestTenantResolver(registry, props, env));
     }
@@ -72,7 +72,7 @@ class TenantHandshakeInterceptorTest {
 
     @Test
     void subdomainAndCustomDomainOriginsBindTheTenant() {
-        Result sub = handshake(origin("https://acme.shopfi.test"));
+        Result sub = handshake(origin("https://acme.example.test"));
         assertThat(sub.accepted()).isTrue();
         assertThat(sub.attrs().get(TenantHandshakeInterceptor.TENANT_ATTR)).isEqualTo(TenantIdentity.tenant("acme", "tenant_acme"));
         Result custom = handshake(origin("https://shop.acme.example"));
@@ -83,7 +83,7 @@ class TenantHandshakeInterceptorTest {
     @Test
     void refererFallbackAndDevHeaderFollowTheHttpRules() {
         MockHttpServletRequest referer = origin(null);
-        referer.addHeader("Referer", "https://acme.shopfi.test/admin");
+        referer.addHeader("Referer", "https://acme.example.test/admin");
         assertThat(handshake(referer).accepted()).isTrue();
 
         MockHttpServletRequest header = origin(null);
@@ -98,20 +98,20 @@ class TenantHandshakeInterceptorTest {
 
     @Test
     void unknownSuspendedUnavailableAndMissingTenantsAreRefused() {
-        Result unknown = handshake(origin("https://nobody.shopfi.test"));
+        Result unknown = handshake(origin("https://nobody.example.test"));
         assertThat(unknown.accepted()).isFalse();
         assertThat(unknown.status()).isEqualTo(404);
         assertThat(unknown.attrs()).doesNotContainKey(TenantHandshakeInterceptor.TENANT_ATTR);
 
-        Result platform = handshake(origin("https://api.shopfi.test"));
+        Result platform = handshake(origin("https://api.example.test"));
         assertThat(platform.accepted()).isFalse();
         assertThat(platform.status()).isEqualTo(404);
 
-        Result suspended = handshake(origin("https://sleepy.shopfi.test"));
+        Result suspended = handshake(origin("https://sleepy.example.test"));
         assertThat(suspended.accepted()).isFalse();
         assertThat(suspended.status()).isEqualTo(423);
 
-        Result provisioning = handshake(origin("https://fresh.shopfi.test"));
+        Result provisioning = handshake(origin("https://fresh.example.test"));
         assertThat(provisioning.accepted()).isFalse();
         assertThat(provisioning.status()).isEqualTo(404);
 
@@ -123,11 +123,11 @@ class TenantHandshakeInterceptorTest {
 
     @Test
     void accessTokenCookieIsCopiedOnlyForAnAcceptedHandshake() {
-        MockHttpServletRequest ok = origin("https://acme.shopfi.test");
+        MockHttpServletRequest ok = origin("https://acme.example.test");
         ok.setCookies(new Cookie("other", "x"), new Cookie("accessToken", "tok"));
         assertThat(handshake(ok).attrs()).containsEntry(TenantHandshakeInterceptor.ACCESS_TOKEN_ATTR, "tok");
 
-        MockHttpServletRequest refused = origin("https://nobody.shopfi.test");
+        MockHttpServletRequest refused = origin("https://nobody.example.test");
         refused.setCookies(new Cookie("accessToken", "tok"));
         assertThat(handshake(refused).attrs()).isEmpty();
     }

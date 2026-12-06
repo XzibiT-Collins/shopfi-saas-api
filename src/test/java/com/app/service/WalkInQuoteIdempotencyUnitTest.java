@@ -65,7 +65,7 @@ class WalkInQuoteIdempotencyUnitTest {
     @BeforeEach
     void setUp() {
         admin = User.builder().id(10L).fullName("Admin").email("admin@example.com").roles(UserRole.ADMIN).build();
-        product = Product.builder().id(1L).name("Perfume A").sku("SKU-1")
+        product = Product.builder().id(1L).name("Widget A").sku("SKU-1")
                 .price(new Money(new BigDecimal("100.00"), CurrencyCode.GHS)).stockQuantity(10).isActive(true).build();
         lenient().when(authUserUtil.getCurrentUser()).thenReturn(admin);
         lenient().when(userRepository.lockById(10L)).thenReturn(Optional.of(admin));

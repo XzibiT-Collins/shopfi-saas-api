@@ -54,7 +54,7 @@ class EmailServiceImplTest {
                 templateEngine,
                 deliveryDetailRepository,
                 "admin@example.com",
-                TestLinkBuilders.linkBuilder("shopfi.test", "https://frontend.example.com/reset-password")
+                TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest")
         );
     }
 
@@ -80,7 +80,7 @@ class EmailServiceImplTest {
         verify(templateEngine).process(eq("forgot-password"), contextCaptor.capture());
         assertEquals("Jane Doe", contextCaptor.getValue().getVariable("recipientName"));
         // AUTH-01 AC1: the link targets the tenant's own origin (was the single global FRONTEND_CHANGE_PASSWORD_URL).
-        assertEquals("https://acme.shopfi.test/reset-password?resetPasswordToken=reset-token",
+        assertEquals("https://acme.example.test/reset-password?resetPasswordToken=reset-token",
                 contextCaptor.getValue().getVariable("resetPasswordLink"));
         verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Password Reset Request", "<p>reset</p>"));
     }
@@ -100,7 +100,7 @@ class EmailServiceImplTest {
     @Test
     void sendForgotPasswordEmail_devWithoutBaseDomainFallsBackToTheConfiguredDevOrigin() {
         EmailServiceImpl dev = new EmailServiceImpl(mailTransport, templateEngine, deliveryDetailRepository,
-                "admin@example.com", TestLinkBuilders.linkBuilder("", "http://localhost:3000/reset-password"));
+                "admin@example.com", TestLinkBuilders.linkBuilder("", "http://localhost:3000/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"));
         when(templateEngine.process(eq("forgot-password"), any(Context.class))).thenReturn("<p>reset</p>");
 
         dev.sendForgotPasswordEmail("user@example.com", "Jane Doe", "tok", "acme");

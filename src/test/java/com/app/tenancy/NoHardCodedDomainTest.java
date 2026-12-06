@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class NoHardCodedDomainTest {
 
     static final Pattern FORBIDDEN = Pattern.compile(
-            "shopfi\\.(app|store|com|io)|uniitflow|perfumebudget\\.com|vercel\\.app|shopfi-admin", Pattern.CASE_INSENSITIVE);
+            "uniitflow|vercel\\.app", Pattern.CASE_INSENSITIVE);
 
     private static final List<String> ROOTS = List.of("src/main", "docs", "QUICK_START.md", "render.yaml", "Dockerfile",
             "docker-compose.yml");
@@ -54,7 +54,7 @@ class NoHardCodedDomainTest {
 
     @Test
     void theScannerFindsALiteralWhenOnePlanted() {
-        assertThat(FORBIDDEN.matcher("see https://acme.shopfi.app/x").find()).isTrue();
+        assertThat(FORBIDDEN.matcher("see https://storefront-demo.vercel.app/x").find()).isTrue();
         assertThat(FORBIDDEN.matcher("api.shop.uniitflow.com").find()).isTrue();
         assertThat(FORBIDDEN.matcher("https://acme.<TENANT_BASE_DOMAIN>").find()).isFalse();
     }

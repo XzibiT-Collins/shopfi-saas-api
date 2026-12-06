@@ -495,7 +495,7 @@ public class PlanChangeService {
                 throw BillingErrors.paymentFailed(failedView(caller.tenantId(), pay));
             }
         }
-        meters.counter("shopfi.billing.charge.unresolved").increment();
+        meters.counter("app.billing.charge.unresolved").increment();
         return pending(caller, pay);
     }
 
@@ -538,7 +538,7 @@ public class PlanChangeService {
             state.submitIfLegal(pay.tenantId(), BillingEvent.of(BillingEventType.CHARGE_RELEASED, clock.now()), caller.actor(), pay.reference(),
                     "upgrade charge verified with a different amount, currency or customer");
         });
-        meters.counter("shopfi.billing.charge.verify-mismatch").increment();
+        meters.counter("app.billing.charge.verify-mismatch").increment();
         throw BillingErrors.paymentFailed(failedView(caller.tenantId(), pay));
     }
 
@@ -550,7 +550,7 @@ public class PlanChangeService {
             state.submitIfLegal(pay.tenantId(), BillingEvent.of(BillingEventType.CHARGE_RELEASED, clock.now()), actor, pay.reference(),
                     "the upgrade charge was never sent");
         });
-        meters.counter("shopfi.billing.charge.not-sent").increment();
+        meters.counter("app.billing.charge.not-sent").increment();
     }
 
     private Result pending(MemberCaller.Caller caller, Payment pay) {

@@ -22,14 +22,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Precedence: customDomain > subdomain > dev X-Tenant-ID > apex/platform > unknown origin (404).
  */
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
+        "tenant.base-domain=example.test",
         "tenant.header-resolution.enabled=true"
 })
 class TenantResolutionPrecedenceTest extends AbstractPostgresIntegrationTest {
 
     static final String CUSTOM_DOMAIN = "shop.cdom-brand.test";
     /** Deliberately equals zeta's subdomain host, so the same Origin matches BOTH a custom domain and a subdomain. */
-    static final String COLLIDING_HOST = "zeta.shopfi.test";
+    static final String COLLIDING_HOST = "zeta.example.test";
 
     @Autowired TenantResolutionFilter filter;
     @Autowired TenantRepository tenantRepository;
@@ -101,7 +101,7 @@ class TenantResolutionPrecedenceTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void domain02_subdomainWins_aCustomDomainUnderTheBaseDomainIsNeverHonoured() throws Exception {
-        // zeta.shopfi.test is zeta's subdomain AND (by a direct DB edit, even VERIFIED) tenant "collide"'s custom domain.
+        // zeta.example.test is zeta's subdomain AND (by a direct DB edit, even VERIFIED) tenant "collide"'s custom domain.
         // DOMAIN-02: a host under the base domain is resolved by slug only, so it can never be captured (was: collide).
         Outcome o = run(TENANT_PATH, "https://" + COLLIDING_HOST, null, null);
         assertThat(o.slug()).isEqualTo("zeta");
@@ -109,13 +109,13 @@ class TenantResolutionPrecedenceTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void ac1_subdomain_resolvesBySlug_andOriginPortAndCaseAreNormalised() throws Exception {
-        assertThat(run(TENANT_PATH, "https://acme.shopfi.test", null, null).slug()).isEqualTo("acme");
-        assertThat(run(TENANT_PATH, "https://ACME.ShopFi.Test:8443", null, null).slug()).isEqualTo("acme");
+        assertThat(run(TENANT_PATH, "https://acme.example.test", null, null).slug()).isEqualTo("acme");
+        assertThat(run(TENANT_PATH, "https://ACME.Example.Test:8443", null, null).slug()).isEqualTo("acme");
     }
 
     @Test
     void ac1_subdomain_beatsDevHeader() throws Exception {
-        Outcome o = run(TENANT_PATH, "https://acme.shopfi.test", null, "bravo");
+        Outcome o = run(TENANT_PATH, "https://acme.example.test", null, "bravo");
         assertThat(o.slug()).isEqualTo("acme");
     }
 
@@ -127,7 +127,7 @@ class TenantResolutionPrecedenceTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void ac1_refererIsUsedWhenOriginIsAbsent() throws Exception {
-        Outcome o = run(TENANT_PATH, null, "https://acme.shopfi.test/some/page", null);
+        Outcome o = run(TENANT_PATH, null, "https://acme.example.test/some/page", null);
         assertThat(o.slug()).isEqualTo("acme");
     }
 
@@ -153,7 +153,7 @@ class TenantResolutionPrecedenceTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void ac1_apexPlatform_platformPathIsPlatformScoped_regardlessOfOriginOrHeader() throws Exception {
-        for (String origin : new String[]{"http://localhost:3000", "http://127.0.0.1", null, "https://acme.shopfi.test"}) {
+        for (String origin : new String[]{"http://localhost:3000", "http://127.0.0.1", null, "https://acme.example.test"}) {
             Outcome o = run("/api/v1/platform/tenants", origin, null, "bravo");
             assertThat(o.bound()).as("origin=%s", origin).isNotNull();
             assertThat(o.bound().scope()).isEqualTo(TenantScope.PLATFORM);
@@ -163,7 +163,7 @@ class TenantResolutionPrecedenceTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void ac1_unknownOrigin_is404_andChainNeverRuns() throws Exception {
-        for (String origin : new String[]{"https://nobody.shopfi.test", "https://evil.example.com", "https://shopfi.test"}) {
+        for (String origin : new String[]{"https://nobody.example.test", "https://evil.example.com", "https://example.test"}) {
             Outcome o = run(TENANT_PATH, origin, null, null);
             assertThat(o.status()).as("origin=%s", origin).isEqualTo(404);
             assertThat(o.chainInvoked()).as("origin=%s", origin).isFalse();
@@ -194,7 +194,7 @@ class TenantResolutionPrecedenceTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void ac5_suspendedTenant_returns423_bySubdomainAndByDevHeader_andChainNeverRuns() throws Exception {
-        Outcome bySub = run(TENANT_PATH, "https://susp.shopfi.test", null, null);
+        Outcome bySub = run(TENANT_PATH, "https://susp.example.test", null, null);
         assertThat(bySub.status()).isEqualTo(423);
         assertThat(bySub.chainInvoked()).isFalse();
         Outcome byHeader = run(TENANT_PATH, null, null, "susp");
@@ -204,7 +204,7 @@ class TenantResolutionPrecedenceTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void ac5_nonActiveNonSuspendedTenant_is404() throws Exception {
-        Outcome o = run(TENANT_PATH, "https://pend.shopfi.test", null, null);
+        Outcome o = run(TENANT_PATH, "https://pend.example.test", null, null);
         assertThat(o.status()).isEqualTo(404);
         assertThat(o.chainInvoked()).isFalse();
     }

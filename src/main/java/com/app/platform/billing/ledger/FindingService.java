@@ -42,7 +42,7 @@ public class FindingService {
         if (created.isEmpty()) {
             return false;
         }
-        meters.counter("shopfi.billing.reconcile.findings", "type", type, "env", env.name()).increment();
+        meters.counter("app.billing.reconcile.findings", "type", type, "env", env.name()).increment();
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("type", type);
         after.put("environment", env.name());

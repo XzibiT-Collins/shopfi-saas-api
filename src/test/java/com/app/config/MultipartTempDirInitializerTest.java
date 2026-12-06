@@ -37,7 +37,7 @@ class MultipartTempDirInitializerTest {
 
     @Test
     void createsMissingBase_withMarker_0700_andAPerInstanceSubdirectory() throws Exception {
-        Path base = root.resolve("a/b/shopfi-multipart");
+        Path base = root.resolve("a/b/app-multipart");
         MultipartTempDirInitializer i = init(base);
         assertThat(base).isDirectory();
         assertThat(base.resolve(MultipartTempDirInitializer.MARKER)).isRegularFile();
@@ -49,7 +49,7 @@ class MultipartTempDirInitializerTest {
 
     @Test
     void twoInstancesGetDistinctSubdirectories_andOneNeverEmptiesTheOther() throws Exception {
-        Path base = root.resolve("shopfi-multipart");
+        Path base = root.resolve("app-multipart");
         MultipartTempDirInitializer first = init(base);
         Files.writeString(first.instanceDir().resolve("part1.tmp"), "in-flight");
         MultipartTempDirInitializer second = init(base); // same live PID here, so the sibling is a live instance
@@ -59,7 +59,7 @@ class MultipartTempDirInitializerTest {
 
     @Test
     void reapsInstanceDirectoriesOfDeadProcesses_only() throws Exception {
-        Path base = root.resolve("shopfi-multipart");
+        Path base = root.resolve("app-multipart");
         MultipartTempDirInitializer liveInstance = init(base);
         Path dead = Files.createDirectory(base.resolve("instance-2147483646-dead"));
         Files.writeString(dead.resolve("orphan.tmp"), "x");
@@ -80,7 +80,7 @@ class MultipartTempDirInitializerTest {
      */
     @Test
     void reapsAStaleDirectoryOfTheOwnPid_neverALiveOne() throws Exception {
-        Path base = root.resolve("shopfi-multipart");
+        Path base = root.resolve("app-multipart");
         MultipartTempDirInitializer live = init(base);
         long pid = ProcessHandle.current().pid();
         Path staleWithLockFile = Files.createDirectory(base.resolve("instance-" + pid + "-killed1"));
@@ -100,7 +100,7 @@ class MultipartTempDirInitializerTest {
 
     @Test
     void aStaleOwnPidDirectoryIsReapedAfterTheOwnerShutDown() throws Exception {
-        Path base = root.resolve("shopfi-multipart");
+        Path base = root.resolve("app-multipart");
         MultipartTempDirInitializer first = init(base);
         Path firstDir = first.instanceDir();
         first.destroy();
@@ -110,7 +110,7 @@ class MultipartTempDirInitializerTest {
 
     @Test
     void aSymlinkedLockFileInAnOwnPidDirectoryIsNotFollowed() throws Exception {
-        Path base = root.resolve("shopfi-multipart");
+        Path base = root.resolve("app-multipart");
         init(base);
         Path outside = Files.writeString(root.resolve("outside.txt"), "keep");
         Path stale = Files.createDirectory(base.resolve("instance-" + ProcessHandle.current().pid() + "-linked"));
@@ -122,7 +122,7 @@ class MultipartTempDirInitializerTest {
 
     @Test
     void reaping_neverFollowsSymlinks() throws Exception {
-        Path base = root.resolve("shopfi-multipart");
+        Path base = root.resolve("app-multipart");
         init(base);
         Path outside = Files.createDirectory(root.resolve("outside"));
         Files.writeString(outside.resolve("precious.txt"), "keep");
@@ -139,7 +139,7 @@ class MultipartTempDirInitializerTest {
     void refusesASymlinkAsTheBase_andLeavesTheTargetUntouched() throws Exception {
         Path target = Files.createDirectory(root.resolve("target"));
         Files.writeString(target.resolve("precious.txt"), "keep");
-        Path link = root.resolve("shopfi-multipart");
+        Path link = root.resolve("app-multipart");
         Files.createSymbolicLink(link, target);
         assertThatThrownBy(() -> init(link)).isInstanceOf(IllegalStateException.class).hasMessageContaining("symbolic link");
         assertThat(count(target)).isEqualTo(1);
@@ -151,7 +151,7 @@ class MultipartTempDirInitializerTest {
         Files.writeString(other.resolve("important.txt"), "keep");
         Files.createDirectory(other.resolve("sub"));
         assertThatThrownBy(() -> init(other)).isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("MULTIPART_TMP_DIR").hasMessageContaining("shopfi-multipart");
+                .hasMessageContaining("MULTIPART_TMP_DIR").hasMessageContaining("app-multipart");
         assertThat(other.resolve("important.txt")).hasContent("keep");
         assertThat(count(other)).isEqualTo(2);
     }
@@ -168,7 +168,7 @@ class MultipartTempDirInitializerTest {
 
     @Test
     void refusesAFileAtTheLocation() throws Exception {
-        Path file = Files.writeString(root.resolve("shopfi-multipart"), "not a dir");
+        Path file = Files.writeString(root.resolve("app-multipart"), "not a dir");
         assertThatThrownBy(() -> init(file)).isInstanceOf(IllegalStateException.class).hasMessageContaining("not a directory");
         assertThat(file).hasContent("not a dir");
     }
@@ -197,7 +197,7 @@ class MultipartTempDirInitializerTest {
 
     @Test
     void reappliesMode0700_toAnExistingWorldReadableBase() throws Exception {
-        Path base = Files.createDirectory(root.resolve("shopfi-multipart"));
+        Path base = Files.createDirectory(root.resolve("app-multipart"));
         Files.setPosixFilePermissions(base, PosixFilePermissions.fromString("rwxrwxrwx"));
         init(base);
         assertThat(Files.getPosixFilePermissions(base)).isEqualTo(PosixFilePermissions.fromString("rwx------"));
@@ -207,7 +207,7 @@ class MultipartTempDirInitializerTest {
     void refusesADirectoryOwnedBySomeoneElse_withoutTouchingIt() throws Exception {
         // Another owner cannot be created without root, so the current user is faked: the directory then "belongs to
         // somebody else" from the initializer's point of view.
-        Path base = Files.createDirectory(root.resolve("shopfi-multipart"), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        Path base = Files.createDirectory(root.resolve("app-multipart"), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         Files.writeString(base.resolve("theirs.tmp"), "keep");
         MultipartTempDirInitializer i = new MultipartTempDirInitializer(base.toString(), "someone-else");
         assertThatThrownBy(i::afterPropertiesSet).isInstanceOf(IllegalStateException.class).hasMessageContaining("owned by");
@@ -217,7 +217,7 @@ class MultipartTempDirInitializerTest {
 
     @Test
     void destroy_removesOnlyTheOwnInstanceDirectory() throws Exception {
-        Path base = root.resolve("shopfi-multipart");
+        Path base = root.resolve("app-multipart");
         MultipartTempDirInitializer a = init(base);
         MultipartTempDirInitializer b = init(base);
         Files.writeString(a.instanceDir().resolve("p.tmp"), "x");

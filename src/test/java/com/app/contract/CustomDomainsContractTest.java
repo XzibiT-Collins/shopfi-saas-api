@@ -44,7 +44,7 @@ class CustomDomainsContractTest {
         assertThat(ex.keySet()).containsExactlyInAnyOrder("view-response", "platform-response", "error-400");
         CustomApiResponse<CustomDomainView> v = MAPPER.readValue(ex.get("view-response"), new TypeReference<>() { });
         CustomDomainStatus.valueOf(v.data().status());
-        assertThat(v.data().txtRecordName()).isEqualTo("_shopfi-verification." + v.data().domain());
+        assertThat(v.data().txtRecordName()).isEqualTo("_domain-verification." + v.data().domain());
         CustomApiResponse<PlatformCustomDomainView> p = MAPPER.readValue(ex.get("platform-response"), new TypeReference<>() { });
         CustomDomainStatus.valueOf(p.data().customDomain().status());
         assertThat(p.data().history()).isNotEmpty();

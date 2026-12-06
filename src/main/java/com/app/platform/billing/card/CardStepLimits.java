@@ -54,7 +54,7 @@ public class CardStepLimits {
     /** 503 CARD_SETUP_PAUSED while the platform stop is latched. */
     public void requireNotPaused() {
         if (paused()) {
-            meters.counter("shopfi.billing.card.refused", "reason", "paused").increment();
+            meters.counter("app.billing.card.refused", "reason", "paused").increment();
             throw new ApiCodeException(HttpStatus.SERVICE_UNAVAILABLE, CODE_PAUSED, "Card setup is temporarily unavailable. Try again later.");
         }
     }
@@ -70,7 +70,7 @@ public class CardStepLimits {
                 + "AND created_at >= ?", Integer.class, emailDigest, Timestamp.from(dayStart));
         if (used != null && used >= cfg.cardAttemptsPerEmailPerDay()) {
             long retry = Math.max(1, Duration.between(now, dayStart.plus(1, ChronoUnit.DAYS)).getSeconds());
-            meters.counter("shopfi.billing.card.refused", "reason", "email-cap").increment();
+            meters.counter("app.billing.card.refused", "reason", "email-cap").increment();
             throw new RateLimitExceededException("Too many card attempts today. Try again tomorrow.", retry);
         }
         jdbc.update("INSERT INTO master.billing_card_step_events (kind, email_hmac, created_at) VALUES ('ATTEMPT', ?, ?)",
@@ -86,7 +86,7 @@ public class CardStepLimits {
         Instant now = clock.now();
         jdbc.update("INSERT INTO master.billing_card_step_events (kind, email_hmac, created_at) VALUES ('DECLINE', ?, ?)",
                 emailDigest, Timestamp.from(now));
-        meters.counter("shopfi.billing.card.declines").increment();
+        meters.counter("app.billing.card.declines").increment();
         Instant hourAgo = now.minus(1, ChronoUnit.HOURS);
         Timestamp since = jdbc.queryForObject("SELECT greatest(?::timestamptz, coalesce(resumed_at, '-infinity'::timestamptz)) "
                 + "FROM master.billing_card_step_state WHERE id = 1", Timestamp.class, Timestamp.from(hourAgo));
@@ -94,7 +94,7 @@ public class CardStepLimits {
                 Integer.class, since);
         int n = declines == null ? 0 : declines;
         if (n > cfg.cardDeclineAlertThresholdPerHour()) {
-            meters.counter("shopfi.billing.card.decline.alert").increment();
+            meters.counter("app.billing.card.decline.alert").increment();
             log.warn("Card declines in the last hour ({}) exceed the alert threshold", n);
         }
         if (n > cfg.cardSetupStopThresholdPerHour()) {
@@ -105,7 +105,7 @@ public class CardStepLimits {
     private void lockStop(Instant now, int declines) {
         int changed = jdbc.update("UPDATE master.billing_card_step_state SET paused = TRUE, since = ? WHERE id = 1 AND NOT paused", Timestamp.from(now));
         if (changed == 1) {
-            meters.counter("shopfi.billing.card.setup.paused").increment();
+            meters.counter("app.billing.card.setup.paused").increment();
             log.error("Card setup STOPPED: {} declines in the last hour; a SUPER_ADMIN must resume it", declines);
             audit.write(BillingActor.SYSTEM, null, null, "CARD_SETUP_PAUSED", null, "DECLINE_VELOCITY", null, Map.of("declinesLastHour", declines));
         }

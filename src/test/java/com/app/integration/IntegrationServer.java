@@ -1,6 +1,6 @@
 package com.app.integration;
 
-import com.app.PerfumeBudgetApplication;
+import com.app.Application;
 import com.app.support.PostgresTestDatabase;
 import com.app.support.TestDatabaseGuard;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -15,11 +15,11 @@ import java.util.Map;
  *
  * <pre>
  * ./mvnw -q test-compile dependency:build-classpath -Dmdep.outputFile=target/integ.cp -Dmdep.includeScope=test
- * SHOPFI_TEST_DB_URL=jdbc:postgresql://localhost:5432/&lt;dedicated db&gt; ...  (see PostgresTestDatabase)
+ * APP_TEST_DB_URL=jdbc:postgresql://localhost:5432/&lt;dedicated db&gt; ...  (see PostgresTestDatabase)
  * java -cp target/test-classes:target/classes:$(cat target/integ.cp) com.app.integration.IntegrationServer
  * </pre>
  * Environment (all optional): INTEG_API_PORT (4910), INTEG_CONTROL_PORT (4911), INTEG_FRONTEND_PORT (3910),
- * SHOPFI_TEST_DB_URL / _USER / _PASSWORD (a DEDICATED database: every app schema in it is dropped at start).
+ * APP_TEST_DB_URL / _USER / _PASSWORD (a DEDICATED database: every app schema in it is dropped at start).
  * Tenants are resolved from the browser Origin like in production ({@code tenant.base-domain=localhost}:
  * {@code http://acme.localhost:3910} is acme); the X-Tenant-ID dev header is OFF. Fixtures: see {@link IntegrationSeeder}.
  */
@@ -42,7 +42,7 @@ public final class IntegrationServer {
             }
         }, "integration-server-cleanup"));
         settings(apiPort, controlPort, frontendPort).forEach(System::setProperty);
-        new SpringApplicationBuilder(PerfumeBudgetApplication.class, IntegrationServerConfig.class)
+        new SpringApplicationBuilder(Application.class, IntegrationServerConfig.class)
                 .profiles("test", "pgtest")
                 .run(args);
     }

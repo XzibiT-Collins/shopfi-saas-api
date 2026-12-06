@@ -176,7 +176,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void cancelPutsStockBackOnceReversesTheSaleExactlyAndWritesTheAuditRow() throws Exception {
-        long p = product(acme, "Cancel Perfume", "50.00", 10);
+        long p = product(acme, "Cancel Widget", "50.00", 10);
         long q = product(acme, "Cancel Second", "20.00", 5);
         String balancesBefore = balances();
         Map<String, Object> req = new LinkedHashMap<>();
@@ -225,7 +225,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void refundIsTheSameReversalWithItsOwnStatusAndAuditType() throws Exception {
-        long p = product(acme, "Refund Perfume", "50.00", 10);
+        long p = product(acme, "Refund Widget", "50.00", 10);
         String balancesBefore = balances();
         String number = sell(p, 4);
 
@@ -244,7 +244,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void theLocationLedgerGetsTheUnitsBackWhereTheyLeft() throws Exception {
-        long p = product(acme, "Located Perfume", "50.00", 10);
+        long p = product(acme, "Located Widget", "50.00", 10);
         List<Long> priorSources = jdbc.queryForList("SELECT id FROM tenant_acme.storage_locations WHERE is_walk_in_sale_source", Long.class);
         jdbc.update("UPDATE tenant_acme.storage_locations SET is_walk_in_sale_source = false");
         Long location = jdbc.queryForObject("INSERT INTO tenant_acme.storage_locations (name, type, active, is_walk_in_sale_source, is_ecommerce_fulfilment_source, is_default_receiving, version, created_at) "
@@ -280,7 +280,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void sameKeyReplaysWithoutASecondEffectAndAnotherBodyOnTheKeyIs409() throws Exception {
-        long p = product(acme, "Replay Perfume", "50.00", 10);
+        long p = product(acme, "Replay Widget", "50.00", 10);
         String number = sell(p, 2);
         status(cancel(number, "replay-key-0001"), 200);
         String after = snapshot(p);
@@ -317,7 +317,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void theKeyIsMandatoryAndMustBeWellFormed() throws Exception {
-        long p = product(acme, "Key Perfume", "50.00", 10);
+        long p = product(acme, "Key Widget", "50.00", 10);
         String number = sell(p, 1);
         String before = snapshot(p);
         MvcResult none = cancel(number, null);
@@ -335,7 +335,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void theBodyIsValidatedAndPartialRefundsAreRefusedNotSilentlyFull() throws Exception {
-        long p = product(acme, "Body Perfume", "50.00", 10);
+        long p = product(acme, "Body Widget", "50.00", 10);
         String number = sell(p, 2);
         String before = snapshot(p);
         String url = "/api/v1/admin/walk-in/orders/" + number + "/refund";
@@ -361,7 +361,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void onlyACompletedOrderCanBeReversedAndTerminalStatesAreTerminal() throws Exception {
-        long p = product(acme, "State Perfume", "50.00", 20);
+        long p = product(acme, "State Widget", "50.00", 20);
         String c = sell(p, 2);
         String r = sell(p, 3);
         status(cancel(c, "state-key-c-01"), 200);
@@ -408,7 +408,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void notEnoughCashToPayBackIs409AndNothingChanges() throws Exception {
-        long p = product(acme, "Cash Perfume", "50.00", 10);
+        long p = product(acme, "Cash Widget", "50.00", 10);
         String number = sell(p, 2);
         jdbc.update("UPDATE tenant_acme.ledger_accounts SET balance = 0 WHERE category = 'CASH'");
         String before = snapshot(p);
@@ -422,7 +422,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void aLedgerFaultRollsBackTheWholeCancelAndTheKeyCanBeRetried() throws Exception {
-        long p = product(acme, "Fault Perfume", "50.00", 10);
+        long p = product(acme, "Fault Widget", "50.00", 10);
         String number = sell(p, 2);
         // a stray reversal entry makes the ledger refuse a second one AFTER the stock was already put back
         Long strayId = jdbc.queryForObject("INSERT INTO tenant_acme.journal_entries (entry_number, description, type, reference_type, reference_id, is_manual, recorded_by, transaction_date, created_at) "
@@ -443,7 +443,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void theAuditTableIsAppendOnlyAndTheReasonIsNotLogged(CapturedOutput out) throws Exception {
-        long p = product(acme, "Audit Perfume", "50.00", 10);
+        long p = product(acme, "Audit Widget", "50.00", 10);
         String number = sell(p, 1);
         status(cancel(acmeAdmin, acme, number, "audit-key-0001", "very-secret-reason-text"), 200);
         assertThat(out.getAll()).doesNotContain("very-secret-reason-text");
@@ -461,19 +461,19 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void cancelledSalesLeaveTheItemsSoldReport() throws Exception {
-        long p = product(acme, "Report Perfume Zq", "50.00", 10);
+        long p = product(acme, "Report Widget Zq", "50.00", 10);
         String number = sell(p, 2);
         String url = "/api/v1/admin/inventory/sales/items-sold?source=WALK_IN";
-        assertThat(send(get(url), acmeAdmin, acme, null, null).getResponse().getContentAsString()).contains("Report Perfume Zq");
+        assertThat(send(get(url), acmeAdmin, acme, null, null).getResponse().getContentAsString()).contains("Report Widget Zq");
         status(cancel(number, "report-key-0001"), 200);
-        assertThat(send(get(url), acmeAdmin, acme, null, null).getResponse().getContentAsString()).doesNotContain("Report Perfume Zq");
+        assertThat(send(get(url), acmeAdmin, acme, null, null).getResponse().getContentAsString()).doesNotContain("Report Widget Zq");
     }
 
     // ------------------------------------------------------------------------------------------ authorization + tenancy
 
     @Test
     void onlyAnAdminOfTheTenantMayCancelOrRefund() throws Exception {
-        long p = product(acme, "Authz Perfume", "50.00", 10);
+        long p = product(acme, "Authz Widget", "50.00", 10);
         String number = sell(p, 2);
         String before = snapshot(p);
 
@@ -499,10 +499,10 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void anotherTenantCannotSeeOrReverseThisTenantsOrder() throws Exception {
-        long p = product(acme, "Tenant Perfume", "50.00", 10);
+        long p = product(acme, "Tenant Widget", "50.00", 10);
         String number = sell(p, 2);
         String before = snapshot(p);
-        long bp = product(bravo, "Tenant Perfume B", "50.00", 10);
+        long bp = product(bravo, "Tenant Widget B", "50.00", 10);
         MvcResult bravoSale = send(post(ORDER), bravoAdmin, bravo, Map.of("items", List.of(Map.of("productId", bp, "quantity", 1)),
                 "paymentMethod", "CASH", "amountPaid", "500.00"), null);
         status(bravoSale, 200);
@@ -519,7 +519,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT stock_quantity FROM tenant_bravo.products WHERE id = ?", Integer.class, bp)).isEqualTo(10);
         assertThat(snapshot(p)).isEqualTo(before);
         // the same key in two tenants is two requests
-        long q = product(acme, "Tenant Perfume Q", "50.00", 10);
+        long q = product(acme, "Tenant Widget Q", "50.00", 10);
         String second = sell(q, 1);
         status(cancel(second, "tenant-key-0003"), 200);
     }
@@ -639,7 +639,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void notEnoughMobileMoneyToPayBackIs409AndNothingChanges() throws Exception {
-        long p = product(acme, "Momo Perfume", "50.00", 10);
+        long p = product(acme, "Momo Widget", "50.00", 10);
         Map<String, Object> req = sale(p, 1);
         req.put("paymentMethod", "MOBILE_MONEY");
         req.put("amountPaid", "55.00");
@@ -657,7 +657,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void theStoredReasonIsTheStrippedOne() throws Exception {
-        long p = product(acme, "Strip Perfume", "50.00", 10);
+        long p = product(acme, "Strip Widget", "50.00", 10);
         String number = sell(p, 1);
         status(cancel(acmeAdmin, acme, number, "strip-key-0001", "   padded reason \t "), 200);
         assertThat(jdbc.queryForObject("SELECT a.reason FROM tenant_acme.walk_in_order_audit_events a JOIN tenant_acme.walk_in_orders o ON o.id = a.walk_in_order_id "
@@ -666,7 +666,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void theReversalIsDatedNowNotAtTheSaleDate() throws Exception {
-        long p = product(acme, "Dated Perfume", "50.00", 10);
+        long p = product(acme, "Dated Widget", "50.00", 10);
         String number = sell(p, 1);
         jdbc.update("UPDATE tenant_acme.journal_entries SET transaction_date = now() - interval '30 days' WHERE reference_id = ?", number);
         jdbc.update("UPDATE tenant_acme.walk_in_orders SET created_at = now() - interval '30 days' WHERE order_number = ?", number);
@@ -677,7 +677,7 @@ class WalkInCancelRefundIntegrationTest extends AbstractCheckoutIntegrationTest 
 
     @Test
     void earlierLocationReturnsAreNettedAndOnlyTheRestGoesBack() throws Exception {
-        long p = product(acme, "Netted Perfume", "50.00", 10);
+        long p = product(acme, "Netted Widget", "50.00", 10);
         List<Long> priorSources = jdbc.queryForList("SELECT id FROM tenant_acme.storage_locations WHERE is_walk_in_sale_source", Long.class);
         jdbc.update("UPDATE tenant_acme.storage_locations SET is_walk_in_sale_source = false");
         Long location = jdbc.queryForObject("INSERT INTO tenant_acme.storage_locations (name, type, active, is_walk_in_sale_source, is_ecommerce_fulfilment_source, is_default_receiving, version, created_at) "

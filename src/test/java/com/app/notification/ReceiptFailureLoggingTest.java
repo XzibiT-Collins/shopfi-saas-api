@@ -51,7 +51,7 @@ class ReceiptFailureLoggingTest {
         when(engine.process(anyString(), any(Context.class))).thenReturn("<p>mail</p>");
         doThrow(new MailDeliveryException("550 mailbox " + CUSTOMER + " unavailable")).when(transport).send(any());
         service = new EmailServiceImpl(transport, engine, addresses, "admin@shop.test",
-                TestLinkBuilders.linkBuilder("shopfi.test", "https://frontend.example.com/reset-password"));
+                TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"));
         logger = (Logger) LoggerFactory.getLogger(EmailServiceImpl.class);
         appender = new ListAppender<>();
         appender.start();

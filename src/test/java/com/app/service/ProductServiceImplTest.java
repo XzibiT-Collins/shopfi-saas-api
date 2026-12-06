@@ -109,7 +109,7 @@ class ProductServiceImplTest {
         family = ProductFamily.builder()
                 .id(5L)
                 .familyCode("FAM-001")
-                .name("Perfume A 50ML")
+                .name("Widget A 50ML")
                 .brand("Vestrex")
                 .build();
 
@@ -118,8 +118,8 @@ class ProductServiceImplTest {
 
         baseProduct = Product.builder()
                 .id(1L)
-                .name("Perfume A")
-                .slug("perfume-a")
+                .name("Widget A")
+                .slug("widget-a")
                 .description("Detailed description")
                 .shortDescription("Short description")
                 .sku("FAM-001-EA")
@@ -178,7 +178,7 @@ class ProductServiceImplTest {
 
         ProductDetails result = productService.createProduct(request);
 
-        assertEquals("Perfume A", result.productName());
+        assertEquals("Widget A", result.productName());
         ArgumentCaptor<Product> savedProductCaptor = ArgumentCaptor.forClass(Product.class);
         verify(productRepository).save(savedProductCaptor.capture());
         Product savedProduct = savedProductCaptor.getValue();
@@ -320,7 +320,7 @@ class ProductServiceImplTest {
 
         ProductDetails result = productService.createProduct(request);
 
-        assertEquals("Perfume A", result.productName());
+        assertEquals("Widget A", result.productName());
         verify(transactionManager, times(2)).getTransaction(any());
         verify(transactionManager, times(1)).rollback(any());
         verify(transactionManager, times(1)).commit(any());
@@ -483,7 +483,7 @@ class ProductServiceImplTest {
         PageResponse<PublicProductListing> result = productService.getProductListings(pageable);
 
         assertEquals(1, result.content().size());
-        assertEquals("Perfume A", result.content().get(0).productName());
+        assertEquals("Widget A", result.content().get(0).productName());
     }
 
     @Test
@@ -492,7 +492,7 @@ class ProductServiceImplTest {
         Page<Product> productPage = new PageImpl<>(List.of(baseProduct));
         when(productRepository.findAll(any(Specification.class), eq(pageable))).thenReturn(productPage);
 
-        PageResponse<PublicProductListing> result = productService.searchProducts(1L, "Perfume", pageable);
+        PageResponse<PublicProductListing> result = productService.searchProducts(1L, "Widget", pageable);
 
         assertEquals(1, result.content().size());
     }
@@ -540,7 +540,7 @@ class ProductServiceImplTest {
     }
 
     private static ProductDetailsPageResponse page() {
-        return ProductDetailsPageResponse.builder().productId(1L).slug("perfume-a").productName("Perfume A")
+        return ProductDetailsPageResponse.builder().productId(1L).slug("widget-a").productName("Widget A")
                 .productShortDescription("Short description").productDescription("Detailed description")
                 .productImageUrl("http://image.com/a.jpg").category("Fragrance").sellingPrice("USD 100.00")
                 .isOutOfStock(false).isFeatured(false).build();
@@ -548,12 +548,12 @@ class ProductServiceImplTest {
 
     @Test
     void getProductDetailsPage_isReadOnly_neverPublishesAViewEvent() {
-        when(productCatalogCacheService.getProductDetailsPage("perfume-a")).thenReturn(page());
+        when(productCatalogCacheService.getProductDetailsPage("widget-a")).thenReturn(page());
 
-        productService.getProductDetailsPage("perfume-a");
-        productService.getProductDetailsPage("perfume-a");
+        productService.getProductDetailsPage("widget-a");
+        productService.getProductDetailsPage("widget-a");
 
-        verify(productCatalogCacheService, times(2)).getProductDetailsPage("perfume-a");
+        verify(productCatalogCacheService, times(2)).getProductDetailsPage("widget-a");
         verifyNoInteractions(eventPublisher);
     }
 
@@ -562,11 +562,11 @@ class ProductServiceImplTest {
         com.app.tenancy.TenantContext.set(com.app.tenancy.TenantIdentity.tenant("acme", "tenant_acme"));
         try {
             when(authUserUtil.getCurrentUser()).thenReturn(null);
-            when(productCatalogCacheService.getProductDetailsPage("perfume-a")).thenReturn(page());
+            when(productCatalogCacheService.getProductDetailsPage("widget-a")).thenReturn(page());
 
-            assertTrue(productService.recordView("perfume-a", "1.2.3.4", false));
-            assertFalse(productService.recordView("perfume-a", "1.2.3.4", false), "repeat inside the window");
-            assertTrue(productService.recordView("perfume-a", "5.6.7.8", false), "another client");
+            assertTrue(productService.recordView("widget-a", "1.2.3.4", false));
+            assertFalse(productService.recordView("widget-a", "1.2.3.4", false), "repeat inside the window");
+            assertTrue(productService.recordView("widget-a", "5.6.7.8", false), "another client");
             verify(eventPublisher, times(2)).publishEvent(any(ViewCountEvent.class));
         } finally {
             com.app.tenancy.TenantContext.clear();
@@ -577,19 +577,19 @@ class ProductServiceImplTest {
     void recordView_doesNotCountBotsAdminsUnknownOrMalformedSlugs() {
         com.app.tenancy.TenantContext.set(com.app.tenancy.TenantIdentity.tenant("acme", "tenant_acme"));
         try {
-            when(productCatalogCacheService.getProductDetailsPage("perfume-a")).thenReturn(page());
+            when(productCatalogCacheService.getProductDetailsPage("widget-a")).thenReturn(page());
             when(productCatalogCacheService.getProductDetailsPage("gone")).thenThrow(new ResourceNotFoundException("Product not Found."));
 
-            assertFalse(productService.recordView("perfume-a", "9.9.9.1", true), "automated");
+            assertFalse(productService.recordView("widget-a", "9.9.9.1", true), "automated");
             assertFalse(productService.recordView("gone", "9.9.9.2", false), "unknown or unlisted");
             assertFalse(productService.recordView("Bad Slug", "9.9.9.3", false), "malformed");
             when(authUserUtil.getCurrentUser()).thenReturn(User.builder().roles(UserRole.ADMIN).build());
-            assertFalse(productService.recordView("perfume-a", "9.9.9.4", false), "admin session");
+            assertFalse(productService.recordView("widget-a", "9.9.9.4", false), "admin session");
             verify(productCatalogCacheService, never()).getProductDetailsPage("Bad Slug");
             verifyNoInteractions(eventPublisher);
             // an admin did not use up the dedupe slot of its address: a visitor behind it still counts
             when(authUserUtil.getCurrentUser()).thenReturn(null);
-            assertTrue(productService.recordView("perfume-a", "9.9.9.4", false));
+            assertTrue(productService.recordView("widget-a", "9.9.9.4", false));
         } finally {
             com.app.tenancy.TenantContext.clear();
         }
@@ -597,7 +597,7 @@ class ProductServiceImplTest {
 
     @Test
     void recordView_withoutATenantCountsNothing() {
-        assertFalse(productService.recordView("perfume-a", "7.7.7.7", false));
+        assertFalse(productService.recordView("widget-a", "7.7.7.7", false));
         verifyNoInteractions(eventPublisher);
     }
 
@@ -624,7 +624,7 @@ class ProductServiceImplTest {
     @Test
     void createProduct_AllowsWalkInOnlyProductWithoutImage() {
         ProductRequest request = new ProductRequest(
-                "Walk In Perfume",
+                "Walk In Widget",
                 "Detailed description",
                 "Short description",
                 "Vestrex",
@@ -668,7 +668,7 @@ class ProductServiceImplTest {
     @Test
     void createProduct_ActiveAndEnlistedWithoutImage_Throws() {
         ProductRequest request = new ProductRequest(
-                "Ecommerce Perfume",
+                "Ecommerce Widget",
                 "Detailed description",
                 "Short description",
                 "Vestrex",
@@ -693,10 +693,10 @@ class ProductServiceImplTest {
 
     @Test
     void getProductDetailsPage_UnenlistedProduct_Throws() {
-        when(productCatalogCacheService.getProductDetailsPage("perfume-a"))
+        when(productCatalogCacheService.getProductDetailsPage("widget-a"))
                 .thenThrow(new ResourceNotFoundException("Product not Found."));
 
-        assertThrows(ResourceNotFoundException.class, () -> productService.getProductDetailsPage("perfume-a"));
+        assertThrows(ResourceNotFoundException.class, () -> productService.getProductDetailsPage("widget-a"));
     }
 
     @Test
@@ -716,8 +716,8 @@ class ProductServiceImplTest {
     void getFeaturedProducts_ReturnsMappedFeaturedProducts() {
         PublicProductListing featured = PublicProductListing.builder()
                 .productId(2L)
-                .productName("Featured Perfume")
-                .slug("featured-perfume")
+                .productName("Featured Widget")
+                .slug("featured-widget")
                 .build();
         when(productCatalogCacheService.getFeaturedProducts())
                 .thenReturn(List.of(featured));
@@ -725,7 +725,7 @@ class ProductServiceImplTest {
         List<PublicProductListing> result = productService.getFeaturedProducts();
 
         assertEquals(1, result.size());
-        assertEquals("Featured Perfume", result.get(0).productName());
+        assertEquals("Featured Widget", result.get(0).productName());
         verify(productCatalogCacheService).getFeaturedProducts();
     }
 
@@ -809,7 +809,7 @@ class ProductServiceImplTest {
             Boolean isEnlisted
     ) {
         return new ProductRequest(
-                "Perfume A",
+                "Widget A",
                 "Detailed description",
                 "Short description",
                 "Vestrex",

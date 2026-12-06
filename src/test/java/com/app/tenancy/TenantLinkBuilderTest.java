@@ -10,14 +10,14 @@ class TenantLinkBuilderTest {
 
     @Test
     void links_differPerTenant() {
-        TenantLinkBuilder b = TestLinkBuilders.linkBuilder("shopfi.test", "");
-        assertThat(b.resetPasswordLink("acme", "T")).isEqualTo("https://acme.shopfi.test/reset-password?resetPasswordToken=T");
+        TenantLinkBuilder b = TestLinkBuilders.linkBuilder("example.test", "");
+        assertThat(b.resetPasswordLink("acme", "T")).isEqualTo("https://acme.example.test/reset-password?resetPasswordToken=T");
         assertThat(b.resetPasswordLink("shop", "T")).isEqualTo("https://shop.example.com/reset-password?resetPasswordToken=T");
     }
 
     @Test
     void unknownTenantOrPlatformOrBlankSlug_neverYieldsAHostDerivedFromInput() {
-        TenantLinkBuilder b = TestLinkBuilders.linkBuilder("shopfi.test", "");
+        TenantLinkBuilder b = TestLinkBuilders.linkBuilder("example.test", "");
         assertThat(b.origin("evil")).isEmpty(); // not in the registry: no link host is invented from the slug
         assertThat(b.origin(TenantContext.PLATFORM_SLUG)).isEmpty();
         assertThat(b.origin(null)).isEmpty();

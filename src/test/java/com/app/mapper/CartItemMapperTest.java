@@ -19,7 +19,7 @@ class CartItemMapperTest {
 
     @Test
     void toCartItemResponse_Success() {
-        Product product = Product.builder().id(1L).name("Perfume").imageUrl("url").build();
+        Product product = Product.builder().id(1L).name("Widget").imageUrl("url").build();
         CartItem cartItem = CartItem.builder()
                 .id(10L)
                 .product(product)
@@ -35,7 +35,7 @@ class CartItemMapperTest {
         assertNotNull(response);
         assertEquals(10L, response.cartItemId());
         assertEquals(1L, response.productId());
-        assertEquals("Perfume", response.productName());
+        assertEquals("Widget", response.productName());
         assertEquals("url", response.productImageUrl());
         assertEquals(2, response.quantity());
         assertTrue(response.unitPrice().contains("10.00"));

@@ -96,7 +96,7 @@ class AdminMetricsApiIntegrationTest extends AbstractCheckoutIntegrationTest {
 
     @Test
     void bothEndpointsAreAdminOnly() throws Exception {
-        long p = product(acme, "Authz Perfume", "10.00", 5);
+        long p = product(acme, "Authz Widget", "10.00", 5);
         Customer c = customer(acme, TAG + "-authz@example.com");
         Cookie desk = frontDesk();
         for (String url : new String[]{CUSTOMERS, PRODUCT + p}) {

@@ -29,7 +29,7 @@ public class DbLockTimeout {
     @PersistenceContext
     private EntityManager entityManager;
 
-    @Value("${shopfi.coupon.lock-timeout-ms:5000}")
+    @Value("${app.coupon.lock-timeout-ms:5000}")
     private long timeoutMillis;
 
     public long timeoutMillis() {

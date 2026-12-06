@@ -26,11 +26,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class WebhookSettlementPropertiesTest {
 
     static final Map<String, String> PRODUCTION_DEFAULTS = Map.of(
-            "shopfi.payments.webhook.max-concurrent-settlements", "3",
-            "shopfi.payments.webhook.max-concurrent-settlements-per-tenant", "1",
-            "shopfi.payments.webhook.permit-wait-ms", "50",
-            "shopfi.webhook.lock-timeout-ms", "8000",
-            "shopfi.webhook.settlement-deadline-ms", "20000");
+            "app.payments.webhook.max-concurrent-settlements", "3",
+            "app.payments.webhook.max-concurrent-settlements-per-tenant", "1",
+            "app.payments.webhook.permit-wait-ms", "50",
+            "app.webhook.lock-timeout-ms", "8000",
+            "app.webhook.settlement-deadline-ms", "20000");
 
     private static Properties load(Path p) throws IOException {
         Properties props = new Properties();
@@ -57,10 +57,10 @@ class WebhookSettlementPropertiesTest {
     @Test
     void theEnvironmentVariablesStillOverrideThem() throws IOException {
         Properties base = load(Path.of("src/main/resources/application.properties"));
-        assertThat(base.getProperty("shopfi.payments.webhook.max-concurrent-settlements"))
-                .isEqualTo("${SHOPFI_WEBHOOK_MAX_CONCURRENT_SETTLEMENTS:3}");
-        assertThat(base.getProperty("shopfi.payments.webhook.max-concurrent-settlements-per-tenant"))
-                .isEqualTo("${SHOPFI_WEBHOOK_MAX_CONCURRENT_SETTLEMENTS_PER_TENANT:1}");
+        assertThat(base.getProperty("app.payments.webhook.max-concurrent-settlements"))
+                .isEqualTo("${APP_WEBHOOK_MAX_CONCURRENT_SETTLEMENTS:3}");
+        assertThat(base.getProperty("app.payments.webhook.max-concurrent-settlements-per-tenant"))
+                .isEqualTo("${APP_WEBHOOK_MAX_CONCURRENT_SETTLEMENTS_PER_TENANT:1}");
     }
 
     @Test

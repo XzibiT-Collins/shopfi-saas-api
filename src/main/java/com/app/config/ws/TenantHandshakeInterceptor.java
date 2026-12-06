@@ -28,7 +28,7 @@ import java.util.Map;
 @Slf4j
 public class TenantHandshakeInterceptor implements HandshakeInterceptor {
 
-    public static final String TENANT_ATTR = "shopfi.tenant";
+    public static final String TENANT_ATTR = "app.tenant";
     public static final String ACCESS_TOKEN_ATTR = "accessToken";
 
     private final RequestTenantResolver resolver;

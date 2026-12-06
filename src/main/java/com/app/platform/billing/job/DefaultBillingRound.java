@@ -92,7 +92,7 @@ public class DefaultBillingRound implements BillingRound {
                 unlock(leader);
             }
         } catch (SQLException | RuntimeException e) {
-            meters.counter("shopfi.billing.job.failures", "job", "billing-round").increment();
+            meters.counter("app.billing.job.failures", "job", "billing-round").increment();
             log.error("Billing round failed ({}); the next round runs as scheduled", e.getClass().getSimpleName());
             return new Result(now, 0, 0, 0, 0, 0, 0);
         } finally {
@@ -120,12 +120,12 @@ public class DefaultBillingRound implements BillingRound {
                         charges++;
                     }
                 } catch (RuntimeException e) {
-                    meters.counter("shopfi.billing.job.failures", "job", "trial-end").increment();
+                    meters.counter("app.billing.job.failures", "job", "trial-end").increment();
                     log.error("Trial end of subscription {} failed ({})", id, e.getClass().getSimpleName());
                 }
             }
             if (!due.isEmpty()) {
-                meters.summary("shopfi.billing.job.lag", "job", "trial-end").record(due.size());
+                meters.summary("app.billing.job.lag", "job", "trial-end").record(due.size());
             }
             int[] jobs = new int[3]; // renewal charges, retry attempts, grace expiries
             for (Long id : renewals.dueRenewals(now, cfg.activeEnvironment(), BATCH)) {
@@ -144,7 +144,7 @@ public class DefaultBillingRound implements BillingRound {
             try {
                 reminderRows = reminders.schedule(now, cfg.activeEnvironment(), cfg, BATCH * 4);
             } catch (RuntimeException e) {
-                meters.counter("shopfi.billing.job.failures", "job", "reminders").increment();
+                meters.counter("app.billing.job.failures", "job", "reminders").increment();
                 log.error("Reminder scheduling failed ({})", e.getClass().getSimpleName());
             }
         }
@@ -172,7 +172,7 @@ public class DefaultBillingRound implements BillingRound {
                 }
             }
         } catch (RuntimeException e) {
-            meters.counter("shopfi.billing.job.failures", "job", job).increment();
+            meters.counter("app.billing.job.failures", "job", job).increment();
             log.error("Billing job {} failed for one subscription ({})", job, e.getClass().getSimpleName());
         }
         return 0;
@@ -182,7 +182,7 @@ public class DefaultBillingRound implements BillingRound {
         try {
             work.getAsInt();
         } catch (RuntimeException e) {
-            meters.counter("shopfi.billing.job.failures", "job", name).increment();
+            meters.counter("app.billing.job.failures", "job", name).increment();
             log.error("Billing step {} failed ({})", name, e.getClass().getSimpleName());
         }
     }

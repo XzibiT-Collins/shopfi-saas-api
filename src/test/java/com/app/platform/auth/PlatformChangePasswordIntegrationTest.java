@@ -37,8 +37,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "platform.cors.allowed-origins=https://console.shopfi.example",
+        "tenant.base-domain=example.test",
+        "platform.cors.allowed-origins=https://console.platform.example",
         "spring.datasource.hikari.maximum-pool-size=4",
         "spring.datasource.hikari.minimum-idle=0",
         "platform.auth.login-ip.capacity=1000",

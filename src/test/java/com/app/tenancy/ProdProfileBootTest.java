@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "JWT_REFRESH_EXPIRATION=86400000",
         "SPRING_MAIL_HOST=smtp.invalid",
         "SPRING_MAIL_PORT=587",
-        "SPRING_MAIL_USERNAME=mailer@shopfi.test",
+        "SPRING_MAIL_USERNAME=mailer@example.test",
         "SPRING_MAIL_PASSWORD=not-a-real-password",
         "SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH=true",
         "SPRING_MAIL_PROPERTIES_MAIL_SMTP_SSL_ENABLE=false",
@@ -42,24 +42,24 @@ import static org.assertj.core.api.Assertions.assertThat;
         "REDIS_URL=redis://localhost:6379",
         "GOOGLE_CLIENT_ID=test-client-id",
         "GOOGLE_CLIENT_SECRET=test-client-secret",
-        "OAUTH2_CALLBACK_BASE_URL=https://api.shopfi.test",
-        "OAUTH2_REDIRECT_URIS=https://acme.shopfi.test/oauth2/redirect",
+        "OAUTH2_CALLBACK_BASE_URL=https://api.example.test",
+        "OAUTH2_REDIRECT_URIS=https://acme.example.test/oauth2/redirect",
         // BILL-01: the other test contexts of this JVM point billing at the shared fake (system properties); prod must boot with the
         // official Paystack URLs only (BillingStartupGuard refuses anything else outside dev/test)
         "billing.paystack.test-base-url=https://api.paystack.co",
         "billing.paystack.live-base-url=https://api.paystack.co",
         "billing.paystack.checkout-url-prefix=https://checkout.paystack.com/",
         "PLATFORM_ENCRYPTION_KEY=prod-boot-test-encryption-key-0123456789",
-        "PLATFORM_API_BASE_URL=https://api.shopfi.test",
+        "PLATFORM_API_BASE_URL=https://api.example.test",
         "CLOUDINARY_CLOUD_NAME=test",
         "CLOUDINARY_API_KEY=test",
         "CLOUDINARY_API_SECRET=test",
-        "ADMIN_EMAIL=admin@shopfi.test",
+        "ADMIN_EMAIL=admin@example.test",
         "ADMIN_PASSWORD=test-admin-password",
-        "FRONTEND_CHANGE_PASSWORD_URL=https://app.shopfi.test/reset-password",
-        "CORS_ALLOWED_ORIGINS=https://app.shopfi.test",
-        "TENANT_PLATFORM_DOMAINS=api.shopfi.test",
-        "TENANT_BASE_DOMAIN=shopfi.test",
+        "FRONTEND_CHANGE_PASSWORD_URL=https://app.example.test/reset-password",
+        "CORS_ALLOWED_ORIGINS=https://app.example.test",
+        "TENANT_PLATFORM_DOMAINS=api.example.test",
+        "TENANT_BASE_DOMAIN=example.test",
         "spring.datasource.hikari.maximum-pool-size=3"
 })
 class ProdProfileBootTest extends AbstractPostgresIntegrationTest {
@@ -89,8 +89,8 @@ class ProdProfileBootTest extends AbstractPostgresIntegrationTest {
     void headerResolutionAndDevSettingsAreOff() {
         assertThat(props.getHeaderResolution().isEnabled()).isFalse();
         assertThat(props.getOauth2().getDevAllowedRedirectHosts()).isEmpty();
-        assertThat(props.getBaseDomain()).isEqualTo("shopfi.test");
-        assertThat(props.getPlatformDomains()).containsExactly("api.shopfi.test");
+        assertThat(props.getBaseDomain()).isEqualTo("example.test");
+        assertThat(props.getPlatformDomains()).containsExactly("api.example.test");
         assertThat(env.getProperty("tenant.dev-endpoints.enabled")).isEqualTo("false");
         assertThat(ctx.getBeansOfType(com.app.controller.DevTenantController.class)).isEmpty();
         // BILL-01: the dev billing clock / round controller does not exist under prod, and its billing-only clock is not the global one

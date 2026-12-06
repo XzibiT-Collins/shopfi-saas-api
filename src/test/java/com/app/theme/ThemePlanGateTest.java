@@ -88,7 +88,7 @@ class ThemePlanGateTest {
         theme.put("themeId", "ocean");
         assertThat(changes(theme, s)).as("another catalog theme (tokens, colours, typography)").isTrue();
         ObjectNode logo = s.deepCopy();
-        ((ObjectNode) logo.get("assets")).set("logo", json("{\"url\":\"https://res.cloudinary.com/demo/image/upload/shopfi/acme/branding/logo.png\",\"alt\":\"New\"}"));
+        ((ObjectNode) logo.get("assets")).set("logo", json("{\"url\":\"https://res.cloudinary.com/demo/image/upload/stores/acme/branding/logo.png\",\"alt\":\"New\"}"));
         assertThat(changes(logo, s)).as("logo / branding").isTrue();
         ObjectNode social = s.deepCopy();
         social.set("social", json("{\"instagram\":\"https://instagram.com/acme\"}"));

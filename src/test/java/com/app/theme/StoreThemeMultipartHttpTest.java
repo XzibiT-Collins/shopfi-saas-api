@@ -44,8 +44,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.datasource.hikari.maximum-pool-size=5",
         "spring.datasource.hikari.minimum-idle=1",
         "spring.servlet.multipart.max-file-size=20MB",
-        "tenant.base-domain=shopfi.test",
-        "cors.allowed-origins=https://thmmp.shopfi.test",
+        "tenant.base-domain=example.test",
+        "cors.allowed-origins=https://thmmp.example.test",
         "theme.put-rate-limit.per-minute=3",
         "server.tomcat.connection-timeout=2s",   // read timeout: a body shorter than its Content-Length must not pin a thread
         "server.tomcat.threads.max=3",
@@ -77,7 +77,7 @@ class StoreThemeMultipartHttpTest extends AbstractPostgresIntegrationTest {
         }
     }
 
-    static final String HOST = "thmmp.shopfi.test";
+    static final String HOST = "thmmp.example.test";
     static final String ORIGIN = "https://" + HOST;
 
     @LocalServerPort int port;
@@ -515,7 +515,7 @@ class StoreThemeMultipartHttpTest extends AbstractPostgresIntegrationTest {
     @Test
     void getWithTwoOriginHeaders_isRejectedByCors403_noStore_noCorsGrant_notCacheable() throws Exception {
         String twice = "GET /api/v1/theme HTTP/1.1\r\nHost: " + HOST + "\r\nOrigin: " + ORIGIN
-                + "\r\nOrigin: https://other.shopfi.test\r\nConnection: close\r\n\r\n";
+                + "\r\nOrigin: https://other.example.test\r\nConnection: close\r\n\r\n";
         Resp r = exchange(twice, null);
         String h = r.headers().toLowerCase();
         assertThat(r.status()).as(r.headers() + r.body()).isEqualTo(403);
@@ -529,7 +529,7 @@ class StoreThemeMultipartHttpTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void getWithTwoOriginHeaders_orderSwapped_isAlsoRejected_andNoSingleOriginLeaksThroughEither() throws Exception {
-        String twice = "GET /api/v1/theme HTTP/1.1\r\nHost: " + HOST + "\r\nOrigin: https://other.shopfi.test"
+        String twice = "GET /api/v1/theme HTTP/1.1\r\nHost: " + HOST + "\r\nOrigin: https://other.example.test"
                 + "\r\nOrigin: " + ORIGIN + "\r\nConnection: close\r\n\r\n";
         Resp r = exchange(twice, null);
         assertThat(r.status()).as(r.headers() + r.body()).isEqualTo(403);
@@ -542,7 +542,7 @@ class StoreThemeMultipartHttpTest extends AbstractPostgresIntegrationTest {
     @Test
     void getWithAFoldedOriginList_isNeverServedAsAPublicTheme() throws Exception {
         String folded = "GET /api/v1/theme HTTP/1.1\r\nHost: " + HOST + "\r\nOrigin: " + ORIGIN
-                + ", https://other.shopfi.test\r\nConnection: close\r\n\r\n";
+                + ", https://other.example.test\r\nConnection: close\r\n\r\n";
         Resp r = exchange(folded, null);
         assertThat(r.status()).as(r.headers() + r.body()).isEqualTo(403); // MAIN-RED-02: the CORS layer answers, not the controller
         assertThat(r.body()).contains("Invalid CORS request").doesNotContain("\"tokens\"");

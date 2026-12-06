@@ -158,7 +158,7 @@ public class CardSetupService {
             return new Checkout(ok.value().authorizationUrl(), reference, cfg.cardVerificationAmountPesewas(), "GHS",
                     s.tokenExpiresAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
         }
-        meters.counter("shopfi.billing.card.initialize.failed", "result", res.getClass().getSimpleName()).increment();
+        meters.counter("app.billing.card.initialize.failed", "result", res.getClass().getSimpleName()).increment();
         if (res instanceof PaystackResult.NotConfigured<InitializeResult> || res instanceof PaystackResult.KeyRejected<InitializeResult>) {
             throw new ApiCodeException(HttpStatus.CONFLICT, "BILLING_NOT_CONFIGURED", "Card payments are not available right now.");
         }
@@ -293,7 +293,7 @@ public class CardSetupService {
         if (done.refundId() != null) {
             refunds.execute(done.refundId()); // after the commit; a failure leaves the row for the billing round
         }
-        meters.counter("shopfi.billing.card.accepted").increment();
+        meters.counter("app.billing.card.accepted").increment();
         return done.view();
     }
 
@@ -315,7 +315,7 @@ public class CardSetupService {
             }
             return n;
         });
-        meters.counter("shopfi.billing.card.failed", "reason", reason).increment();
+        meters.counter("app.billing.card.failed", "reason", reason).increment();
         return new ApiCodeException(HttpStatus.BAD_REQUEST, CODE_CARD_AUTH_FAILED, CARD_FAILED_MESSAGE,
                 Map.of("retryAllowed", failures < MAX_FAILED_ATTEMPTS, "reason", reason));
     }

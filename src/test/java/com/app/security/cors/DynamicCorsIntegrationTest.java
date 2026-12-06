@@ -44,8 +44,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
-        "tenant.base-domain=shopfi.test",
-        "tenant.platform-domains=shopfi.example,api.shopfi.example",
+        "tenant.base-domain=example.test",
+        "tenant.platform-domains=platform.example,api.platform.example",
         "cors.allowed-origins=https://static.example.com",
         "platform.cors.allowed-origins=https://console.example.com",
         "cors.tenant-cache.ttl-seconds=1",
@@ -59,10 +59,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 })
 class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
 
-    static final String ACME = "https://acme.shopfi.test";
-    static final String BRAVO = "https://bravo.shopfi.test";
+    static final String ACME = "https://acme.example.test";
+    static final String BRAVO = "https://bravo.example.test";
     static final String CONSOLE = "https://console.example.com";
-    static final String APEX = "https://shopfi.example";
+    static final String APEX = "https://platform.example";
     static final String STATIC = "https://static.example.com";
     static final String TENANT_PATH = "/api/v1/category/all";
 
@@ -143,9 +143,9 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
         MockHttpServletResponse r = call(get(TENANT_PATH).header("Origin", "https://shop.dcustom.example"));
         assertThat(r.getHeader("Access-Control-Allow-Origin")).isEqualTo("https://shop.dcustom.example");
         assertThat(r.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
-        MockHttpServletResponse up = call(get(TENANT_PATH).header("Origin", "https://ACME.Shopfi.Test"));
+        MockHttpServletResponse up = call(get(TENANT_PATH).header("Origin", "https://ACME.Example.Test"));
         assertThat(up.getStatus()).isEqualTo(200);
-        assertThat(up.getHeader("Access-Control-Allow-Origin")).isEqualTo("https://ACME.Shopfi.Test");
+        assertThat(up.getHeader("Access-Control-Allow-Origin")).isEqualTo("https://ACME.Example.Test");
     }
 
     @Test
@@ -170,13 +170,13 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
     @Test
     void disallowedOrigins_get403_noCorsGrant_andVaryOrigin() throws Exception {
         List<String> bad = List.of(
-                "https://evil.com", "https://acme.shopfi.test.evil.com", "https://evilshopfi.test",
-                "https://acme.shopfi.test@evil.com", "https://user@acme.shopfi.test", "https://acme.shopfi.test:0",
-                "https://acme.shopfi.test:99999", "null", "", "https://acme.shopfi.test.", "https://acme.shopfi.test/x",
-                "https://a.b.shopfi.test", "https://www.shopfi.test", "https://api.shopfi.test", "https://admin.shopfi.test",
-                "https://platform.shopfi.test", "https://ghost.shopfi.test", "https://xn--acme-9ua.shopfi.test",
-                "https://acmé.shopfi.test", "https://dsusp.shopfi.test", "https://old.dcustom.example",
-                "https://shopfi.test", "https://*.shopfi.test", "*", "https://static.example.com.evil.com",
+                "https://evil.com", "https://acme.example.test.evil.com", "https://evilexample.test",
+                "https://acme.example.test@evil.com", "https://user@acme.example.test", "https://acme.example.test:0",
+                "https://acme.example.test:99999", "null", "", "https://acme.example.test.", "https://acme.example.test/x",
+                "https://a.b.example.test", "https://www.example.test", "https://api.example.test", "https://admin.example.test",
+                "https://platform.example.test", "https://ghost.example.test", "https://xn--acme-9ua.example.test",
+                "https://acmé.example.test", "https://dsusp.example.test", "https://old.dcustom.example",
+                "https://example.test", "https://*.example.test", "*", "https://static.example.com.evil.com",
                 "https://shop.dcustom.example.evil.com");
         for (String origin : bad) {
             for (MockHttpServletRequestBuilder b : List.of(get(TENANT_PATH), post("/api/v1/auth/login"))) {
@@ -204,7 +204,7 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void suspendedTenantOrigin_getsNoCorsHeaders_customDomainToo() throws Exception {
-        for (String origin : List.of("https://dsusp.shopfi.test", "https://old.dcustom.example")) {
+        for (String origin : List.of("https://dsusp.example.test", "https://old.dcustom.example")) {
             assertNoCorsGrant(call(get(TENANT_PATH).header("Origin", origin)), origin);
             assertNoCorsGrant(preflight(TENANT_PATH, origin, "GET", null), origin);
         }
@@ -232,8 +232,8 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void nonProdAcceptsHttpAndAnExplicitPortForActiveTenants() throws Exception {
-        assertThat(preflight(TENANT_PATH, "http://acme.shopfi.test:3000", "GET", null).getStatus()).isEqualTo(200);
-        assertThat(preflight(TENANT_PATH, "http://ghost.shopfi.test:3000", "GET", null).getStatus()).isEqualTo(403);
+        assertThat(preflight(TENANT_PATH, "http://acme.example.test:3000", "GET", null).getStatus()).isEqualTo(200);
+        assertThat(preflight(TENANT_PATH, "http://ghost.example.test:3000", "GET", null).getStatus()).isEqualTo(403);
     }
 
     @Test
@@ -278,7 +278,7 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void onboarding_allowsApexAndConsole_withoutCredentials_andRefusesTenantOrigins() throws Exception {
-        for (String origin : List.of(APEX, "https://api.shopfi.example", CONSOLE)) {
+        for (String origin : List.of(APEX, "https://api.platform.example", CONSOLE)) {
             MockHttpServletResponse pf = preflight("/api/v1/platform/onboarding/signup", origin, "POST", "Content-Type");
             assertThat(pf.getStatus()).as(origin).isEqualTo(200);
             assertThat(pf.getHeader("Access-Control-Allow-Origin")).isEqualTo(origin);
@@ -289,7 +289,7 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
             assertThat(r.getHeader("Access-Control-Allow-Credentials")).isNull();
             assertThat(r.getHeader("Access-Control-Expose-Headers")).contains("Retry-After");
         }
-        for (String origin : List.of(ACME, STATIC, "https://evil.com", "https://shopfi.example.evil.com", "null")) {
+        for (String origin : List.of(ACME, STATIC, "https://evil.com", "https://platform.example.evil.com", "null")) {
             assertThat(preflight("/api/v1/platform/onboarding/signup", origin, "POST", "Content-Type").getStatus())
                     .as(origin).isEqualTo(403);
         }
@@ -324,7 +324,7 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void suspensionFlipsTheDecisionWithinTheTtl() throws Exception {
-        String origin = "https://dflip.shopfi.test";
+        String origin = "https://dflip.example.test";
         assertThat(preflight(TENANT_PATH, origin, "GET", null).getStatus()).isEqualTo(200);
         status("dflip", TenantStatus.SUSPENDED, null);
         // still cached inside the TTL window (documented behaviour), the flip happens after it
@@ -345,14 +345,14 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
         clearInvocations(registry);
         for (int i = 0; i < 30; i++) {
             preflight(TENANT_PATH, ACME, "GET", null);
-            preflight(TENANT_PATH, "https://ghost.shopfi.test", "GET", null);
+            preflight(TENANT_PATH, "https://ghost.example.test", "GET", null);
         }
         verify(registry, times(1)).findBySlug("acme");
         verify(registry, times(1)).findBySlug("ghost");
 
         clearInvocations(registry);
         for (int i = 0; i < 300; i++) {
-            preflight(TENANT_PATH, "https://rand" + i + ".shopfi.test", "GET", null);
+            preflight(TENANT_PATH, "https://rand" + i + ".example.test", "GET", null);
             preflight(TENANT_PATH, "https://rand" + i + ".garbage.example", "GET", null);
         }
         // 20 lookups per second budget (+ at most one refill during the loop), far below the 600 requests
@@ -360,8 +360,8 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
         verify(registry, atMost(60)).findByVerifiedCustomDomain(startsWith("rand"));
         // syntactically invalid origins and reserved slugs never reach the registry
         clearInvocations(registry);
-        for (String o : List.of("null", "https://a.b.shopfi.test", "https://www.shopfi.test", "https://acme.shopfi.test:99999",
-                "https://acme.shopfi.test@evil.com", "https://xn--x.shopfi.test")) {
+        for (String o : List.of("null", "https://a.b.example.test", "https://www.example.test", "https://acme.example.test:99999",
+                "https://acme.example.test@evil.com", "https://xn--x.example.test")) {
             preflight(TENANT_PATH, o, "GET", null);
         }
         verify(registry, never()).findBySlug(anyString());
@@ -376,7 +376,7 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(ok.getStatus()).isEqualTo(200);
         assertThat(ok.getHeader("Access-Control-Allow-Origin")).isEqualTo(ACME);
         assertThat(ok.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
-        for (String bad : List.of("https://evil.com", "https://dsusp.shopfi.test", "https://acme.shopfi.test.evil.com", "null")) {
+        for (String bad : List.of("https://evil.com", "https://dsusp.example.test", "https://acme.example.test.evil.com", "null")) {
             MockHttpServletResponse r = call(get("/ws/info").header("Origin", bad));
             assertThat(r.getStatus()).as(bad).isEqualTo(403);
             assertNoCorsGrant(r, bad);
@@ -390,7 +390,7 @@ class DynamicCorsIntegrationTest extends AbstractPostgresIntegrationTest {
         Map<String, Object> attrs = new HashMap<>();
         assertThat(handshake(interceptor, ACME, attrs)).isTrue();
         assertThat(handshake(interceptor, null, attrs)).as("no Origin = non-browser client").isTrue();
-        for (String bad : List.of("https://evil.com", "https://dsusp.shopfi.test", "null", "https://a.b.shopfi.test")) {
+        for (String bad : List.of("https://evil.com", "https://dsusp.example.test", "null", "https://a.b.example.test")) {
             MockHttpServletResponse raw = new MockHttpServletResponse();
             MockHttpServletRequest req = new MockHttpServletRequest("GET", "/ws/websocket");
             req.addHeader("Origin", bad);
