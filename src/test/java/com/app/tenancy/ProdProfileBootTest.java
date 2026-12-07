@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @ActiveProfiles(profiles = "prod", inheritProfiles = false)
 @TestPropertySource(properties = {
+        "APP_NAME=Brandtest",
         "JWT_SECRET=dGVzdC1zZWNyZXQta2V5LXRlc3Qtc2VjcmV0LWtleS10ZXN0LXNlY3JldC1rZXk=",
         "JWT_ACCESS_EXPIRATION=3600000",
         "JWT_REFRESH_EXPIRATION=86400000",

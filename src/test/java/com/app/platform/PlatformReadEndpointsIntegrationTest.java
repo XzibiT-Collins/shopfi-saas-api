@@ -567,7 +567,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
         searchFixtures();
         assertThat(slugs("?search=p4s-alp")).containsExactly("p4s-alpha");              // slug
         assertThat(slugs("?search=ALPHA 100")).containsExactly("p4s-alpha");            // display name, other case
-        assertThat(slugs("?search=" + enc("delta perf"))).containsExactly("p4s-delta");
+        assertThat(slugs("?search=" + enc("delta widg"))).containsExactly("p4s-delta");
         assertThat(slugs("?search=mixed.case@p4s")).containsExactly("p4s-delta");       // email, lower vs stored mixed
         assertThat(slugs("?search=MIXED.CASE@P4S.TEST")).containsExactly("p4s-delta");
         assertThat(slugs("?search=" + enc("  beta.owner  "))).containsExactly("p4s-beta"); // trimmed
@@ -882,7 +882,7 @@ class PlatformReadEndpointsIntegrationTest extends AbstractPostgresIntegrationTe
         mk("p4-ist2", "Plain Shop", "ist2@p4i.test", TenantStatus.ACTIVE, false);
         assertThat(slugs("?search=\u0130STANBUL")).containsExactly("p4-ist");
         assertThat(slugs("?search=\u0130stanbul")).containsExactly("p4-ist");
-        assertThat(slugs("?search=" + "\u0130stanbul Perf")).containsExactly("p4-ist");
+        assertThat(slugs("?search=" + "\u0130stanbul Widg")).containsExactly("p4-ist");
         assertThat(slugs("?search=P4I.TEST&sort=slug&direction=asc")).containsExactly("p4-ist", "p4-ist2");
     }
 }

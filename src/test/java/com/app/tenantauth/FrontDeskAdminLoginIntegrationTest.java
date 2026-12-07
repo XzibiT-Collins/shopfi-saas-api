@@ -42,13 +42,13 @@ import static org.mockito.Mockito.verify;
  * they also prove the configured domain drives resolution, CORS and the e-mailed link.
  */
 @TestPropertySource(properties = {
-        "tenant.base-domain=desk.example.test",
+        "tenant.base-domain=desk.frontdesk.test",
         "application.auth.rate-limit.forgot-password-ip.capacity=1000",
         "application.auth.rate-limit.forgot-password-email.capacity=1000"
 })
 class FrontDeskAdminLoginIntegrationTest extends AbstractTenantWebTest {
 
-    static final String BASE = "desk.example.test";
+    static final String BASE = "desk.frontdesk.test";
     static final String ACME = "https://acme." + BASE;
     static final String BRAVO = "https://bravo." + BASE;
     static final String PW = "Fr0nt-Desk!pw";
@@ -203,7 +203,7 @@ class FrontDeskAdminLoginIntegrationTest extends AbstractTenantWebTest {
     }
 
     private static final Pattern LINK = Pattern.compile(
-            "https://([a-z0-9-]+)\\.desk\\.example\\.test/reset-password\\?resetPasswordToken=([A-Za-z0-9_-]+)");
+            "https://([a-z0-9-]+)\\.desk\\.frontdesk\\.test/reset-password\\?resetPasswordToken=([A-Za-z0-9_-]+)");
 
     @Test
     void frontDeskForgotAndReset_linkIsOnTheConfiguredDomain_andRevokesTheOldSession() throws Exception {
