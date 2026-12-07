@@ -18,7 +18,7 @@ a platform token get `401`; a deactivated account's token is refused (`401`). Th
     "id": 17, "email": "desk@shop.example", "fullName": "Ama Desk", "profilePicture": "",
     "role": "FRONT_DESK",
     "permissions": ["CUSTOMER_SEARCH", "WALK_IN_ORDER_CREATE", "WALK_IN_ORDER_VIEW"],
-    "shopName": "Depot Perfumes"
+    "shopName": "Depot Widgets"
   }
 }
 ```
@@ -30,7 +30,7 @@ a platform token get `401`; a deactivated account's token is refused (`401`). Th
     "id": 1, "email": "owner@shop.example", "fullName": "Shop Owner", "profilePicture": "https://cdn.example.com/p.png",
     "role": "ADMIN",
     "permissions": [],
-    "shopName": "Depot Perfumes"
+    "shopName": "Depot Widgets"
   }
 }
 ```

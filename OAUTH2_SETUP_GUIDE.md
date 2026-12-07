@@ -1,6 +1,6 @@
 # OAuth2 with Google - Setup Guide
 
-This guide will help you set up and test Google OAuth2 authentication in your Perfume Budget application.
+This guide will help you set up and test Google OAuth2 authentication in the application.
 
 ## 📋 Prerequisites
 
@@ -24,7 +24,7 @@ This guide will help you set up and test Google OAuth2 authentication in your Pe
    - Add test users if using External type
 6. Create OAuth 2.0 Client ID:
    - Application type: **Web application**
-   - Name: `Perfume Budget`
+   - Name: the product name (the value of `APP_NAME`)
    - Authorized JavaScript origins:
      - `http://localhost:8080`
      - `http://localhost:3000` (if you have a frontend)
@@ -260,7 +260,7 @@ http://localhost:8080/oauth2/callback/google
 **Solution:**
 1. Verify PostgreSQL is running
 2. Check database credentials in `.env`
-3. Ensure database exists: `CREATE DATABASE perfume_budget;`
+3. Ensure database exists: `CREATE DATABASE app;`
 
 ## 📚 Additional Resources
 

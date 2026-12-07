@@ -135,7 +135,7 @@ A real cancel, atomic and exactly-once, whatever the payment state:
 |---|---|
 | unpaid (`paymentStatus` `PENDING`/`INITIATED`) | stock reservation released, open payment `CANCELLED`, `paymentStatus` -> `CANCELLED`, `deliveryStatus` -> `CANCELLED`. `refundRequired` stays false. |
 | payment already `FAILED`/`CANCELLED` | `deliveryStatus` -> `CANCELLED`, any straggling reservation released. `refundRequired` false. |
-| paid (`COMPLETED`) | `deliveryStatus` -> `CANCELLED`, **`refundRequired` -> true**, the sale is reversed in the books and dropped from the sales reports (see *Paid cancel: books and reports*), and **the coupon redemption is given back** (ORD-02b, see below). If the order had not left the shop (from `PENDING` or `PACKING`) the consumed stock is returned to the shelf (inventory layers, a `RETURN` movement, the location ledger `SALE_RETURN` **at the location the units were deducted from**, `soldCount` reduced). From `OUT_FOR_DELIVERY` see *Restock policy* below. The payment itself stays `COMPLETED` until you refund it outside Shopfi. |
+| paid (`COMPLETED`) | `deliveryStatus` -> `CANCELLED`, **`refundRequired` -> true**, the sale is reversed in the books and dropped from the sales reports (see *Paid cancel: books and reports*), and **the coupon redemption is given back** (ORD-02b, see below). If the order had not left the shop (from `PENDING` or `PACKING`) the consumed stock is returned to the shelf (inventory layers, a `RETURN` movement, the location ledger `SALE_RETURN` **at the location the units were deducted from**, `soldCount` reduced). From `OUT_FOR_DELIVERY` see *Restock policy* below. The payment itself stays `COMPLETED` until you refund it outside the platform. |
 
 The customer gets the usual status e-mail once, after the transaction commits. Stock is never released or returned twice
 (a repeat cancel is the no-op of rule 1; the inventory calls only touch `RESERVED` / `CONSUMED` rows).
@@ -263,7 +263,7 @@ so that combination is exactly this case. Paid merchant cancels that still owe a
 
 How to resolve one (steps 1 and 3 are needed, step 2 is optional and only tidies the list; until the acknowledgement it stays in the list as above):
 
-1. Refund the customer outside Shopfi (Paystack dashboard / by hand).
+1. Refund the customer outside the platform (Paystack dashboard / by hand).
 2. `PUT /api/v1/order/update-order-status/{orderNumber}` with `{"orderStatus": "CANCELLED"}`: `deliveryStatus` ->
    `CANCELLED`, nothing is reversed (there was no sale), `refundRequired` stays `true`, the `CANCELLED` audit row records
    `refundRequired: true`.
@@ -313,7 +313,7 @@ No body. Records that the customer sent a **whole `DELIVERED` order** back. Resp
 | Books | one `SALE_REVERSAL` entry ("Sale reversed for returned order"), same lines as the cancel reversal: revenue, tax and discounts taken back, the cash line becomes a credit to **Refunds Payable** (2100), COGS and inventory reversed (the goods are back) |
 | Reports | the order drops out of the order-based reports and the items-sold report exactly like a paid cancel (`deliveryStatus` `RETURNED` is excluded next to `CANCELLED`); sales analytics (journal based) net the reversal **on the return date** |
 | Coupon | the redemption is given back once, as for a paid cancel (ORD-02b rule, PO decision to confirm for returns) |
-| Refund | `payment.refundRequired` -> true; the shop refunds outside Shopfi and calls `POST .../refund-acknowledgement`, which posts the usual `REFUND` entry (same `INSUFFICIENT_CASH` rule). There is no payment-provider refund call. |
+| Refund | `payment.refundRequired` -> true; the shop refunds outside the platform and calls `POST .../refund-acknowledgement`, which posts the usual `REFUND` entry (same `INSUFFICIENT_CASH` rule). There is no payment-provider refund call. |
 | Audit | one `RETURNED` row (`DELIVERED` -> `RETURNED`, `refundRequired: true`, actor e-mail) |
 | Customer | the usual status e-mail ("Order Returned"), once, after commit |
 
@@ -325,7 +325,7 @@ and `refundRequired`, plus `returnedAt`).
 allocations, the coupon redemption and the tax rows are all per order, a per-line return would need a pro-rated journal,
 a coupon re-evaluation and partial refund amounts. Tracked as a follow-up.
 
-**Return window (optional).** `shopfi.orders.return-window-days` (env `SHOPFI_ORDER_RETURN_WINDOW_DAYS`) is empty or `0`
+**Return window (optional).** `app.orders.return-window-days` (env `APP_ORDER_RETURN_WINDOW_DAYS`) is empty or `0`
 by default = no window. A positive number of days means the return must be recorded before `delivered_at + days`
 (`orders.delivered_at` is set when the order is marked `DELIVERED`; tenant migration V17 back-filled older orders from the
 audit trail). A negative or non-numeric value stops the application from starting.
@@ -348,7 +348,7 @@ cancel: true for a paid cancel, and also for a failed/cancelled-payment order wh
 (ORD-02, X20); always false on `STATUS_CHANGED` rows.
 
 Since V14 the database enforces it: UPDATE and DELETE of audit rows are rejected (`order_audit_events is append-only`),
-and the order foreign key is `ON DELETE RESTRICT` (was `CASCADE`): an order with history cannot be deleted (Shopfi never
+and the order foreign key is `ON DELETE RESTRICT` (was `CASCADE`): an order with history cannot be deleted (the platform never
 deletes orders). A whole-table `TRUNCATE` (operator / test reset, `TRUNCATE orders ... CASCADE`) and dropping the tenant
 schema still work.
 

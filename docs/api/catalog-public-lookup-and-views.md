@@ -37,7 +37,7 @@ An empty list of results (`data: []`) is a normal `200`. `HEAD` answers like `GE
       "productName": "Oud Royal",
       "productShortDescription": "Warm and woody",
       "productImageUrl": "https://img.example/oud.jpg",
-      "categoryName": "Perfume",
+      "categoryName": "Widget",
       "price": "GHS 120.00",
       "originalPrice": "GHS 120.00",
       "onSale": false,

@@ -6,8 +6,8 @@
 # usage: scripts/run-test-batches.sh [extra mvn args]        DRY_RUN=1 prints the four -Dtest selections and exits.
 set -u
 cd "$(dirname "$0")/.." || exit 2
-P='**/com/example/perfume_budget'
-TESTDIR=src/test/java/com/example/perfume_budget
+P='**/com/app'
+TESTDIR=src/test/java/com/app
 
 selection() {
   case $1 in
@@ -23,7 +23,7 @@ selection() {
           *) t="$t$P/$n/**/*," ;;
         esac
       done
-      echo "${t}$P/PerfumeBudgetApplicationTests"
+      echo "${t}$P/ApplicationTests"
       ;;
   esac
 }
@@ -37,7 +37,7 @@ rc=0
 for b in b1 b2 b3 b4; do
   rm -rf target/surefire-reports
   echo "== batch $b"
-  SHOPFI_TEST_DB_REQUIRED=true sh ./mvnw -B test "-Dtest=$(selection $b)" \
+  APP_TEST_DB_REQUIRED=true sh ./mvnw -B test "-Dtest=$(selection $b)" \
     -Dspring.datasource.hikari.minimum-idle=0 -Dspring.datasource.hikari.idle-timeout=10000 \
     -Dsurefire.forkedProcessExitTimeoutInSeconds=60 -Dsurefire.timeout=1200 "$@" || { echo "BATCH $b FAILED" >&2; rc=1; }
   sh scripts/check-no-skipped.sh target/surefire-reports || { echo "BATCH $b INVALID (skipped or no report)" >&2; rc=1; }

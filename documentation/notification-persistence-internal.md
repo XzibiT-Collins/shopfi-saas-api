@@ -58,25 +58,25 @@ This means persistence happens even when no websocket session is active.
 
 Primary implementation files:
 
-- `src/main/java/com/example/perfume_budget/model/Notification.java`
-- `src/main/java/com/example/perfume_budget/model/NotificationRecipient.java`
-- `src/main/java/com/example/perfume_budget/repository/NotificationRepository.java`
-- `src/main/java/com/example/perfume_budget/repository/NotificationRecipientRepository.java`
-- `src/main/java/com/example/perfume_budget/config/ws/NotificationService.java`
-- `src/main/java/com/example/perfume_budget/service/NotificationInboxServiceImpl.java`
-- `src/main/java/com/example/perfume_budget/controller/NotificationController.java`
-- `src/main/java/com/example/perfume_budget/mapper/NotificationMapper.java`
+- `src/main/java/com/app/model/Notification.java`
+- `src/main/java/com/app/model/NotificationRecipient.java`
+- `src/main/java/com/app/repository/NotificationRepository.java`
+- `src/main/java/com/app/repository/NotificationRecipientRepository.java`
+- `src/main/java/com/app/config/ws/NotificationService.java`
+- `src/main/java/com/app/service/NotificationInboxServiceImpl.java`
+- `src/main/java/com/app/controller/NotificationController.java`
+- `src/main/java/com/app/mapper/NotificationMapper.java`
 
 Supporting contract files:
 
-- `src/main/java/com/example/perfume_budget/dto/notification/NotificationResponse.java`
-- `src/main/java/com/example/perfume_budget/dto/notification/UnreadNotificationCountResponse.java`
-- `src/main/java/com/example/perfume_budget/dto/ws/WebSocketNotificationBody.java`
+- `src/main/java/com/app/dto/notification/NotificationResponse.java`
+- `src/main/java/com/app/dto/notification/UnreadNotificationCountResponse.java`
+- `src/main/java/com/app/dto/ws/WebSocketNotificationBody.java`
 
 Test coverage added:
 
-- `src/test/java/com/example/perfume_budget/config/ws/NotificationServiceTest.java`
-- `src/test/java/com/example/perfume_budget/service/NotificationInboxServiceImplTest.java`
+- `src/test/java/com/app/config/ws/NotificationServiceTest.java`
+- `src/test/java/com/app/service/NotificationInboxServiceImplTest.java`
 
 ## API Contract
 

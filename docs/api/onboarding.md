@@ -13,7 +13,7 @@ Status: **v1, documents the behaviour of PROV-02 / PROV-02b as merged on `featur
 | This document | `backend/docs/api/onboarding.md` |
 | JSON Schema (draft 2020-12) for request and response bodies | `backend/docs/api/onboarding.schema.json` |
 | Generated OpenAPI (springdoc) for the onboarding controller | `backend/docs/api/openapi-onboarding.json` |
-| Contract test | `backend/src/test/java/com/example/perfume_budget/contract/OnboardingContractTest.java` |
+| Contract test | `backend/src/test/java/com/app/contract/OnboardingContractTest.java` |
 
 Every example below tagged `<!-- example: <name> <kind> <Schema> [status] -->` is extracted by the contract test, validated against `onboarding.schema.json`, and exercised against the real controller on PostgreSQL: `valid` request examples must be accepted (and are used as the payload of the happy path), `invalid` request examples must be rejected with the stated HTTP status, and `response` examples must equal (description, data keys, data values where deterministic) what the server actually returns for the named scenario. Changing code, schema or doc out of step breaks the build.
 
@@ -246,7 +246,7 @@ Public, like the rest of this base path: no cookie, no tenant, onboarding CORS z
 
 ## 3b. Card step before the trial (BILL-00 contract, implemented by BILL-02)
 
-**Status: contract only; nothing in this section is live until BILL-02 merges.** Owner decision D1 (2026-11-28): a card is REQUIRED before a trial starts. It is authorized with Paystack's hosted checkout after the OTP is accepted and before provisioning, so no store exists for an unverified or card-less signup and no raw card data ever reaches Shopfi. The full contract (token, endpoints, acceptance rules, the verification hold that is refunded at once, provisioning and trial start, failures, rate limits) is [billing.md](billing.md) section 5; the schema is `OnboardingCardStatus` in [billing.schema.json](billing.schema.json); every example of it lives in billing.md (the examples of THIS file are exercised by `OnboardingContractTest` against the code as it is today).
+**Status: contract only; nothing in this section is live until BILL-02 merges.** Owner decision D1 (2026-11-28): a card is REQUIRED before a trial starts. It is authorized with Paystack's hosted checkout after the OTP is accepted and before provisioning, so no store exists for an unverified or card-less signup and no raw card data ever reaches the platform. The full contract (token, endpoints, acceptance rules, the verification hold that is refunded at once, provisioning and trial start, failures, rate limits) is [billing.md](billing.md) section 5; the schema is `OnboardingCardStatus` in [billing.schema.json](billing.schema.json); every example of it lives in billing.md (the examples of THIS file are exercised by `OnboardingContractTest` against the code as it is today).
 
 What changes for the existing endpoints is **additive only**; the `status` values (`PENDING | PROVISIONING | ACTIVE | FAILED`) never change, and when the card step does not apply (billing not enabled, card not required, credentials not verified) every response of this document is byte-identical to today:
 
@@ -551,8 +551,8 @@ existence oracle for anybody who calls it directly (per-IP throttled only). It e
   "data": {
     "slug": "acme-store",
     "status": "ACTIVE",
-    "storefrontUrl": "https://acme-store.shopfi.test",
-    "adminLoginUrl": "https://acme-store.shopfi.test/admin/login"
+    "storefrontUrl": "https://acme-store.example.test",
+    "adminLoginUrl": "https://acme-store.example.test/admin/login"
   }
 }
 ```

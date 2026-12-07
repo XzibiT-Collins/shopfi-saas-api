@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://shopfi.example/schemas/billing.schema.json",
-  "title": "Shopfi subscription billing contract (BILL-00)",
+  "$id": "https://platform.example/schemas/billing.schema.json",
+  "title": "Subscription billing contract (BILL-00)",
   "description": "Request and response bodies of the billing API: /api/v1/platform/billing/**, /api/v1/admin/billing/**, the signup card step additions of /api/v1/platform/onboarding/*, the Paystack billing webhook and the dev-only billing clock. Every response body is the CustomApiResponse envelope {description, data}. The examples in billing.md are validated against this file. Rules JSON Schema cannot express (state machine, proration, check order, ordering of webhook events) are in billing.md.",
   "$defs": {
     "Timestamp": {

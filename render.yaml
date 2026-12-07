@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: perfume-budget-dev
+    name: app-dev
     env: docker
     plan: free
     branch: dev
@@ -8,6 +8,9 @@ services:
     envVars:
       - key: ACTIVE_PROFILE
         value: prod
+      # BRAND-01: the product name shown to users; required (startup fails when missing or blank)
+      - key: APP_NAME
+        sync: false
       - key: DB_URL
         sync: false
       # SECURITY (PLAT-02b, known limitation): master.tenant_audit_log rejects UPDATE/DELETE/TRUNCATE through its triggers, but the
@@ -95,7 +98,7 @@ services:
       # TENANT_CUSTOM_DOMAIN_RESERVED_SUFFIXES (extra names tenants may never claim)
 
   - type: redis
-    name: perfume-redis
+    name: app-redis
     region: frankfurt
     ipAllowList: []
     maxmemoryPolicy: noeviction

@@ -1,10 +1,10 @@
-# Shopfi: Single-Tenant → Multi-Tenant SaaS Migration (reconsidered, staged)
+# Single-Tenant → Multi-Tenant SaaS Migration (reconsidered, staged)
 
 > This document supersedes the original big-bang plan. It merges `MULTI_TENANT_MIGRATION_PLAN_REVIEW.md`, corrects stale facts found by re-reading the code, adopts the review's staged rollout, and folds in the auth/SMS decisions. Progress is tracked in `MULTI_TENANT_MIGRATION_CHECKLIST.md`.
 
 ## Context
 
-`shopfi-backend` is a working single-shop e-commerce API (Spring Boot 3.5.10, Java 21, PostgreSQL, Spring Data JPA / Hibernate 6, Flyway 11, JWT-in-cookies, Redis cache, Cloudinary, Paystack, WebSocket). All data lives in one schema; queries scope only by `User` where relevant. There is **no** tenant/store notion, no `StoreSettings`/theming, and **no existing multi-tenant infrastructure** (greenfield — grep for `Tenant|MultiTenant|CurrentTenantIdentifier` returns nothing).
+The backend is a working single-shop e-commerce API (Spring Boot 3.5.10, Java 21, PostgreSQL, Spring Data JPA / Hibernate 6, Flyway 11, JWT-in-cookies, Redis cache, Cloudinary, Paystack, WebSocket). All data lives in one schema; queries scope only by `User` where relevant. There is **no** tenant/store notion, no `StoreSettings`/theming, and **no existing multi-tenant infrastructure** (greenfield — grep for `Tenant|MultiTenant|CurrentTenantIdentifier` returns nothing).
 
 Goal: turn it into a multi-tenant SaaS where many shops operate in **data isolation via separate PostgreSQL schemas (schema-per-tenant)**. Schema isolation is chosen so existing JPA query/filter logic stays untouched (no tenant FK column on every table). A `master` schema holds the tenant registry + platform admins + webhook routing. Shops self-onboard and customize storefront branding (colors, logo, background, fonts) via API. Each tenant is reached by custom domain / subdomain / (dev-only) header, and the storefront + customer dashboard render tenant-specifically off that resolution.
 
@@ -50,8 +50,8 @@ Consequences (these supersede the pre-correction wording in Decision 6, the Corr
 - Flyway runs **programmatically**, split locations: `db/migrations/master`, `db/migrations/tenant` (the moved V1..V6 + new). Run at boot for master + template + all active tenants, and at runtime provisioning. `EntityManagerFactoryDependsOnPostProcessor` forces EMF to wait for migration (boot-order defense).
 
 New packages:
-- `com.example.perfume_budget.tenancy` — context, providers, resolver, JPA config, migrator, provisioning, runner, cache manager, task decorator.
-- `com.example.perfume_budget.platform` — master-scoped: `Tenant`/`PlatformAdmin` entities, repos, enums, onboarding + platform-admin controllers/services.
+- `com.app.tenancy` — context, providers, resolver, JPA config, migrator, provisioning, runner, cache manager, task decorator.
+- `com.app.platform` — master-scoped: `Tenant`/`PlatformAdmin` entities, repos, enums, onboarding + platform-admin controllers/services.
 
 ## Risk register (address explicitly)
 

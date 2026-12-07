@@ -79,7 +79,7 @@ if (params.get('success') === 'true') {
 ## 📂 Project Structure
 
 ```
-src/main/java/com/example/perfume_budget/
+src/main/java/com/app/
 ├── enums/
 │   └── AuthProvider.java ← NEW (LOCAL, GOOGLE)
 ├── security/
@@ -244,7 +244,7 @@ You'll know it's working when:
 
 ## Multi-tenant boot and Flyway verification (Stage-1 gate checks)
 
-Tests extending `AbstractPostgresIntegrationTest` (`src/test/java/com/example/perfume_budget/support`) boot the
+Tests extending `AbstractPostgresIntegrationTest` (`src/test/java/com/app/support`) boot the
 full app on a real PostgreSQL with `ddl-auto=validate`, migrate `master` + `tenant_template` first, mock Redis,
 and use `TenantAwareCacheManager` over an in-memory delegate. Autowire `TestTenants` to get the `acme` and `bravo`
 tenants (migrated with `TenantSchemaMigrator`, seeded with `TenantSeeder`; admins are `admin@<slug>.test`).
@@ -252,8 +252,8 @@ tenants (migrated with `TenantSchemaMigrator`, seeded with `TenantSeeder`; admin
 ### One-time DB setup (throwaway database, no Docker needed)
 
 ```bash
-sudo -u postgres psql -c "CREATE ROLE shopfi_test LOGIN PASSWORD 'shopfi_test' CREATEDB" \
-                      -c "CREATE DATABASE shopfi_test OWNER shopfi_test"
+sudo -u postgres psql -c "CREATE ROLE app_test LOGIN PASSWORD 'app_test' CREATEDB" \
+                      -c "CREATE DATABASE app_test OWNER app_test"
 ```
 
 Use a dedicated database: the tests drop the `master`, `tenant_template` and `tenant_*` schemas before the first
@@ -271,29 +271,29 @@ connection slots and every cached Spring context owns a connection pool, so the 
 batches (`scripts/run-test-batches.sh`: checkout/contract/isolation, tenantauth/tenancy, platform/theme/security, and every
 other package). The test profile caps the Hikari pool (`minimum-idle=0`, `idle-timeout=10s`) and the Spring TestContext
 cache (`src/test/resources/spring.properties`, `maxSize=8`), which is what lets a single `./mvnw test` finish on a small
-database too; if it ever runs out of connections, use the batch script. Set `SHOPFI_TEST_DB_REQUIRED=true` (the script does):
+database too; if it ever runs out of connections, use the batch script. Set `APP_TEST_DB_REQUIRED=true` (the script does):
 without it the Postgres suites SKIP when the database is unreachable and Maven still prints BUILD SUCCESS. **A green run
 with skipped > 0 is INVALID**: `scripts/check-no-skipped.sh [reports-dir]` fails (exit 1) when any surefire report says
 `skipped > 0` and exits 2 when there is no report at all; the batch script runs it after every batch.
 
 | Env var | Default |
 |---|---|
-| `SHOPFI_TEST_DB_URL` | `jdbc:postgresql://localhost:5432/shopfi_test` |
-| `SHOPFI_TEST_DB_USER` | `shopfi_test` |
-| `SHOPFI_TEST_DB_PASSWORD` | `shopfi_test` (local throwaway credential) |
-| `SHOPFI_TEST_DB_REQUIRED` | unset: Postgres tests are skipped (with a reason) if the DB is unreachable; `true`: fail instead (use in CI) |
+| `APP_TEST_DB_URL` | `jdbc:postgresql://localhost:5432/app_test` |
+| `APP_TEST_DB_USER` | `app_test` |
+| `APP_TEST_DB_PASSWORD` | `app_test` (local throwaway credential) |
+| `APP_TEST_DB_REQUIRED` | unset: Postgres tests are skipped (with a reason) if the DB is unreachable; `true`: fail instead (use in CI) |
 
 **Test database guard.** Everything in the harness that drops the `master` / `tenant_template` / `tenant_*` schemas
 (`PostgresTestDatabase.dropAppSchemas`, the `IntegrationServer` launcher) first runs `TestDatabaseGuard`: the database
-name in `SHOPFI_TEST_DB_URL` must be `shopfi_test` / `shopfi_integ` (optionally followed by one short suffix such as
-`shopfi_test_2`) or lower-case words ending in `_test` / `_integ`, and no underscore-separated word may be `prod`,
+name in `APP_TEST_DB_URL` must be `app_test` / `app_integ` (optionally followed by one short suffix such as
+`app_test_2`) or lower-case words ending in `_test` / `_integ`, and no underscore-separated word may be `prod`,
 `production`, `live`, `staging` or `main` (a name that merely contains or starts with "test", such as `latest_orders`,
-`shopfi_testing` or `shopfi_test_prod`, is refused) and the host must be `localhost` / `127.0.0.1` / `::1`. For a test
-database on another host set `SHOPFI_TEST_DB_ALLOW_REMOTE=true` (this never relaxes the name rule). A refused URL fails
+`app_testing` or `app_test_prod`, is refused) and the host must be `localhost` / `127.0.0.1` / `::1`. For a test
+database on another host set `APP_TEST_DB_ALLOW_REMOTE=true` (this never relaxes the name rule). A refused URL fails
 immediately with a "Refusing to drop schemas" message, before any connection is opened.
 
 No Postgres on the host? `docker compose up -d postgres` (see `docker-compose.yml`) and point
-`SHOPFI_TEST_DB_URL/USER/PASSWORD` at it (create a database such as `shopfi_test` first). Testcontainers is not used.
+`APP_TEST_DB_URL/USER/PASSWORD` at it (create a database such as `app_test` first). Testcontainers is not used.
 
 Note: the main `./mvnw spring-boot:run` flow with the `dev` profile (`DB_URL`, `DB_USER`, `DB_PASSWORD`) runs the same
 Flyway-then-validate boot sequence for manual gate checks; `tenant.dev-endpoints.enabled=true` exposes
@@ -311,6 +311,7 @@ Required (no default):
 | Group | Env vars |
 |---|---|
 | Profile | `ACTIVE_PROFILE=prod` |
+| Product name (BRAND-01) | `APP_NAME`: the product name shown to users (e-mails, PDF producer, default mail sender name). Required in EVERY profile; missing or blank = startup fails with "APP_NAME must be set". See "Changing the product name" below. |
 | Database | `DB_URL` (jdbc:postgresql://...), `DB_USER`, `DB_PASSWORD` |
 | JWT | `JWT_SECRET`, `JWT_ACCESS_EXPIRATION`, `JWT_REFRESH_EXPIRATION` |
 | Redis | `REDIS_URL` |
@@ -328,11 +329,28 @@ Required (no default):
 Optional (safe defaults): `TENANT_CUSTOM_DOMAIN_DNS_SERVERS` (empty = system resolver), `TENANT_CUSTOM_DOMAIN_DNS_TIMEOUT_MILLIS` (2000),
 `TENANT_CUSTOM_DOMAIN_DNS_RETRIES` (1), `TENANT_CUSTOM_DOMAIN_VERIFY_PER_TENANT_PER_HOUR` (10), `TENANT_CUSTOM_DOMAIN_VERIFY_GLOBAL_PER_MINUTE` (60),
 `TENANT_CUSTOM_DOMAIN_CHANGES_PER_TENANT_PER_HOUR` (20), `TENANT_CUSTOM_DOMAIN_UNVERIFIED_CLAIM_TTL_HOURS` (72),
-`TENANT_CUSTOM_DOMAIN_RESERVED_SUFFIXES`, `TENANT_CUSTOM_DOMAIN_TXT_LABEL` (`_shopfi-verification`),
+`TENANT_CUSTOM_DOMAIN_RESERVED_SUFFIXES`, `TENANT_CUSTOM_DOMAIN_TXT_LABEL` (`_domain-verification`),
+`TENANT_CUSTOM_DOMAIN_TXT_VALUE_PREFIX` (`domain-verification=`), `CLOUDINARY_FOLDER` (`stores`),
+`BILLING_ENCRYPTION_KDF_LABEL_PREFIX` (`app.billing.secret.v`; an existing deployment MUST keep its old value),
 `CORS_TENANT_CACHE_TTL_SECONDS` (30), `CORS_TENANT_CACHE_NEGATIVE_TTL_SECONDS` (10), `PORT`/`SERVER_PORT`, `PAYSTACK_URL`, `NOTIFICATION_EMAIL_PROVIDER`,
 `NOTIFICATION_EMAIL_FROM_ADDRESS`, `NOTIFICATION_EMAIL_FROM_NAME`, `RESEND_API_KEY`, `RESEND_BASE_URL`,
 `MANAGEMENT_HEALTH_MAIL_ENABLED`, `REDIS_CACHE_TTL_MINUTES`, `INVENTORY_RESERVATION_EXPIRY_HOURS`,
 `INVENTORY_RESERVATION_CLEANUP_INTERVAL_MS`, `DISCOUNT_CACHE_EVICT_INTERVAL_MS`.
+
+### Changing the product name (BRAND-01)
+
+The product name is configuration, never code: set `APP_NAME` and restart. It drives the e-mail templates (header, body,
+footer), the billing PDF producer and the default mail sender name (`NOTIFICATION_EMAIL_FROM_NAME` overrides that one).
+These related settings are deliberately NOT derived from `APP_NAME`, because changing them affects data that already
+exists; an existing deployment keeps their old values when it renames the product:
+
+| Env var | Default | Why it is separate |
+|---|---|---|
+| `TENANT_CUSTOM_DOMAIN_TXT_LABEL` / `TENANT_CUSTOM_DOMAIN_TXT_VALUE_PREFIX` | `_domain-verification` / `domain-verification=` | customers published these names in their DNS; a change breaks every verified custom domain |
+| `CLOUDINARY_FOLDER` | `stores` | uploaded branding images keep their URLs; images in the old folder are no longer cleaned up after a change |
+| `BILLING_ENCRYPTION_KDF_LABEL_PREFIX` | `app.billing.secret.v` | part of the key derivation of the stored Paystack credentials; a change makes them undecryptable |
+
+`scripts/check-no-brand.sh <name>` fails if a retired name appears in any tracked file (run by `BrandGuardTest`).
 
 ### Changing the production domain
 
@@ -363,7 +381,7 @@ The API stays on one host (`TENANT_PLATFORM_DOMAINS`); only the storefront/admin
    wildcard certificate for `*.TENANT_BASE_DOMAIN` (DNS-01 challenge; the apex needs its own name on the cert if it
    serves anything). A wildcard covers exactly one label, which matches the backend rule (`a.b.base` is refused).
 2. **Custom domains.** The tenant admin claims the domain (`PUT /api/v1/admin/custom-domain`), then publishes BOTH:
-   * `TXT  _shopfi-verification.<domain>  "shopfi-verification=<token>"` (ownership proof, values from the API), and
+   * `TXT  _domain-verification.<domain>  "domain-verification=<token>"` (ownership proof, values from the API), and
    * `CNAME <domain>  TENANT_CUSTOM_DOMAIN_CNAME_TARGET` (traffic; an apex domain needs ALIAS/ANAME or A records
      from the frontend host instead).
    After `POST /api/v1/admin/custom-domain/verify` answers `VERIFIED`, the backend honours the domain (CORS, tenant
@@ -440,20 +458,20 @@ and the mount then fails). Prometheus trims the file's trailing newline. With no
 
 ## Real-stack launcher (INTEG-01, test scope)
 
-`com.example.perfume_budget.integration.IntegrationServer` (src/test) boots the real backend against a dedicated
+`com.app.integration.IntegrationServer` (src/test) boots the real backend against a dedicated
 PostgreSQL database with in-memory Redis, captured mail, a stub Paystack and fake DNS, seeded tenants `acme` / `bravo`
 (admin `admin@<slug>.test` / `Passw0rd!test`, customer `customer@<slug>.test` / `Passw0rd!cust`, coupon `SAVE10`).
 Tenants resolve from the browser Origin (`http://acme.localhost:3910`); the `X-Tenant-ID` header is off.
 
 ```bash
 ./mvnw -q test-compile dependency:build-classpath -Dmdep.outputFile=target/integ.cp -Dmdep.includeScope=test
-SHOPFI_TEST_DB_URL=jdbc:postgresql://localhost:5432/<dedicated db> \
-  java -cp target/test-classes:target/classes:$(cat target/integ.cp) com.example.perfume_budget.integration.IntegrationServer
+APP_TEST_DB_URL=jdbc:postgresql://localhost:5432/<dedicated db> \
+  java -cp target/test-classes:target/classes:$(cat target/integ.cp) com.app.integration.IntegrationServer
 ```
 
 The API binds to 127.0.0.1 only (`server.address`): it runs with the fixed test JWT secret and published fixture
-credentials. The launcher refuses to start unless `SHOPFI_TEST_DB_URL` passes the shared test-database guard (see
-"Test database guard" above; it drops every `master` / `tenant_*` schema there); `SHOPFI_TEST_DB_USER` / `SHOPFI_TEST_DB_PASSWORD` override the role.
+credentials. The launcher refuses to start unless `APP_TEST_DB_URL` passes the shared test-database guard (see
+"Test database guard" above; it drops every `master` / `tenant_*` schema there); `APP_TEST_DB_USER` / `APP_TEST_DB_PASSWORD` override the role.
 Seeded extra coupons: `EXPIRED10`, `INACTIVE10`, `USEDUP10` (all refused).
 
 API on `INTEG_API_PORT` (4910), the frontend port the Paystack stub sends shoppers back to on `INTEG_FRONTEND_PORT` (3910), test control + Paystack stub on `INTEG_CONTROL_PORT` (4911; `/__test/mail`, `/__test/otp`,

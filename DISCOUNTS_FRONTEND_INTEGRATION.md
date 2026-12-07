@@ -73,7 +73,7 @@ Three response shapes gained the **same four new fields**. Critical change in me
 ```json
 {
   "productId": 12,
-  "productName": "Perfume A",
+  "productName": "Widget A",
   "productShortDescription": "...",
   "productImageUrl": "https://...",
   "categoryName": "Fragrance",
@@ -85,7 +85,7 @@ Three response shapes gained the **same four new fields**. Critical change in me
   "isOutOfStock": false,
   "isActive": true,
   "isEnlisted": true,
-  "slug": "perfume-a",
+  "slug": "widget-a",
   "stockQuantity": 8
 }
 ```
@@ -97,7 +97,7 @@ Three response shapes gained the **same four new fields**. Critical change in me
 ```json
 {
   "productId": 12,
-  "productName": "Perfume A",
+  "productName": "Widget A",
   "productShortDescription": "...",
   "productDescription": "...",
   "productImageUrl": "https://...",
@@ -109,7 +109,7 @@ Three response shapes gained the **same four new fields**. Critical change in me
   "discountEndsAt": "2026-06-15T23:59:00",
   "isOutOfStock": false,
   "isFeatured": true,
-  "slug": "perfume-a"
+  "slug": "widget-a"
 }
 ```
 
@@ -135,7 +135,7 @@ Returned by every cart endpoint:
 {
   "cartItemId": 5,
   "productId": 12,
-  "productName": "Perfume A",
+  "productName": "Widget A",
   "productImageUrl": "https://...",
   "unitPrice": "GHS 96.00",          // effective per-unit price
   "originalUnitPrice": "GHS 120.00", // pre-discount per-unit (== unitPrice when not on sale)

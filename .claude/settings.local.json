@@ -4,10 +4,7 @@
   },
   "permissions": {
     "allow": [
-      "Bash(./mvnw compile *)",
-      "Bash(ls \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/enums/SalesAnalytics\"*)",
-      "Bash(ls \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/dto/analytics/\"*)",
-      "Bash(ls \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/projection/RevenueAndCOGS\"* \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/projection/ExpenseBucket\"* \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/projection/OnlineOrderStatus\"* \"C:/Users/huvis/OneDrive/Desktop/Projects/Vestrex Commerce/perfume_budget/src/main/java/com/example/perfume_budget/projection/WalkInOrderStatus\"*)"
+      "Bash(./mvnw compile *)"
     ],
     "deny": [
       "Read(**/.env)",

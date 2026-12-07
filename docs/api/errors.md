@@ -127,7 +127,7 @@ the platform `IllegalTenantTransitionException` / `TenantProvisioningFailedExcep
 stays `data: null`. Team and tax routes use it ([team-staff.md](team-staff.md), [tax.md](tax.md)); status and
 `description` of every case are unchanged.
 
-Also kept: `IllegalArgumentException` thrown by our own code (top stack frame in `com.example.perfume_budget`, no cause;
+Also kept: `IllegalArgumentException` thrown by our own code (top stack frame in `com.app`, no cause;
 e.g. `Invalid or expired token`, `Malformed ETag`); bean-validation messages (`ConstraintViolationException`,
 `HandlerMethodValidationException`, `BindException` validation errors: annotation texts); Spring Security's
 `BadCredentialsException` / `DisabledException` (our constants or Spring's fixed `Bad credentials` /
@@ -171,7 +171,7 @@ and stored as the payment's failure reason) are fixed: `Invalid payment request`
 ## Cache read failures are counted (FIX-A2)
 
 A cache entry that cannot be read (Redis down, an entry of an old serialised shape) is treated as a miss and the request
-still succeeds, with a WARN line. Every such failure also increments the Micrometer counter `shopfi.cache.errors`
-(Prometheus `shopfi_cache_errors_total`, tags `cache` and `op` = `get|put|evict|clear`). `prometheus-alerts.yml` alerts
+still succeeds, with a WARN line. Every such failure also increments the Micrometer counter `app.cache.errors`
+(Prometheus `app_cache_errors_total`, tags `cache` and `op` = `get|put|evict|clear`). `prometheus-alerts.yml` alerts
 `CacheReadErrors` when any `op="get"` failure happened in the last 5 minutes for 5 minutes, and
 `CacheWriteOrEvictErrors` for put/evict/clear failures (an evict or clear failure can serve stale data until the TTL).

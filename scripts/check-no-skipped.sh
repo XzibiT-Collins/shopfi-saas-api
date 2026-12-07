@@ -1,6 +1,6 @@
 #!/bin/sh
 # MAIN-RED-02 AC1: a test run with skipped > 0 is INVALID (the Postgres suites skip silently when the database is
-# unreachable unless SHOPFI_TEST_DB_REQUIRED=true), so a batch run must fail when any report says skipped > 0.
+# unreachable unless APP_TEST_DB_REQUIRED=true), so a batch run must fail when any report says skipped > 0.
 # usage: scripts/check-no-skipped.sh [surefire-reports-dir ...]   (default: target/surefire-reports)
 # exit 0: reports found, 0 skipped. exit 1: some test was skipped. exit 2: no report found (nothing ran: also invalid).
 dirs="$*"
