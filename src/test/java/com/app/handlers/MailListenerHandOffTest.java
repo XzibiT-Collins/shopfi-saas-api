@@ -80,18 +80,18 @@ class MailListenerHandOffTest {
 
     @Test
     void registrationOtpIsHandedOffNotSentInline() {
-        new OTPEmailSendHandler(email, dispatcher).handleUserRegistrationOtpEvent(new UserRegistrationEvent(ADDRESS, "123456"));
+        new OTPEmailSendHandler(email, dispatcher).handleUserRegistrationOtpEvent(new UserRegistrationEvent(ADDRESS, "123456", "acme"));
         handedOff("registration OTP").run();
-        verify(email).sendOtpEmail(ADDRESS, "123456");
+        verify(email).sendOtpEmail(ADDRESS, "123456", "acme");
         assertNoAddressLogged();
         assertThat(appenders.get(0).list).isNotEmpty();
     }
 
     @Test
     void loginOtpIsHandedOffNotSentInline() {
-        new OTPEmailSendHandler(email, dispatcher).handleLoginOtpEvent(new LoginOtpEvent(ADDRESS, "654321"));
+        new OTPEmailSendHandler(email, dispatcher).handleLoginOtpEvent(new LoginOtpEvent(ADDRESS, "654321", "acme"));
         handedOff("login OTP").run();
-        verify(email).sendOtpEmail(ADDRESS, "654321");
+        verify(email).sendOtpEmail(ADDRESS, "654321", "acme");
         assertNoAddressLogged();
     }
 

@@ -51,15 +51,17 @@ class ReceiptFailureLoggingTest {
         when(engine.process(anyString(), any(Context.class))).thenReturn("<p>mail</p>");
         doThrow(new MailDeliveryException("550 mailbox " + CUSTOMER + " unavailable")).when(transport).send(any());
         service = new EmailServiceImpl(transport, engine, addresses, "admin@shop.test",
-                TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"));
+                TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"), com.app.support.TestStoreNames.any());
         logger = (Logger) LoggerFactory.getLogger(EmailServiceImpl.class);
         appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
+        com.app.tenancy.TenantContext.set(com.app.tenancy.TenantIdentity.tenant("acme", "tenant_acme")); // as the outbox worker
     }
 
     @AfterEach
     void tearDown() {
+        com.app.tenancy.TenantContext.clear();
         logger.detachAppender(appender);
     }
 
@@ -143,7 +145,7 @@ class ReceiptFailureLoggingTest {
     @Test
     void orderStatusMailFailureLogsTheOrderNumber() {
         service.notifyCustomerOnOrderStatusChange(OrderStatusChangeEvent.builder().orderNumber("PB-9")
-                .customerEmail(CUSTOMER).build());
+                .customerEmail(CUSTOMER).tenantSlug("acme").build());
         assertOneErrorNaming("PB-9", "MailDeliveryException");
     }
 
@@ -167,14 +169,14 @@ class ReceiptFailureLoggingTest {
 
     @Test
     void otpMailFailureLogsNoAddress() {
-        assertNoAddressAtAnyLevel(() -> service.sendOtpEmail(CUSTOMER, "123456"));
+        assertNoAddressAtAnyLevel(() -> service.sendOtpEmail(CUSTOMER, "123456", "acme"));
         assertThat(appender.list).anySatisfy(e -> assertThat(e.getFormattedMessage()).contains("OTP e-mail").contains("NOT sent"));
     }
 
     @Test
     void otpMailSuccessLogsNoAddress() {
         doNothing().when(transport).send(any());
-        assertNoAddressAtAnyLevel(() -> service.sendOtpEmail(CUSTOMER, "123456"));
+        assertNoAddressAtAnyLevel(() -> service.sendOtpEmail(CUSTOMER, "123456", "acme"));
     }
 
     @Test

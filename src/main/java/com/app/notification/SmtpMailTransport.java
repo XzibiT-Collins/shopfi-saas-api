@@ -1,6 +1,7 @@
 package com.app.notification;
 
 import jakarta.mail.MessagingException;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -28,7 +29,7 @@ public class SmtpMailTransport implements MailTransport {
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, StandardCharsets.UTF_8.name());
             helper.setTo(message.to());
             helper.setSubject(message.subject());
-            setFrom(helper);
+            setFrom(helper, message);
             helper.setText(message.html(), true);
             for (MailAttachment a : message.attachments()) {
                 helper.addAttachment(a.filename(), new org.springframework.core.io.ByteArrayResource(a.content()), a.contentType());
@@ -39,11 +40,17 @@ public class SmtpMailTransport implements MailTransport {
         }
     }
 
-    private void setFrom(MimeMessageHelper helper) throws MessagingException, UnsupportedEncodingException {
-        if (fromName == null || fromName.isBlank()) {
+    /**
+     * BRAND-02: the message's own display name (a store's) wins over the configured one. {@link InternetAddress} quotes
+     * the name when it holds specials (comma, quote, {@code <}) and encodes non-ASCII; control characters are removed
+     * first.
+     */
+    private void setFrom(MimeMessageHelper helper, MailMessage message) throws MessagingException, UnsupportedEncodingException {
+        String name = SenderNames.clean(message.fromName() != null ? message.fromName() : fromName);
+        if (name == null) {
             helper.setFrom(fromAddress);
             return;
         }
-        helper.setFrom(fromAddress, fromName);
+        helper.setFrom(new InternetAddress(fromAddress, name, StandardCharsets.UTF_8.name()));
     }
 }

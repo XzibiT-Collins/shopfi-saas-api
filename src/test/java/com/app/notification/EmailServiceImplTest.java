@@ -54,7 +54,7 @@ class EmailServiceImplTest {
                 templateEngine,
                 deliveryDetailRepository,
                 "admin@example.com",
-                TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest")
+                TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"), com.app.support.TestStoreNames.any()
         );
     }
 
@@ -62,12 +62,12 @@ class EmailServiceImplTest {
     void sendOtpEmail_rendersVerifyOtpTemplateAndDelegatesToTransport() {
         when(templateEngine.process(eq("verify-otp"), any(Context.class))).thenReturn("<p>otp</p>");
 
-        emailService.sendOtpEmail("user@example.com", "123456");
+        emailService.sendOtpEmail("user@example.com", "123456", "acme");
 
         ArgumentCaptor<Context> contextCaptor = ArgumentCaptor.forClass(Context.class);
         verify(templateEngine).process(eq("verify-otp"), contextCaptor.capture());
         assertEquals("123456", contextCaptor.getValue().getVariable("otpCode"));
-        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Verify OTP", "<p>otp</p>"));
+        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Verify OTP", "<p>otp</p>", List.of(), "Test Store"));
     }
 
     @Test
@@ -82,7 +82,7 @@ class EmailServiceImplTest {
         // AUTH-01 AC1: the link targets the tenant's own origin (was the single global FRONTEND_CHANGE_PASSWORD_URL).
         assertEquals("https://acme.example.test/reset-password?resetPasswordToken=reset-token",
                 contextCaptor.getValue().getVariable("resetPasswordLink"));
-        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Password Reset Request", "<p>reset</p>"));
+        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Password Reset Request", "<p>reset</p>", List.of(), "Test Store"));
     }
 
     @Test
@@ -100,7 +100,7 @@ class EmailServiceImplTest {
     @Test
     void sendForgotPasswordEmail_devWithoutBaseDomainFallsBackToTheConfiguredDevOrigin() {
         EmailServiceImpl dev = new EmailServiceImpl(mailTransport, templateEngine, deliveryDetailRepository,
-                "admin@example.com", TestLinkBuilders.linkBuilder("", "http://localhost:3000/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"));
+                "admin@example.com", TestLinkBuilders.linkBuilder("", "http://localhost:3000/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"), com.app.support.TestStoreNames.any());
         when(templateEngine.process(eq("forgot-password"), any(Context.class))).thenReturn("<p>reset</p>");
 
         dev.sendForgotPasswordEmail("user@example.com", "Jane Doe", "tok", "acme");
@@ -120,6 +120,7 @@ class EmailServiceImplTest {
                         .customerEmail("user@example.com")
                         .orderNumber("ORD-123")
                         .status(OrderProcessingStatus.OUT_FOR_DELIVERY)
+                        .tenantSlug("acme")
                         .build()
         );
 
@@ -127,7 +128,7 @@ class EmailServiceImplTest {
         verify(templateEngine).process(eq("order-status-update"), contextCaptor.capture());
         assertEquals("ORD-123", contextCaptor.getValue().getVariable("orderNumber"));
         assertEquals(OrderProcessingStatus.OUT_FOR_DELIVERY, contextCaptor.getValue().getVariable("orderStatus"));
-        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Order Status Update", "<p>status</p>"));
+        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Order Status Update", "<p>status</p>", List.of(), "Test Store"));
     }
 
     @Test
@@ -168,7 +169,12 @@ class EmailServiceImplTest {
         when(deliveryDetailRepository.findByUserAndIsDefaultTrue(user)).thenReturn(Optional.of(deliveryDetail));
         when(templateEngine.process(eq("order-receipt"), any(Context.class))).thenReturn("<p>receipt</p>");
 
-        emailService.sendCustomerReceipt(payment);
+        com.app.tenancy.TenantContext.set(com.app.tenancy.TenantIdentity.tenant("acme", "tenant_acme")); // the outbox binds the row's tenant
+        try {
+            emailService.sendCustomerReceipt(payment);
+        } finally {
+            com.app.tenancy.TenantContext.clear();
+        }
 
         ArgumentCaptor<Context> contextCaptor = ArgumentCaptor.forClass(Context.class);
         verify(templateEngine).process(eq("order-receipt"), contextCaptor.capture());
@@ -176,7 +182,7 @@ class EmailServiceImplTest {
         assertEquals("0240000000", contextCaptor.getValue().getVariable("phone"));
         assertEquals("123 Main St", contextCaptor.getValue().getVariable("address"));
         assertEquals("Accra", contextCaptor.getValue().getVariable("city"));
-        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Your Order Receipt - ORD-123", "<p>receipt</p>"));
+        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Your Order Receipt - ORD-123", "<p>receipt</p>", List.of(), "Test Store"));
     }
 
     @Test

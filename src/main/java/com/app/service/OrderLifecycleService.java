@@ -221,6 +221,7 @@ public class OrderLifecycleService {
         eventPublisher.publishEvent(OrderStatusChangeEvent.builder()
                 .orderNumber(saved.getOrderNumber())
                 .customerEmail(saved.getUser().getEmail())
+                .tenantSlug(com.app.tenancy.TenantContext.getSlug()) // BRAND-02: the store's name in the e-mail
                 .status(target)
                 .build());
         return new AdminUpdate(saved, payment);
@@ -408,6 +409,7 @@ public class OrderLifecycleService {
         eventPublisher.publishEvent(OrderStatusChangeEvent.builder()
                 .orderNumber(saved.getOrderNumber())
                 .customerEmail(saved.getUser().getEmail())
+                .tenantSlug(com.app.tenancy.TenantContext.getSlug()) // BRAND-02: the store's name in the e-mail
                 .status(OrderProcessingStatus.RETURNED)
                 .build());
         return new AdminUpdate(saved, payment);

@@ -128,6 +128,21 @@ class OrderLifecycleServiceTest {
         return assertThrows(ApiCodeException.class, () -> admin(to, version));
     }
 
+    /** BRAND-02: the status e-mail is sent on a mail worker; the event names the order's store (the bound tenant). */
+    @Test
+    void statusEventCarriesTheStoreOfTheOrder() {
+        com.app.tenancy.TenantContext.set(com.app.tenancy.TenantIdentity.tenant("acme", "tenant_acme"));
+        try {
+            admin(OrderProcessingStatus.CANCELLED, null);
+        } finally {
+            com.app.tenancy.TenantContext.clear();
+        }
+        org.mockito.ArgumentCaptor<com.app.events.OrderStatusChangeEvent> c =
+                org.mockito.ArgumentCaptor.forClass(com.app.events.OrderStatusChangeEvent.class);
+        verify(events).publishEvent(c.capture());
+        assertEquals("acme", c.getValue().tenantSlug());
+    }
+
     @Test
     void adminCancelUnpaidReleasesOnceCancelsPaymentAndAudits() {
         admin(OrderProcessingStatus.CANCELLED, null);

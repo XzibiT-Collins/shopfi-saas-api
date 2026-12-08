@@ -1,7 +1,7 @@
 package com.app.platform.service;
 
 import com.app.entitlement.NotPlanGated;
-import com.app.events.UserRegistrationEvent;
+import com.app.events.OwnerSignupOtpEvent;
 import com.app.exception.BadRequestException;
 import com.app.exception.DuplicateResourceException;
 import com.app.exception.RateLimitExceededException;
@@ -227,8 +227,8 @@ public class TenantOnboardingService {
             throw new DuplicateResourceException("Slug or owner email is already registered");
         }
         if (out.otp() != null) {
-            // After commit. Existing email path: UserRegistrationEvent -> OTPEmailSendHandler (@Async) -> EmailService.
-            eventPublisher.publishEvent(new UserRegistrationEvent(email, out.otp()));
+            // After commit. BRAND-02: OwnerSignupOtpEvent -> OTPEmailSendHandler (@Async) -> EmailService.
+            eventPublisher.publishEvent(new OwnerSignupOtpEvent(email, out.otp()));
         }
         log.info("Onboarding signup {} for slug {}", out.created() ? "accepted" : "found an unfinished signup", d.slug());
         return out.response();
@@ -664,7 +664,7 @@ public class TenantOnboardingService {
         }
         String otp = tx.execute(s -> doResend(slug, email));
         if (otp != null) {
-            eventPublisher.publishEvent(new UserRegistrationEvent(email, otp));
+            eventPublisher.publishEvent(new OwnerSignupOtpEvent(email, otp));
             log.info("Onboarding OTP re-sent for slug {}", slug);
         }
     }

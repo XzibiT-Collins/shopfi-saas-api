@@ -44,7 +44,7 @@ public class ResendMailTransport implements MailTransport {
         headers.setBearerAuth(apiKey);
 
         ResendSendEmailRequest request = new ResendSendEmailRequest(
-                formatSender(),
+                formatSender(message),
                 List.of(message.to()),
                 message.subject(),
                 message.html(),
@@ -75,11 +75,16 @@ public class ResendMailTransport implements MailTransport {
         return normalizedBaseUrl + "/emails";
     }
 
-    private String formatSender() {
-        if (fromName == null || fromName.isBlank()) {
-            return fromAddress;
+    /**
+     * BRAND-02 (BRAND-01 review L4): the display name is always an RFC 5322 quoted-string, so a store name with a comma,
+     * quote or {@code <} cannot change the address list. The message's own name (a store's) wins over the configured one.
+     */
+    String formatSender(MailMessage message) {
+        String name = SenderNames.clean(message.fromName() != null ? message.fromName() : fromName);
+        if (name == null) {
+            return fromAddress.strip();
         }
-        return fromName.strip() + " <" + fromAddress.strip() + ">";
+        return SenderNames.quoted(name) + " <" + fromAddress.strip() + ">";
     }
 
     private record ResendSendEmailRequest(

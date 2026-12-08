@@ -27,7 +27,7 @@ class ForgotPasswordEmailLoggingTest {
         TemplateEngine engine = mock(TemplateEngine.class);
         when(engine.process(eq("forgot-password"), any(Context.class))).thenReturn("<p>reset</p>");
         EmailServiceImpl service = new EmailServiceImpl(transport, engine, mock(DeliveryDetailRepository.class),
-                "admin@example.com", TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"));
+                "admin@example.com", TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"), com.app.support.TestStoreNames.any());
         String token = "SECRET-RESET-TOKEN-0123456789";
 
         Logger logger = (Logger) LoggerFactory.getLogger(EmailServiceImpl.class);
