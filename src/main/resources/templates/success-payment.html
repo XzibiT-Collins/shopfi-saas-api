@@ -5,8 +5,8 @@
 <body>
 <th:block th:fragment="content">
   <table th:replace="~{email/layout :: icon('✓', false)}"></table>
-  <table th:replace="~{email/layout :: headline('Payment received for order #' + ${order.orderNumber}, false)}"></table>
-  <table th:replace="~{email/layout :: lead('The order is paid and ready to be packed and delivered.', false)}"></table>
+  <table th:replace="~{email/layout :: headline('An order is ready to pack', false)}"></table>
+  <table th:replace="~{email/layout :: lead('Order #' + ${order.orderNumber} + ' is paid and ready to be packed and delivered.', false)}"></table>
 
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
     <tr>

@@ -86,7 +86,7 @@ public final class BillingNotices {
                 String next = date(v.get("nextRetryAt"));
                 String grace = date(v.get("graceEndsAt"));
                 if (next != null && grace != null) {
-                    rows.add(new Row("Keep full access by paying before", grace));
+                    rows.add(new Row("Grace period ends", grace));
                 }
                 yield new Notice("Action needed", ALERT, "We couldn’t take your payment",
                         "Your payment" + (amount != null ? " of " + amount : "") + " for " + shop + " did not go through"

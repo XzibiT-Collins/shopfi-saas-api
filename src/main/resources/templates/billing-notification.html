@@ -20,8 +20,8 @@
             <td class="e-panel" bgcolor="#EFEBFD" style="background-color:#EFEBFD;border-radius:12px;padding:24px;">
               <p th:replace="~{email/layout :: label(${notice.highlightLabel()}, false)}"></p>
               <p th:replace="~{email/layout :: value(${notice.highlightValue()}, false)}"></p>
-              <th:block th:if="${notice.highlightHelper() != null}"><p th:replace="~{email/layout :: helper(${notice.highlightHelper()}, false)}"></p></th:block>
               <th:block th:if="${notice.ctaLabel() != null and ctaUrl != null}"><table th:replace="~{email/layout :: button(${ctaUrl}, ${notice.ctaLabel()})}"></table></th:block>
+              <th:block th:if="${notice.highlightHelper() != null}"><p th:replace="~{email/layout :: helper(${notice.highlightHelper()}, false)}"></p></th:block>
             </td>
           </tr>
         </table>
@@ -36,14 +36,13 @@
 
   <th:block th:if="${!notice.rows().isEmpty()}">
     <th:block th:each="row : ${notice.rows()}"><table th:replace="~{email/layout :: kv(${row.label()}, ${row.value()}, false)}"></table></th:block>
-    <table th:replace="~{email/layout :: divider}"></table>
   </th:block>
 
   <th:block th:if="${notice.ctaLabel() != null and ctaUrl == null}">
     <table th:replace="~{email/layout :: note(null, 'To review it, sign in to your store and open Settings, then Billing.')}"></table>
   </th:block>
   <th:block th:if="${notice.closing() != null}">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:16px 0 0;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:0;">
       <table th:replace="~{email/layout :: note(null, ${notice.closing()})}"></table>
     </td></tr></table>
   </th:block>

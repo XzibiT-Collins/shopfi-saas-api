@@ -38,7 +38,7 @@
 <div data-text="" style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;color:#FAF9F6;" th:text="${preheader}">Preheader</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FAF9F6" style="background-color:#FAF9F6;">
   <tr>
-    <td align="center" class="e-outer" style="padding:32px 16px 40px;">
+    <td align="center" class="e-outer" style="padding:32px 32px 40px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:640px;">
         <!--/* header: name left, eyebrow right */-->
         <tr>
@@ -103,7 +103,7 @@
 <table th:fragment="headline(text, center)" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
   <tr>
     <td th:align="${center} ? 'center' : 'left'" style="padding:0 0 12px;">
-      <h1 class="e-h1" th:style="'margin:0;font-family:Inter,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:32px;line-height:40px;font-weight:600;letter-spacing:-0.01em;color:#22212A;text-align:' + (${center} ? 'center' : 'left') + ';'" th:text="${text}">Headline</h1>
+      <h1 class="e-h1" th:style="'margin:0;font-family:Inter,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:32px;line-height:40px;font-weight:500;letter-spacing:-0.01em;color:#22212A;text-align:' + (${center} ? 'center' : 'left') + ';'" th:text="${text}">Headline</h1>
     </td>
   </tr>
 </table>
