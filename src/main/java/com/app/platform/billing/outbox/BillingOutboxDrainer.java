@@ -2,6 +2,7 @@ package com.app.platform.billing.outbox;
 
 import com.app.entitlement.NotPlanGated;
 import com.app.platform.billing.settings.BillingSettingsService;
+import com.app.tenancy.TenantLinkBuilder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -36,6 +37,8 @@ public class BillingOutboxDrainer {
     private final BillingSettingsService settings;
 
     private final MailAttachmentProvider attachments;
+    /** EMAIL-01: builds the store's own origin, so the billing button opens {@code https://<store>/admin/settings/billing}. */
+    private final TenantLinkBuilder links;
 
     public BillingOutboxDrainer(JdbcTemplate jdbc, BillingMailService mail, BillingSettingsService settings) {
         this(jdbc, mail, settings, (MailAttachmentProvider) null);
@@ -43,15 +46,22 @@ public class BillingOutboxDrainer {
 
     @org.springframework.beans.factory.annotation.Autowired
     public BillingOutboxDrainer(JdbcTemplate jdbc, BillingMailService mail, BillingSettingsService settings,
-                                org.springframework.beans.factory.ObjectProvider<MailAttachmentProvider> attachments) {
-        this(jdbc, mail, settings, attachments == null ? null : attachments.getIfAvailable());
+                                org.springframework.beans.factory.ObjectProvider<MailAttachmentProvider> attachments,
+                                org.springframework.beans.factory.ObjectProvider<TenantLinkBuilder> links) {
+        this(jdbc, mail, settings, attachments == null ? null : attachments.getIfAvailable(), links == null ? null : links.getIfAvailable());
     }
 
     public BillingOutboxDrainer(JdbcTemplate jdbc, BillingMailService mail, BillingSettingsService settings, MailAttachmentProvider attachments) {
+        this(jdbc, mail, settings, attachments, null);
+    }
+
+    public BillingOutboxDrainer(JdbcTemplate jdbc, BillingMailService mail, BillingSettingsService settings, MailAttachmentProvider attachments,
+                                TenantLinkBuilder links) {
         this.jdbc = jdbc;
         this.mail = mail;
         this.settings = settings;
         this.attachments = attachments;
+        this.links = links;
     }
 
     /** One drain round; returns the number of rows sent. */
@@ -70,13 +80,15 @@ public class BillingOutboxDrainer {
                     done(r.id());
                     continue;
                 }
-                List<String> to = jdbc.queryForList("SELECT owner_email FROM master.tenants WHERE id = ?", String.class, r.tenantId());
+                List<String[]> to = jdbc.query("SELECT owner_email, slug FROM master.tenants WHERE id = ?",
+                        (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, r.tenantId());
                 if (to.isEmpty()) {
                     done(r.id()); // the tenant is gone: nobody to notify
                     continue;
                 }
                 Map<String, String> vars = variables(r.payload());
-                mail.send(r.kind(), to.get(0), vars, attachments == null ? List.of() : attachments.attachmentsFor(r.kind(), r.tenantId(), vars));
+                billingLink(vars, to.get(0)[1]);
+                mail.send(r.kind(), to.get(0)[0], vars, attachments == null ? List.of() : attachments.attachmentsFor(r.kind(), r.tenantId(), vars));
                 done(r.id());
                 sent++;
             } catch (RuntimeException | java.io.IOException e) {
@@ -92,6 +104,27 @@ public class BillingOutboxDrainer {
         jdbc.update("DELETE FROM master.billing_outbox WHERE status = 'DONE' AND sent_at < now() - interval '14 days'");
         return sent;
     }
+
+    /**
+     * EMAIL-01: every billing mail links to the store's billing page on the store's own origin (the payload holds a bare
+     * path, or nothing). Without a resolvable origin the payload is left as it is (the mail then names the page in words).
+     */
+    private void billingLink(Map<String, String> vars, String slug) {
+        if (links == null || slug == null) {
+            return;
+        }
+        String current = vars.get("billingUrl");
+        if (current != null && (current.startsWith("https://") || current.startsWith("http://"))) {
+            return;
+        }
+        try {
+            links.origin(slug).ifPresent(o -> vars.put("billingUrl", o + BILLING_PATH));
+        } catch (RuntimeException e) {
+            log.warn("Billing link of a tenant not resolvable ({}); the mail names the page in words", e.getClass().getSimpleName());
+        }
+    }
+
+    static final String BILLING_PATH = "/admin/settings/billing";
 
     public int depth() {
         Integer n = jdbc.queryForObject("SELECT count(*) FROM master.billing_outbox WHERE status IN ('PENDING','SENDING')", Integer.class);

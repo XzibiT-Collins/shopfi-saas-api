@@ -32,7 +32,7 @@ class TrialReminderIntegrationTest extends AbstractCardIntegrationTest {
         setUpTenantAndKeys("billremind");
         captured.clear();
         drainer = new BillingOutboxDrainer(jdbc, new com.app.platform.billing.outbox.BillingMailService(captured::add, templates,
-                "billing@platform.test"), settingsService);
+                "billing@platform.test", new com.app.config.brand.BrandProperties("Platformname Test")), settingsService);
         enableBilling();
         // the tenant's trial ends in exactly 5 days at 09:30:00Z
         trialEnds = billingClock.now().plus(5, ChronoUnit.DAYS).truncatedTo(ChronoUnit.DAYS).plus(9, ChronoUnit.HOURS).plus(30, ChronoUnit.MINUTES);

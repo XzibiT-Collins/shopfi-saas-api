@@ -62,7 +62,7 @@ class FirstPaymentMailSubjectTest {
         resolver.setTemplateMode("HTML");
         SpringTemplateEngine engine = new SpringTemplateEngine();
         engine.setTemplateResolver(resolver);
-        return new BillingMailService(sent::add, engine, "no-reply@localhost");
+        return new BillingMailService(sent::add, engine, "no-reply@localhost", new com.app.config.brand.BrandProperties("Platformname Test"));
     }
 
     private static String body(String kind, String reason) {
@@ -73,7 +73,7 @@ class FirstPaymentMailSubjectTest {
         SpringTemplateEngine engine = new SpringTemplateEngine();
         engine.setTemplateResolver(resolver);
         List<MailMessage> sent = new ArrayList<>();
-        new BillingMailService(sent::add, engine, "no-reply@localhost").send(kind, "owner@example.com",
+        new BillingMailService(sent::add, engine, "no-reply@localhost", new com.app.config.brand.BrandProperties("Platformname Test")).send(kind, "owner@example.com",
                 Map.of("shopName", "Acme", "reason", reason));
         return sent.get(0).html();
     }

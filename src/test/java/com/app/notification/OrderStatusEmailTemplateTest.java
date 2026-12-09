@@ -1,63 +1,58 @@
 package com.app.notification;
 
+import com.app.enums.OrderProcessingStatus;
 import org.junit.jupiter.api.Test;
-import org.thymeleaf.TemplateEngine;
-import org.thymeleaf.context.Context;
-import org.thymeleaf.templatemode.TemplateMode;
-import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import com.app.enums.OrderProcessingStatus;
-
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** ORD-07 review low: the order-status e-mail's progress tracker for a RETURNED order (rendered with the real template). */
+/**
+ * ORD-07 review low, EMAIL-01: the order-status e-mail's progress strip (rendered with the real template). A CANCELLED or
+ * RETURNED order is closed: no strip, its own wording.
+ */
 class OrderStatusEmailTemplateTest {
 
-    private static String render(OrderProcessingStatus status) {
-        ClassLoaderTemplateResolver resolver = new ClassLoaderTemplateResolver();
-        resolver.setPrefix("templates/");
-        resolver.setSuffix(".html");
-        resolver.setTemplateMode(TemplateMode.HTML);
-        resolver.setCharacterEncoding("UTF-8");
-        TemplateEngine engine = new org.thymeleaf.spring6.SpringTemplateEngine(); // SpEL, like the application
-        engine.setTemplateResolver(resolver);
-        Context ctx = new Context();
-        ctx.setVariable("orderNumber", "PB-20260101-ABCDEFGHIJ");
-        ctx.setVariable("orderStatus", status);
-        return engine.process("order-status-update", ctx);
+    private static MailMessage render(OrderProcessingStatus status) {
+        List<MailMessage> sent = new ArrayList<>();
+        EmailSamples.service(sent).notifyCustomerOnOrderStatusChange(EmailSamples.status(status));
+        assertThat(sent).hasSize(1);
+        return sent.get(0);
     }
 
-    /** The class attribute of each of the four tracker dots, in order. */
-    private static java.util.List<String> dots(String html) {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        // Thymeleaf renders classappend into the existing class attribute: class="step-dot cancelled"
-        Matcher all = Pattern.compile("class=\"(step-dot[^\"]*)\"").matcher(html);
-        while (all.find()) {
-            out.add(all.group(1).trim().replaceAll("\\s+", " "));
+    /** The state of each segment of the strip, in order. */
+    private static List<String> steps(String html) {
+        List<String> out = new ArrayList<>();
+        Matcher m = Pattern.compile("data-step=\"(\\w+)\"").matcher(html);
+        while (m.find()) {
+            out.add(m.group(1));
         }
         return out;
     }
 
     @Test
-    void aReturnedOrderShowsAClosedTracker_allFourDotsGrey_likeACancelledOne_andTheReturnedBanner() {
-        String returned = render(OrderProcessingStatus.RETURNED);
-        assertThat(dots(returned)).containsExactly("step-dot cancelled", "step-dot cancelled", "step-dot cancelled", "step-dot cancelled");
-        assertThat(returned).contains("Order Returned").doesNotContain("Order Delivered").doesNotContain("Order Cancelled");
-        assertThat(dots(render(OrderProcessingStatus.CANCELLED)))
-                .containsExactly("step-dot cancelled", "step-dot cancelled", "step-dot cancelled", "step-dot cancelled");
+    void aReturnedOrderShowsNoStrip_likeACancelledOne_andItsOwnWording() {
+        MailMessage returned = render(OrderProcessingStatus.RETURNED);
+        assertThat(steps(returned.html())).isEmpty();
+        assertThat(returned.html()).contains("Your return is complete.").contains("Returned").contains("PB-20261209-K7Q2M")
+                .doesNotContain("Your order has arrived.").doesNotContain("Your order was cancelled.");
+        assertThat(returned.subject()).isEqualTo("Your order PB-20261209-K7Q2M was returned");
+        MailMessage cancelled = render(OrderProcessingStatus.CANCELLED);
+        assertThat(steps(cancelled.html())).isEmpty();
+        assertThat(cancelled.html()).contains("Your order was cancelled.");
     }
 
     @Test
-    void theOtherStatusesKeepTheirTracker() {
-        assertThat(dots(render(OrderProcessingStatus.PENDING))).containsExactly("step-dot done", "step-dot", "step-dot", "step-dot");
-        assertThat(dots(render(OrderProcessingStatus.PACKING))).containsExactly("step-dot done", "step-dot active", "step-dot", "step-dot");
-        assertThat(dots(render(OrderProcessingStatus.OUT_FOR_DELIVERY)))
-                .containsExactly("step-dot done", "step-dot done", "step-dot active", "step-dot");
-        String delivered = render(OrderProcessingStatus.DELIVERED);
-        assertThat(dots(delivered)).containsExactly("step-dot done", "step-dot done", "step-dot done", "step-dot active");
-        assertThat(delivered).contains("Order Delivered").doesNotContain("Order Returned");
+    void theOpenStatusesShowTheirStep() {
+        assertThat(steps(render(OrderProcessingStatus.PENDING).html())).containsExactly("current", "todo", "todo", "todo");
+        assertThat(steps(render(OrderProcessingStatus.PACKING).html())).containsExactly("done", "current", "todo", "todo");
+        assertThat(steps(render(OrderProcessingStatus.OUT_FOR_DELIVERY).html())).containsExactly("done", "done", "current", "todo");
+        MailMessage delivered = render(OrderProcessingStatus.DELIVERED);
+        assertThat(steps(delivered.html())).containsExactly("done", "done", "done", "current");
+        assertThat(delivered.html()).contains("Your order has arrived.").doesNotContain("Your return is complete.");
+        assertThat(delivered.subject()).isEqualTo("Your order PB-20261209-K7Q2M has been delivered");
     }
 }

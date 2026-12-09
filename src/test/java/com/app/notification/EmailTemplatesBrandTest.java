@@ -53,7 +53,7 @@ class EmailTemplatesBrandTest {
     private static final String APP = "Platformname Test";
     private static final String SLUG = "acme"; // known to TestLinkBuilders (the sign-in link needs its origin)
     private static final String STORE = "Acme Outfitters";
-    private static final Pattern BRAND_MARKER = Pattern.compile("<div class=\"brand(?:-name)?\">([^<]*)</div>");
+    private static final Pattern BRAND_MARKER = Pattern.compile("data-brand=\"(?:header|footer)\"[^>]*>([^<]*)<");
 
     private final List<MailMessage> sent = new ArrayList<>();
 
@@ -107,7 +107,7 @@ class EmailTemplatesBrandTest {
     private static final Consumer<EmailServiceImpl> STATUS = s -> s.notifyCustomerOnOrderStatusChange(
             new OrderStatusChangeEvent("PB-1", "buyer@shop.test", OrderProcessingStatus.DELIVERED, SLUG));
     private static final Consumer<EmailServiceImpl> RESET = s -> s.sendForgotPasswordEmail("buyer@shop.test", "Buyer", "tok", SLUG);
-    private static final Consumer<EmailServiceImpl> OTP = s -> s.sendOtpEmail("buyer@shop.test", "123456", SLUG);
+    private static final Consumer<EmailServiceImpl> OTP = s -> s.sendOtpEmail("buyer@shop.test", "123456", SLUG, OtpPurpose.VERIFY_EMAIL);
 
     /** Store name in every header / footer marker and in the From name; APP_NAME nowhere. */
     private static void assertStoreBranded(MailMessage m, String store) {
@@ -128,7 +128,7 @@ class EmailTemplatesBrandTest {
         outboxWorkerOf(SLUG);
         MailMessage m = send(service(), RECEIPT);
         assertStoreBranded(m, STORE);
-        assertThat(m.html()).contains("Thank you for choosing " + STORE);
+        assertThat(m.html()).contains("This is a service email from <span>" + STORE + "</span>").contains("Visit " + STORE);
     }
 
     @Test
@@ -149,13 +149,13 @@ class EmailTemplatesBrandTest {
     void customerOtp_showsTheStoreName() {
         MailMessage m = send(service(), OTP);
         assertStoreBranded(m, STORE);
-        assertThat(m.html()).contains("Welcome to " + STORE);
+        assertThat(m.html()).contains("finish creating your " + STORE + " account");
     }
 
     @Test
     void storeLoginLink_showsTheStoreName() {
         MailMessage m = send(service(), s -> s.sendStoreLoginLinkEmail("owner@shop.test", STORE, SLUG));
-        assertThat(m.html()).contains("Sign in to <span>" + STORE + "</span>").doesNotContain(APP);
+        assertThat(m.html()).contains("Sign in to " + STORE).doesNotContain(APP);
         assertThat(m.fromName()).isEqualTo(STORE);
     }
 
@@ -177,12 +177,12 @@ class EmailTemplatesBrandTest {
     void ownerSignupOtp_keepsAppName() {
         MailMessage m = send(service(), s -> s.sendOwnerSignupOtpEmail("owner@shop.test", "123456"));
         assertPlatformBranded(m);
-        assertThat(m.html()).contains("Welcome to " + APP);
+        assertThat(m.html()).contains("setting up your store on " + APP);
     }
 
     @Test
     void billingNotification_keepsTheConfiguredSenderName() {
-        BillingMailService billing = new BillingMailService(sent::add, engine(), "billing@shop.test");
+        BillingMailService billing = new BillingMailService(sent::add, engine(), "billing@shop.test", new com.app.config.brand.BrandProperties("Platformname Test"));
         billing.send("TRIAL_REMINDER", "owner@shop.test", Map.of("shopName", STORE, "daysLeft", "3"));
         assertThat(sent).singleElement().extracting(MailMessage::fromName).isNull();
     }
@@ -226,7 +226,7 @@ class EmailTemplatesBrandTest {
         }
         // the bound tenant's own name is used for its own mail (RECEIPT-02 display name)
         EmailServiceImpl noRegistry = service(APP, Map.of());
-        assertStoreBranded(send(noRegistry, x -> x.sendOtpEmail("b@shop.test", "1", "bravo")), "Bravo Goods");
+        assertStoreBranded(send(noRegistry, x -> x.sendOtpEmail("b@shop.test", "1", "bravo", OtpPurpose.SIGN_IN)), "Bravo Goods");
         assertStoreBranded(send(noRegistry, RECEIPT), "Bravo Goods");
     }
 
@@ -234,7 +234,7 @@ class EmailTemplatesBrandTest {
     void noTenant_theStoreMailIsNotSentUnderAnotherName() {
         EmailServiceImpl s = service();
         int before = sent.size();
-        s.sendOtpEmail("buyer@shop.test", "123456", null);
+        s.sendOtpEmail("buyer@shop.test", "123456", null, OtpPurpose.VERIFY_EMAIL);
         s.sendForgotPasswordEmail("buyer@shop.test", "Buyer", "tok", null);
         s.notifyCustomerOnOrderStatusChange(new OrderStatusChangeEvent("PB-1", "buyer@shop.test", OrderProcessingStatus.DELIVERED, null));
         assertThat(sent).hasSize(before);
@@ -266,14 +266,21 @@ class EmailTemplatesBrandTest {
         assertThat(html).contains("A&amp;B &lt;i&gt;").doesNotContain("<i>");
     }
 
-    /** Every brand marker comes from {@code brandName}, inlined escaped ([[...]], never [(...)] or th:utext). */
+    /**
+     * EMAIL-01: every template is built on the shared layout, whose header and footer name come from {@code brandName}
+     * (escaped th:text, never th:utext or an unescaped inline); no template names a product or uses appName.
+     */
     @ParameterizedTest
-    @ValueSource(strings = {"forgot-password", "order-receipt", "order-status-update", "success-order", "success-payment", "verify-otp"})
-    void brandMarkersComeFromBrandName(String template) throws IOException {
+    @ValueSource(strings = {"forgot-password", "order-receipt", "order-status-update", "success-order", "success-payment", "verify-otp",
+            "store-login-link", "billing-notification"})
+    void everyTemplateUsesTheLayout_whoseNameComesFromBrandName(String template) throws IOException {
         String html = read("templates/" + template + ".html");
-        assertThat(html).contains("<div class=\"brand-name\">[[${brandName}]]</div>").contains("<div class=\"brand\">[[${brandName}]]</div>");
-        assertThat(html).containsPattern("&copy; 2026 \\[\\[\\$\\{brandName}]]");
+        assertThat(html).contains("~{email/layout :: page(");
         assertThat(html).doesNotContain("appName").doesNotContain("th:utext").doesNotContain("[(");
+        String layout = read("templates/email/layout.html");
+        assertThat(layout).containsPattern("data-brand=\"header\"[^>]*th:text=\"\\$\\{brandName}\"")
+                .containsPattern("data-brand=\"footer\" th:text=\"\\$\\{brandName}\"")
+                .doesNotContain("appName").doesNotContain("th:utext").doesNotContain("[(");
     }
 
     private static List<String> markers(String html) {

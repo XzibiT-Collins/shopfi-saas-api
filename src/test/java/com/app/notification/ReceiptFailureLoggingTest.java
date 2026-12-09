@@ -169,14 +169,14 @@ class ReceiptFailureLoggingTest {
 
     @Test
     void otpMailFailureLogsNoAddress() {
-        assertNoAddressAtAnyLevel(() -> service.sendOtpEmail(CUSTOMER, "123456", "acme"));
+        assertNoAddressAtAnyLevel(() -> service.sendOtpEmail(CUSTOMER, "123456", "acme", OtpPurpose.VERIFY_EMAIL));
         assertThat(appender.list).anySatisfy(e -> assertThat(e.getFormattedMessage()).contains("OTP e-mail").contains("NOT sent"));
     }
 
     @Test
     void otpMailSuccessLogsNoAddress() {
         doNothing().when(transport).send(any());
-        assertNoAddressAtAnyLevel(() -> service.sendOtpEmail(CUSTOMER, "123456", "acme"));
+        assertNoAddressAtAnyLevel(() -> service.sendOtpEmail(CUSTOMER, "123456", "acme", OtpPurpose.VERIFY_EMAIL));
     }
 
     @Test

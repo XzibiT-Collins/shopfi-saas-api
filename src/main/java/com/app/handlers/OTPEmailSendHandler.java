@@ -5,6 +5,7 @@ import com.app.events.LoginOtpEvent;
 import com.app.events.OwnerSignupOtpEvent;
 import com.app.events.UserRegistrationEvent;
 import com.app.notification.EmailService;
+import com.app.notification.OtpPurpose;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -28,7 +29,7 @@ public class OTPEmailSendHandler {
     public void handleUserRegistrationOtpEvent(UserRegistrationEvent event){
         mailDispatcher.submit("registration OTP e-mail", MailDispatcher.reference(event), () -> {
             log.info("Registration OTP e-mail requested"); // never the address (F3)
-            emailService.sendOtpEmail(event.email(), event.otp(), event.tenantSlug());
+            emailService.sendOtpEmail(event.email(), event.otp(), event.tenantSlug(), OtpPurpose.VERIFY_EMAIL);
         });
     }
 
@@ -37,7 +38,7 @@ public class OTPEmailSendHandler {
     public void handleLoginOtpEvent(LoginOtpEvent event) {
         mailDispatcher.submit("login OTP e-mail", MailDispatcher.reference(event), () -> {
             log.info("Login OTP e-mail requested"); // never the address (F3)
-            emailService.sendOtpEmail(event.email(), event.otp(), event.tenantSlug());
+            emailService.sendOtpEmail(event.email(), event.otp(), event.tenantSlug(), OtpPurpose.SIGN_IN);
         });
     }
 
