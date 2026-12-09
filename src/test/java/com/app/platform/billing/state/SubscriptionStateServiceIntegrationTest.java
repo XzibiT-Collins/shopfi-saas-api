@@ -105,6 +105,27 @@ class SubscriptionStateServiceIntegrationTest extends AbstractLedgerIntegrationT
         assertThat(subscriptionField("version")).isEqualTo("1");
     }
 
+    /** BILL-11: a store an admin restricted cannot lift the restriction itself by letting the subscription end and resubscribing. */
+    @Test
+    void resubscribing_keepsAnAdminRestriction_untilAnAdminRestoresIt() {
+        putSubscription("ACTIVE", "CURRENT", "FULL", "PAYSTACK");
+        state.submit(tenantId, e(BillingEventType.ACCESS_RESTRICTED_MANUAL), BillingActor.SYSTEM, null, "admin");
+        state.submit(tenantId, e(BillingEventType.CANCEL_EFFECTIVE), BillingActor.SYSTEM, null, null);
+        assertThat(subscriptionField("manual_restriction")).as("an ended store keeps the restriction").isEqualTo("true");
+
+        Instant start = Instant.parse("2027-01-10T00:00:00Z");
+        Instant end = Instant.parse("2027-02-10T00:00:00Z");
+        state.submit(tenantId, e(BillingEventType.RESUBSCRIBED).withPeriod(start, end).withNextBillingAt(end), BillingActor.SYSTEM, null, null);
+        assertThat(subscriptionField("lifecycle_status")).isEqualTo("ACTIVE");
+        assertThat(subscriptionField("manual_restriction")).as("resubscribing never lifts it").isEqualTo("true");
+        assertThat(subscriptionField("access_state")).isEqualTo("READ_ONLY");
+        assertThat(string("SELECT access_state FROM master.tenants WHERE id = ?", tenantId)).isEqualTo("READ_ONLY");
+
+        state.submit(tenantId, e(BillingEventType.ACCESS_RESTORED_MANUAL), BillingActor.SYSTEM, null, "admin");
+        assertThat(subscriptionField("manual_restriction")).isEqualTo("false");
+        assertThat(subscriptionField("access_state")).as("only an admin lifts it").isEqualTo("FULL");
+    }
+
     // ------------------------------------------------------------------------------------------ the PLAN-01 bridge
 
     private String planUrl() {

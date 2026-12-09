@@ -139,8 +139,10 @@ public final class SubscriptionTransitions {
             case RESUBSCRIBED: // E13
                 require(l.ended() || (l == LifecycleStatus.ACTIVE && from.mode() == BillingMode.MANUAL), t, from);
             {
-                SubState r = from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT, AccessState.FULL)
-                        .withFlags(false, false, false, BillingMode.PAYSTACK).withoutPendingChange().withReason(null)
+                // BILL-11: resubscribing never lifts an admin restriction; the store opens READ_ONLY until RESTORE (as E24)
+                SubState r = from.with(LifecycleStatus.ACTIVE, PaymentStatus.CURRENT,
+                                from.manualRestriction() ? AccessState.READ_ONLY : AccessState.FULL)
+                        .withFlags(false, false, from.manualRestriction(), BillingMode.PAYSTACK).withoutPendingChange().withReason(null)
                         .withComplimentaryUntil(null)
                         .withDates(e.periodStart(), e.periodEnd(), from.trialEndsAt(), null, e.nextBillingAt());
                 if (e.planId() != null) { // the plan, interval and price the new-subscription charge snapshotted (7.5)

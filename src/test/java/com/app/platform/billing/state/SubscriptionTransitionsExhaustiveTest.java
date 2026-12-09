@@ -308,10 +308,11 @@ class SubscriptionTransitionsExhaustiveTest {
                 assertThat(r.lifecycle()).isEqualTo(LifecycleStatus.ACTIVE);
                 assertThat(r.cancelAtPeriodEnd()).isFalse();
                 assertThat(r.complimentary()).isFalse();
-                assertThat(r.manualRestriction()).isFalse();
+                // BILL-11: resubscribing never lifts an admin restriction; the store opens READ_ONLY until an admin restores it (as E24)
+                assertThat(r.manualRestriction()).as("E13 keeps an admin restriction").isEqualTo(s.manualRestriction());
                 assertThat(r.mode()).as("E13 sets PAYSTACK, also from MANUAL").isEqualTo(BillingMode.PAYSTACK);
                 assertThat(r.payment()).isEqualTo(PaymentStatus.CURRENT);
-                assertThat(r.access()).isEqualTo(AccessState.FULL);
+                assertThat(r.access()).isEqualTo(s.manualRestriction() ? AccessState.READ_ONLY : AccessState.FULL);
                 assertThat(r.graceEndsAt()).isNull();
                 assertThat(r.pendingPlanId()).isNull();
             }
