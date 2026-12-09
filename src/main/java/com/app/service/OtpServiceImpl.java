@@ -44,7 +44,7 @@ public class OtpServiceImpl implements OtpService {
     @Override
     public void sendRegistrationOtp(String email){
         String otp = generateRegistrationOtp(email);
-        UserRegistrationEvent event = new UserRegistrationEvent(email, otp);
+        UserRegistrationEvent event = new UserRegistrationEvent(email, otp, tenantScope());
         eventPublisher.publishEvent(event);
     }
 
@@ -52,7 +52,7 @@ public class OtpServiceImpl implements OtpService {
     public String initiateLoginOtp(String email) {
         String challengeToken = UUID.randomUUID().toString();
         String otp = generateLoginOtp(challengeToken, email);
-        eventPublisher.publishEvent(new LoginOtpEvent(email, otp));
+        eventPublisher.publishEvent(new LoginOtpEvent(email, otp, tenantScope()));
         return challengeToken;
     }
 
@@ -70,7 +70,7 @@ public class OtpServiceImpl implements OtpService {
             throw new BadRequestException("Invalid or expired login challenge");
         }
         String otp = generateLoginOtp(challengeToken, email);
-        eventPublisher.publishEvent(new LoginOtpEvent(email, otp));
+        eventPublisher.publishEvent(new LoginOtpEvent(email, otp, tenantScope()));
     }
 
     @Override

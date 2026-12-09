@@ -95,7 +95,7 @@ class MailDispatcherTest {
         assertThat(MailDispatcher.reference(o)).isEqualTo("order PB-9");
         assertThat(MailDispatcher.reference(OrderStatusChangeEvent.builder().orderNumber("PB-9")
                 .customerEmail("buyer@shop.test").build())).isEqualTo("order PB-9");
-        assertThat(MailDispatcher.reference(new UserRegistrationEvent("buyer@shop.test", "123456")))
+        assertThat(MailDispatcher.reference(new UserRegistrationEvent("buyer@shop.test", "123456", "acme")))
                 .isEqualTo("UserRegistrationEvent");
         assertThat(MailDispatcher.reference(new ViewCountEvent(5L))).isEqualTo("ViewCountEvent");
         assertThat(MailDispatcher.reference(null)).isEqualTo("null");

@@ -23,6 +23,7 @@ public class EmailServiceImpl implements EmailService{
     private final String adminEmail;
     private final TenantLinkBuilder tenantLinkBuilder;
     private final String appName;
+    private final StoreNameResolver storeNames;
 
     public EmailServiceImpl(
             MailTransport mailTransport,
@@ -30,7 +31,8 @@ public class EmailServiceImpl implements EmailService{
             DeliveryDetailRepository deliveryDetailRepository,
             @Value("${app.admin.email}") String adminEmail,
             TenantLinkBuilder tenantLinkBuilder,
-            BrandProperties brand
+            BrandProperties brand,
+            StoreNameResolver storeNames
     ) {
         this.mailTransport = mailTransport;
         this.templateEngine = templateEngine;
@@ -38,6 +40,7 @@ public class EmailServiceImpl implements EmailService{
         this.adminEmail = adminEmail;
         this.tenantLinkBuilder = tenantLinkBuilder;
         this.appName = brand.name();
+        this.storeNames = storeNames;
     }
 
     @Override
@@ -46,7 +49,9 @@ public class EmailServiceImpl implements EmailService{
             Order order = payment.getOrder();
             User user = getUserFromOrder(order);
             DeliveryDetail deliveryAddress = deliveryDetailRepository.findByUserAndIsDefaultTrue(user).orElse(null);
-            Context context = context();
+            // the outbox worker runs with the row's tenant bound (it read the payment from that tenant's schema)
+            String storeName = storeNames.forCurrentTenant();
+            Context context = storeContext(storeName);
             context.setVariable("recipientName", user.getFullName());
             context.setVariable("order", order);
             context.setVariable("payment", payment);
@@ -56,7 +61,7 @@ public class EmailServiceImpl implements EmailService{
             String subject = "Your Order Receipt - " + order.getOrderNumber();
 
             String htmlContent = templateEngine.process("order-receipt", context);
-            sendEmail(htmlContent, user.getEmail(), subject);
+            sendEmail(htmlContent, user.getEmail(), subject, storeName);
         }catch (Exception e){
             throw lost("Customer receipt", payment, e);
         }
@@ -66,7 +71,7 @@ public class EmailServiceImpl implements EmailService{
     public void sendAdminOrderNotification(Payment payment) {
         try{
             Order order = payment.getOrder();
-            Context context = context();
+            Context context = platformContext();
             context.setVariable("order", order);
             context.setVariable("payment", payment);
             String subject = "Payment successful for order #" + order.getOrderNumber() + ": Awaiting Processing and Delivery";
@@ -81,7 +86,7 @@ public class EmailServiceImpl implements EmailService{
     @Override
     public void notifyAdminOnSuccessfulOrderCreation(Order order) {
         try{
-            Context context = context();
+            Context context = platformContext();
             context.setVariable("order", order);
             String subject = "New Order Received - " + order.getOrderNumber() + ": Awaiting payment from customer";
 
@@ -96,13 +101,14 @@ public class EmailServiceImpl implements EmailService{
     @Override
     public void sendForgotPasswordEmail(String recipientEmail, String recipientName, String token, String tenantSlug) {
         try{
-            Context context = context();
+            String storeName = storeNames.forTenant(tenantSlug);
+            Context context = storeContext(storeName);
             String resetPasswordUrl = tenantLinkBuilder.resetPasswordLink(tenantSlug, token);
             context.setVariable("recipientName", recipientName);
             context.setVariable("resetPasswordLink", resetPasswordUrl);
 
             String htmlContent = templateEngine.process("forgot-password", context);
-            sendEmail(htmlContent, recipientEmail, "Password Reset Request");
+            sendEmail(htmlContent, recipientEmail, "Password Reset Request", storeName);
             log.info("Password reset e-mail sent (tenant {})", tenantSlug);
         }catch (Exception e){
             logLost("Password reset e-mail", "tenant " + tenantSlug, e);
@@ -112,13 +118,13 @@ public class EmailServiceImpl implements EmailService{
     @Override
     public void sendStoreLoginLinkEmail(String ownerEmail, String storeName, String tenantSlug) {
         try{
-            Context context = context();
-            context.setVariable("storeName", storeName);
+            String name = StoreNameResolver.orSlug(storeName, tenantSlug);
+            Context context = storeContext(name);
             context.setVariable("loginLink", tenantLinkBuilder.adminLoginLink(tenantSlug)
                     .orElseThrow(() -> new IllegalStateException("No tenant origin for tenant " + tenantSlug)));
 
             String htmlContent = templateEngine.process("store-login-link", context);
-            sendEmail(htmlContent, ownerEmail, "Your store sign-in link");
+            sendEmail(htmlContent, ownerEmail, "Your store sign-in link", name);
             log.info("Store sign-in link e-mail sent (tenant {})", tenantSlug);
         }catch (Exception e){
             logLost("Store sign-in link e-mail", "tenant " + tenantSlug, e);
@@ -126,30 +132,47 @@ public class EmailServiceImpl implements EmailService{
     }
 
     @Override
-    public void sendOtpEmail(String recipientEmail, String otpCode) {
+    public void sendOtpEmail(String recipientEmail, String otpCode, String tenantSlug) {
         try{
-            Context context = context();
+            String storeName = storeNames.forTenant(tenantSlug);
+            Context context = storeContext(storeName);
+            context.setVariable("otpCode", otpCode);
+
+            String htmlContent = templateEngine.process("verify-otp", context);
+
+            sendEmail(htmlContent, recipientEmail, "Verify OTP", storeName);
+            log.info("OTP e-mail sent (tenant {})", tenantSlug);
+        }catch (Exception e){
+            logLost("OTP e-mail", "tenant " + tenantSlug, e);
+        }
+    }
+
+    @Override
+    public void sendOwnerSignupOtpEmail(String recipientEmail, String otpCode) {
+        try{
+            Context context = platformContext();
             context.setVariable("otpCode", otpCode);
 
             String htmlContent = templateEngine.process("verify-otp", context);
 
             sendEmail(htmlContent, recipientEmail, "Verify OTP");
-            log.info("OTP e-mail sent");
+            log.info("Signup OTP e-mail sent");
         }catch (Exception e){
-            logLost("OTP e-mail", "an OTP request", e);
+            logLost("Signup OTP e-mail", "a signup", e);
         }
     }
 
     @Override
     public void notifyCustomerOnOrderStatusChange(OrderStatusChangeEvent event) {
         try{
-            Context context = context();
+            String storeName = storeNames.forTenant(event.tenantSlug());
+            Context context = storeContext(storeName);
             context.setVariable("orderNumber", event.orderNumber());
             context.setVariable("orderStatus", event.status());
 
             String htmlContent = templateEngine.process("order-status-update", context);
 
-            sendEmail(htmlContent, event.customerEmail(), "Order Status Update");
+            sendEmail(htmlContent, event.customerEmail(), "Order Status Update", storeName);
             log.info("Order status e-mail sent for order {}", event.orderNumber());
         }catch (Exception e){
             logLost("Order status e-mail", "order " + event.orderNumber(), e);
@@ -158,10 +181,21 @@ public class EmailServiceImpl implements EmailService{
 
     // HELPER METHODS
 
-    /** BRAND-01: every template gets {@code appName} (APP_NAME), never a hard-coded product name. */
-    private Context context() {
+    /**
+     * BRAND-02: every template names its sender from {@code brandName}, never a hard-coded name. A platform or
+     * owner-facing e-mail is branded with APP_NAME (BRAND-01).
+     */
+    private Context platformContext() {
         Context context = new Context();
-        context.setVariable("appName", appName);
+        context.setVariable("brandName", appName);
+        return context;
+    }
+
+    /** BRAND-02: an e-mail to a store's customers is branded with the store's name, never APP_NAME. */
+    private static Context storeContext(String storeName) {
+        Context context = new Context();
+        context.setVariable("brandName", storeName);
+        context.setVariable("storeName", storeName);
         return context;
     }
 
@@ -184,8 +218,14 @@ public class EmailServiceImpl implements EmailService{
         log.error("{} for {} was NOT sent: {}", what, reference, e.getClass().getName());
     }
 
+    /** A platform / owner-facing e-mail: the transport's configured sender name (APP_NAME by default). */
     private void sendEmail(String htmlContent, String recipientEmail, String subject) {
         mailTransport.send(new MailMessage(adminEmail, recipientEmail, subject, htmlContent));
+    }
+
+    /** BRAND-02: a store e-mail goes out under the store's name (the From address stays the configured one). */
+    private void sendEmail(String htmlContent, String recipientEmail, String subject, String storeName) {
+        mailTransport.send(new MailMessage(adminEmail, recipientEmail, subject, htmlContent, java.util.List.of(), storeName));
     }
 
     private User getUserFromOrder(Order order) {

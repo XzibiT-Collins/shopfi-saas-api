@@ -26,7 +26,7 @@ class ResendMailTransportTest {
                 .andExpect(header("Content-Type", MediaType.APPLICATION_JSON_VALUE))
                 .andExpect(content().json("""
                         {
-                          "from": "Widget Budget <sender@example.com>",
+                          "from": "\\"Widget Budget\\" <sender@example.com>",
                           "to": ["user@example.com"],
                           "subject": "Hello",
                           "html": "<strong>hello</strong>"

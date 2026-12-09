@@ -59,6 +59,9 @@ The emailed link is built from the tenant the request was made on:
 required env var but is only used by rule 3. The frontend contract (`resetPasswordToken` query parameter,
 `POST /auth/reset-password?resetPasswordToken=...`) is unchanged.
 
+BRAND-02: the reset and code e-mails carry the store's own name (header, footer and From display name), not the
+platform name; see [notifications.md](notifications.md), "E-mail branding".
+
 Reset tokens, registration OTPs, login challenges and login OTPs are stored under tenant-scoped keys
 (`otp:<kind>:<slug>:...`). A token or OTP issued on one tenant is invalid on every other tenant, and the same email
 registered on two tenants has independent codes. Tokens issued before this deploy (15 minute TTL) stop working.

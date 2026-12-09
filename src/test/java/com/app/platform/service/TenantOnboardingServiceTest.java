@@ -1,5 +1,6 @@
 package com.app.platform.service;
 
+import com.app.events.OwnerSignupOtpEvent;
 import com.app.events.UserRegistrationEvent;
 import com.app.exception.BadRequestException;
 import com.app.exception.DuplicateResourceException;
@@ -97,7 +98,7 @@ class TenantOnboardingServiceTest {
 
         ArgumentCaptor<Object> ev = ArgumentCaptor.forClass(Object.class);
         verify(events).publishEvent(ev.capture());
-        UserRegistrationEvent e = (UserRegistrationEvent) ev.getValue();
+        OwnerSignupOtpEvent e = (OwnerSignupOtpEvent) ev.getValue();
         assertThat(e.email()).isEqualTo("owner@example.com");
         assertThat(e.otp()).matches("\\d{6}");
         assertThat(saved.getOtpHash()).isNotEqualTo(e.otp()).hasSize(64);
@@ -143,7 +144,7 @@ class TenantOnboardingServiceTest {
         verify(events).publishEvent(ev.capture());
         ArgumentCaptor<TenantSignup> s = ArgumentCaptor.forClass(TenantSignup.class);
         verify(signups).saveAndFlush(s.capture());
-        pendingOtp = ((UserRegistrationEvent) ev.getValue()).otp();
+        pendingOtp = ((OwnerSignupOtpEvent) ev.getValue()).otp();
         Tenant t = Tenant.builder().id(7L).slug("acme").displayName("Shop").schemaName("tenant_acme")
                 .status(TenantStatus.PENDING).planId(1L).ownerEmail("owner@example.com").build();
         when(tenants.findBySlug("acme")).thenReturn(Optional.of(t));
@@ -279,7 +280,7 @@ class TenantOnboardingServiceTest {
     private String resendOtp() {
         ArgumentCaptor<Object> ev = ArgumentCaptor.forClass(Object.class);
         verify(events, atLeastOnce()).publishEvent(ev.capture());
-        return ((UserRegistrationEvent) ev.getValue()).otp();
+        return ((OwnerSignupOtpEvent) ev.getValue()).otp();
     }
 
     private TenantSignup resendable() {
@@ -300,7 +301,7 @@ class TenantOnboardingServiceTest {
         s.setOtpExpiresAt(LocalDateTime.now().minusMinutes(1)); // the owner's code expired
         service.resend(resendReq());
 
-        UserRegistrationEvent e = (UserRegistrationEvent) mockingDetails(events).getInvocations().stream()
+        OwnerSignupOtpEvent e = (OwnerSignupOtpEvent) mockingDetails(events).getInvocations().stream()
                 .filter(i -> i.getMethod().getName().equals("publishEvent")).findFirst().get().getArgument(0);
         assertThat(e.email()).isEqualTo("owner@example.com");
         assertThat(e.otp()).matches("\\d{6}");
@@ -383,9 +384,11 @@ class TenantOnboardingServiceTest {
 
     @Test
     void userRegistrationEvent_toStringNeverPrintsTheOtp() {
-        UserRegistrationEvent e = new UserRegistrationEvent("a@b.test", "493817");
+        UserRegistrationEvent e = new UserRegistrationEvent("a@b.test", "493817", "acme");
         assertThat(e.toString()).doesNotContain("493817").contains("a@b.test").contains("redacted");
         assertThat(String.valueOf(e)).doesNotContain("493817");
+        assertThat(new OwnerSignupOtpEvent("a@b.test", "493817").toString()).doesNotContain("493817").contains("redacted");
+        assertThat(new com.app.events.LoginOtpEvent("a@b.test", "493817", "acme").toString()).doesNotContain("493817");
     }
 
     // ---- status -------------------------------------------------------------------------------------------

@@ -2,6 +2,7 @@ package com.app.handlers;
 
 import com.app.entitlement.NotPlanGated;
 import com.app.events.LoginOtpEvent;
+import com.app.events.OwnerSignupOtpEvent;
 import com.app.events.UserRegistrationEvent;
 import com.app.notification.EmailService;
 import lombok.RequiredArgsConstructor;
@@ -27,7 +28,7 @@ public class OTPEmailSendHandler {
     public void handleUserRegistrationOtpEvent(UserRegistrationEvent event){
         mailDispatcher.submit("registration OTP e-mail", MailDispatcher.reference(event), () -> {
             log.info("Registration OTP e-mail requested"); // never the address (F3)
-            emailService.sendOtpEmail(event.email(), event.otp());
+            emailService.sendOtpEmail(event.email(), event.otp(), event.tenantSlug());
         });
     }
 
@@ -36,7 +37,17 @@ public class OTPEmailSendHandler {
     public void handleLoginOtpEvent(LoginOtpEvent event) {
         mailDispatcher.submit("login OTP e-mail", MailDispatcher.reference(event), () -> {
             log.info("Login OTP e-mail requested"); // never the address (F3)
-            emailService.sendOtpEmail(event.email(), event.otp());
+            emailService.sendOtpEmail(event.email(), event.otp(), event.tenantSlug());
+        });
+    }
+
+    /** BRAND-02: the onboarding code of a new store owner, a platform e-mail (APP_NAME). */
+    @NotPlanGated(reason = "platform onboarding mail, no tenant plan applies")
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void handleOwnerSignupOtpEvent(OwnerSignupOtpEvent event) {
+        mailDispatcher.submit("signup OTP e-mail", MailDispatcher.reference(event), () -> {
+            log.info("Signup OTP e-mail requested"); // never the address (F3)
+            emailService.sendOwnerSignupOtpEmail(event.email(), event.otp());
         });
     }
 }

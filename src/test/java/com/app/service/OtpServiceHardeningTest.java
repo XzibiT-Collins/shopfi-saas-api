@@ -61,6 +61,20 @@ class OtpServiceHardeningTest {
         return c.getValue().otp();
     }
 
+    /** BRAND-02: the OTP e-mail is sent on a mail worker; the event names the store, so the mail carries its name. */
+    @Test
+    void otpEventsCarryTheRequestsTenant() {
+        otp.sendRegistrationOtp("u@x.test");
+        ArgumentCaptor<UserRegistrationEvent> reg = ArgumentCaptor.forClass(UserRegistrationEvent.class);
+        verify(events).publishEvent(reg.capture());
+        assertThat(reg.getValue().tenantSlug()).isEqualTo("acme");
+        bravo();
+        otp.initiateLoginOtp("u@x.test");
+        ArgumentCaptor<LoginOtpEvent> login = ArgumentCaptor.forClass(LoginOtpEvent.class);
+        verify(events, org.mockito.Mockito.atLeastOnce()).publishEvent(login.capture());
+        assertThat(login.getAllValues()).last().extracting(LoginOtpEvent::tenantSlug).isEqualTo("bravo");
+    }
+
     @Test
     void registrationOtp_sameEmailOnTwoTenants_isIndependent() {
         otp.sendRegistrationOtp("u@x.test");

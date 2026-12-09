@@ -2,6 +2,7 @@ package com.app.handlers;
 
 import com.app.events.CartTimesEvent;
 import com.app.events.LoginOtpEvent;
+import com.app.events.OwnerSignupOtpEvent;
 import com.app.events.ResetPasswordEvent;
 import com.app.events.UserRegistrationEvent;
 import com.app.events.ViewCountEvent;
@@ -62,14 +63,16 @@ class SideEffectListenersAfterCommitTest {
     }
 
     private static List<Object> events() {
-        return List.of(new UserRegistrationEvent("u@shop.test", "123456"), new LoginOtpEvent("u@shop.test", "654321"),
+        return List.of(new UserRegistrationEvent("u@shop.test", "123456", "acme"), new LoginOtpEvent("u@shop.test", "654321", "acme"),
+                new OwnerSignupOtpEvent("o@shop.test", "111222"),
                 new ResetPasswordEvent("u@shop.test", "U", "reset-token", "acme"), new ViewCountEvent(5L),
                 new CartTimesEvent(6L));
     }
 
     private void verifyEachSent(int times) {
-        verify(email, times(times)).sendOtpEmail("u@shop.test", "123456");
-        verify(email, times(times)).sendOtpEmail("u@shop.test", "654321");
+        verify(email, times(times)).sendOtpEmail("u@shop.test", "123456", "acme");
+        verify(email, times(times)).sendOtpEmail("u@shop.test", "654321", "acme");
+        verify(email, times(times)).sendOwnerSignupOtpEmail("o@shop.test", "111222");
         verify(email, times(times)).sendForgotPasswordEmail("u@shop.test", "U", "reset-token", "acme");
         verify(products, times(times)).incrementViewCount(5L);
         verify(products, times(times)).incrementCartTimesCount(6L);

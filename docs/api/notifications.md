@@ -100,3 +100,30 @@ row read.
 
 Contract only ([billing.md](billing.md) section 16). Subscription billing is MASTER data, so its notifications do **not** use this inbox: no `Notification` / `NotificationRecipient` rows are written in the tenant schema, `PAYMENT_SUCCESS` here still means a shop order payment, and the STOMP push is not used. Billing e-mails go to the tenant owner e-mail through a master `billing_outbox` and `BillingMailService`; the in-app side is the banner list of `GET /api/v1/admin/billing/summary` (readable by ADMIN, and a non-financial subset by FRONT_DESK), shown by the admin shell next to this bell. The catalogue (trial reminders, payment success and failure, retry and grace reminders, access restricted and restored, renewal reminder, upgrade, downgrade, cancellation, invoice available, refund, price change notice, complimentary, card expiring), the timing setting that controls each one, the template variables and the dedupe keys are in billing.md section 16.2. Clients show an unknown banner `kind` as nothing rather than failing.
 
+
+## E-mail branding: store name vs platform name (BRAND-02)
+
+No endpoint changed. Which name an e-mail carries depends on who it is for:
+
+| E-mail (template) | Recipient | Name in header, footer and wording | From display name |
+|---|---|---|---|
+| Order receipt (`order-receipt`) | the store's customer | the store's name | the store's name |
+| Order status update (`order-status-update`) | the store's customer | the store's name | the store's name |
+| Registration / login code (`verify-otp`, store sign-up and login with OTP) | the store's customer (or staff signing in on the store) | the store's name | the store's name |
+| Password reset (`forgot-password`) | the store's customer (or staff of the store) | the store's name | the store's name |
+| "Find your store" sign-in link (`store-login-link`, onboarding "find your store") | the store's owner, about that store | the store's name | the store's name |
+| Admin "new order" (`success-order`) and "payment successful" (`success-payment`) | the deployment's `ADMIN_EMAIL` | `APP_NAME` | configured (`NOTIFICATION_EMAIL_FROM_NAME`, default `APP_NAME`) |
+| Onboarding code of a new store owner (`verify-otp`, onboarding signup and resend) | the new owner (the store does not exist yet) | `APP_NAME` | configured |
+| Subscription billing (`billing-notification`, section above) | the store's owner | the subject and shop details only | configured |
+
+- **The store's name** is its registered name (`master.tenants.display_name`, the same value as `shopName` of
+  `GET /auth/me`, RECEIPT-02). When it is blank the store's address (its slug) is used. A store e-mail never falls
+  back to `APP_NAME`.
+- **Sent outside the request.** These e-mails go out after commit on a mail worker. The order status, code and reset
+  e-mails carry the store's slug in their event (taken when the event is published), and the name is read for that
+  store. The receipt is sent by the outbox with the row's tenant bound. A store e-mail with no store to name is not
+  sent and is logged as not sent (with its reference, never the address).
+- **From header.** The From address is always the configured `NOTIFICATION_EMAIL_FROM_ADDRESS`; only the display name
+  changes. Both transports (SMTP and Resend) write it as an RFC 5322 quoted name, so commas, quotes or `<` in a store
+  name cannot change the sender. Line breaks and other control characters become spaces.
+- **Escaping.** Every name is inserted escaped (`th:text` / `[[...]]`): `<b>A & B</b> "Q"` is shown as text.

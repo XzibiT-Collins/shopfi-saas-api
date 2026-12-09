@@ -23,7 +23,7 @@ class StoreLoginLinkMailTest {
         engine.setTemplateResolver(r);
         MailTransport transport = mock(MailTransport.class);
         EmailServiceImpl svc = new EmailServiceImpl(transport, engine, null, "admin@example.com",
-                TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"));
+                TestLinkBuilders.linkBuilder("example.test", "https://frontend.example.com/reset-password"), new com.app.config.brand.BrandProperties("Brandtest"), com.app.support.TestStoreNames.any());
         svc.sendStoreLoginLinkEmail("owner@owner.test", "<img src=x onerror=alert(1)>\"'", "acme");
         ArgumentCaptor<MailMessage> c = ArgumentCaptor.forClass(MailMessage.class);
         verify(transport).send(c.capture());

@@ -1,6 +1,6 @@
 package com.app.platform;
 
-import com.app.events.UserRegistrationEvent;
+import com.app.events.OwnerSignupOtpEvent;
 import com.app.notification.EmailService;
 import com.app.support.AbstractPostgresIntegrationTest;
 import com.app.support.PostgresTestDatabase;
@@ -68,7 +68,7 @@ class TenantOnboardingIntegrationTest extends AbstractPostgresIntegrationTest {
 
         static class OtpListener {
             @EventListener
-            void on(UserRegistrationEvent e) {
+            void on(OwnerSignupOtpEvent e) {
                 OTPS.put(e.email(), e.otp());
             }
         }
