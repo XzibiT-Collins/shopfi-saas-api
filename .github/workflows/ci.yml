@@ -1,0 +1,96 @@
+name: CI
+# CICD-01: every pull request and every push to main runs the full test suite against real PostgreSQL and Redis and
+# builds the production image. A push to main that passes is then deployed to the production server (job deploy),
+# exactly that commit, with an automatic rollback if the new version does not come up healthy.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: app_test
+          POSTGRES_USER: app_test
+          POSTGRES_PASSWORD: app_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U app_test" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      # BRAND-01: no retired product name in any tracked file; the words live in the repository variable
+      # BRAND_GUARD_WORDS (comma separated), never in the repo. Skipped when unset.
+      - name: check-no-brand
+        if: ${{ vars.BRAND_GUARD_WORDS != '' }}
+        env:
+          BRAND_GUARD_WORDS: ${{ vars.BRAND_GUARD_WORDS }}
+        run: |
+          IFS=','
+          set -f
+          sh scripts/check-no-brand.sh $BRAND_GUARD_WORDS
+      - name: Full test suite (4 batches, fails on any failed or skipped test)
+        env:
+          APP_TEST_DB_URL: jdbc:postgresql://localhost:5432/app_test
+          APP_TEST_DB_USER: app_test
+          APP_TEST_DB_PASSWORD: app_test
+        run: sh scripts/run-test-batches.sh
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: surefire-reports
+          path: target/surefire-reports
+          retention-days: 7
+      - name: Production image builds
+        run: docker build -t api-ci-check .
+      - name: Deploy kit scripts parse
+        run: for f in deploy/scripts/*.sh; do sh -n "$f"; done
+
+  deploy:
+    # Only main, only after the tests pass, only when the repository variable DEPLOY_ENABLED is "true".
+    # The "production" environment holds the secrets; add required reviewers to it in the repo settings to make every
+    # deploy wait for a click.
+    needs: test
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Deploy this commit to the server
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          set -eu
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The server's authorized_keys line forces deploy/scripts/ci-deploy.sh: this key can only deploy.
+          ssh -i ~/.ssh/deploy_key -p "$PORT" -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            "$USER@$HOST" "backend ${{ github.sha }}"

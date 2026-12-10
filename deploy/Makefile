@@ -9,7 +9,7 @@ UNIT := $(if $(UNIT),$(UNIT),app)-backup
 SCHEDULE := $(shell grep -E '^BACKUP_SCHEDULE=' deploy.env 2>/dev/null | cut -d= -f2- | tr -d '"')
 SCHEDULE := $(if $(SCHEDULE),$(SCHEDULE),*-*-* 02:30:00)
 
-.PHONY: help init check up down restart status logs update build backup backups restore gdrive-setup install \
+.PHONY: help init check up down restart status logs update deploy build backup backups restore gdrive-setup install \
         uninstall backup-status psql
 
 help: ## list the commands
@@ -55,12 +55,16 @@ status: ## what is running, and the last backups
 logs: ## follow the logs (S=backend, S=frontend, S=postgres ...)
 	$(COMPOSE) logs -f --tail=200 $(S)
 
-update: ## pull the latest main of both repos, back up, rebuild and restart
-	git -C .. pull --ff-only
-	git -C "$$(grep -E '^FRONTEND_DIR=' deploy.env | cut -d= -f2- | grep . || echo ../../frontend)" pull --ff-only
-	$(MAKE) backup
-	$(MAKE) up
+update: ## deploy the latest main of both repos (backup first; each app rolls back if it does not come up)
+	@git -C .. fetch -q origin main
+	@./scripts/deploy.sh backend "$$(git -C .. rev-parse origin/main)"
+	@F=$$(grep -E '^FRONTEND_DIR=' deploy.env | cut -d= -f2- | grep . || echo ../../frontend); \
+	git -C "$$F" fetch -q origin main && ./scripts/deploy.sh frontend "$$(git -C "$$F" rev-parse origin/main)"
 	docker image prune -f
+
+deploy: ## deploy one app at one commit of main: make deploy APP=backend SHA=<commit> (what CI runs)
+	@[ -n "$(APP)" ] && [ -n "$(SHA)" ] || { echo "usage: make deploy APP=backend|frontend SHA=<full commit id>"; exit 1; }
+	@./scripts/deploy.sh "$(APP)" "$(SHA)"
 
 backup: ## back up the database now (local copy + encrypted Google Drive upload)
 	@./scripts/backup.sh

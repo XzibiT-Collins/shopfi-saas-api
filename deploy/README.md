@@ -54,3 +54,52 @@ The web app listens on `127.0.0.1:3000` and the API on `127.0.0.1:8080`. Put ngi
   `deploy/rclone/`, mode 600, never committed.
 - To read a Drive backup on another machine: install rclone, create the same two remotes (`gdrive`, then `backup` as
   crypt with the same passphrase and salt) and `rclone copy backup:<name>.dump .`.
+
+## CI/CD (CICD-01)
+
+Both repos run GitHub Actions on every pull request and every push to `main`:
+
+- **API** (`.github/workflows/ci.yml`): the full test suite in 4 batches against real PostgreSQL 16 and Redis 7 (fails on any
+  failed *or skipped* test), the brand check, a build of the production image, and a syntax check of these scripts.
+- **Web** (`.github/workflows/ci.yml`): lint, type check, unit tests, production build, the Playwright suite and a build of
+  the production image.
+
+When a push to `main` passes, job `deploy` connects to the server over SSH and deploys **exactly that commit** of that
+repo (`scripts/deploy.sh`):
+
+1. refuses anything that is not a commit on `origin/main`;
+2. API only: backs up the database first (a failed backup stops the deploy);
+3. checks out the commit, rebuilds and restarts only that service;
+4. waits up to 5 minutes for `/actuator/health` (API) or `/healthz` (web); if it does not come up, it checks out the
+   previous commit, rebuilds it and fails the CI job, so you get an email from GitHub.
+
+Deploys never overlap (one `deploy-production` group in GitHub and a lock on the server), a newer push never cancels a run
+on `main`, and a dropped connection does not stop a deploy half-way. A rolled-back API keeps any database migration the
+failed version applied (migrations are additive); the backup from step 2 is there if one is not.
+
+### One-time setup
+
+On the server, as the user that runs the app:
+
+```
+ssh-keygen -t ed25519 -N '' -f ~/ci_deploy_key -C ci-deploy
+# allow this key to run ONLY the deploy script, nothing else (one line):
+echo "command=\"$(pwd)/scripts/ci-deploy.sh\",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty $(cat ~/ci_deploy_key.pub)" >> ~/.ssh/authorized_keys
+ssh-keyscan -p 22 <server address>        # output = DEPLOY_KNOWN_HOSTS
+```
+
+In **each** repo on GitHub: Settings → Environments → New environment `production`, add the secrets
+
+| Secret | Value |
+|---|---|
+| `DEPLOY_HOST` | server address |
+| `DEPLOY_USER` | the user above |
+| `DEPLOY_PORT` | SSH port (optional, default 22) |
+| `DEPLOY_SSH_KEY` | contents of `~/ci_deploy_key` (then delete that file from the server) |
+| `DEPLOY_KNOWN_HOSTS` | the `ssh-keyscan` output (pins the server's identity) |
+
+then Settings → Variables → Actions → New repository variable `DEPLOY_ENABLED` = `true`. Until it is set, CI runs the
+tests but never deploys. To approve each deploy by hand, add yourself as a required reviewer of the `production`
+environment. Also protect `main` (Settings → Branches): require the CI checks to pass before merging.
+
+Deploy or roll back by hand on the server: `make deploy APP=backend SHA=<commit>` (any commit on main).
