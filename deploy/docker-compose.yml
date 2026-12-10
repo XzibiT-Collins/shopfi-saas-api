@@ -1,0 +1,85 @@
+# DEPLOY-01: the production stack. Run it through the Makefile (make up), not by hand.
+# Every service restarts on failure and comes back after a reboot (restart: unless-stopped + Docker enabled at boot).
+# Only the frontend (3000) and API (8080) are published, on 127.0.0.1, for the host's nginx; Postgres and Redis stay
+# on the internal network.
+name: ${STACK_NAME:-app}
+
+# container logs: at most 5 x 20 MB per service
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *logging
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ${BACKEND_DIR:-..}
+    image: ${STACK_NAME:-app}-backend:latest
+    restart: unless-stopped
+    logging: *logging
+    env_file: backend.env
+    environment:
+      # point the API at the containers, whatever backend.env says for localhost
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
+      REDIS_URL: redis://redis:6379
+      SERVER_PORT: "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+
+  frontend:
+    build:
+      context: ${FRONTEND_DIR:-../../frontend}
+      args:
+        NEXT_PUBLIC_TENANT_BASE_DOMAIN: ${NEXT_PUBLIC_TENANT_BASE_DOMAIN}
+        NEXT_PUBLIC_TENANT_ORIGIN_SCHEME: ${NEXT_PUBLIC_TENANT_ORIGIN_SCHEME:-https}
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL}
+        NEXT_PUBLIC_SUPPORT_EMAIL: ${NEXT_PUBLIC_SUPPORT_EMAIL:-}
+    image: ${STACK_NAME:-app}-frontend:latest
+    restart: unless-stopped
+    init: true
+    logging: *logging
+    env_file: frontend.env
+    environment:
+      API_BASE_URL: http://backend:8080
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+
+volumes:
+  postgres_data:
+  redis_data:
