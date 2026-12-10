@@ -15,7 +15,7 @@ case "$app" in
   frontend) repo=$(env_get deploy.env FRONTEND_DIR ../../frontend); svc=frontend ;;
   *) die "deploy: unknown app '$app' (backend or frontend)" ;;
 esac
-printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$' || die "deploy: '$sha' is not a full commit id"
+[ "$(printf '%s' "$sha" | wc -l)" -eq 0 ] && printf '%s' "$sha" | grep -Eqx '[0-9a-f]{40}' || die "deploy: '$sha' is not a full commit id"
 
 mkdir -p -m 700 "$BACKUP_DIR"
 exec 8>"$BACKUP_DIR/.deploy.lock"
@@ -24,7 +24,6 @@ flock -w 1800 8 || die "deploy: another deploy is still running"
 git -C "$repo" fetch -q origin main
 git -C "$repo" merge-base --is-ancestor "$sha" origin/main || die "deploy: $sha is not on origin/main; refusing"
 prev=$(git -C "$repo" rev-parse HEAD)
-if [ "$prev" = "$sha" ]; then log "deploy: $app already at $sha"; exit 0; fi
 
 healthy() {
   if [ "$svc" = backend ]; then url="http://127.0.0.1:$(env_get deploy.env API_PORT 8080)/actuator/health"
@@ -36,6 +35,14 @@ healthy() {
   done
   return 1
 }
+
+if [ "$prev" = "$sha" ]; then
+  # same commit again (a re-run): fine only if it is actually up; otherwise rebuild it in place
+  if healthy; then log "deploy: $app already at $sha and healthy"; exit 0; fi
+  log "deploy: $app is at $sha but not healthy; rebuilding it"
+  if compose up -d --build --no-deps "$svc" && healthy; then log "deploy: $app $sha is live"; exit 0; fi
+  die "deploy: $app $sha is still not healthy: check make logs S=$svc"
+fi
 
 if [ "$svc" = backend ]; then
   log "deploy: backing up the database before the new API starts"

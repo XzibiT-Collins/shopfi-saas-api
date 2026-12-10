@@ -34,7 +34,7 @@ The web app listens on `127.0.0.1:3000` and the API on `127.0.0.1:8080`. Put ngi
 |---|---|
 | `make status` | what is running, the last backups, the next scheduled backup |
 | `make logs S=backend` | follow one service's logs (`frontend`, `postgres`, `redis`) |
-| `make update` | pull main of both repos, back up, rebuild and restart |
+| `make update` | deploy the latest main of both repos (database backup first; each app rolls back if it does not come up healthy) |
 | `make restart S=backend` | restart one service |
 | `make backup` / `make backups` | back up now / list backups (server and Drive) |
 | `make backup-status` | when the nightly backup last ran and its output |
@@ -74,17 +74,18 @@ repo (`scripts/deploy.sh`):
    previous commit, rebuilds it and fails the CI job, so you get an email from GitHub.
 
 Deploys never overlap (one `deploy-production` group in GitHub and a lock on the server), a newer push never cancels a run
-on `main`, and a dropped connection does not stop a deploy half-way. A rolled-back API keeps any database migration the
+on `main`, and a dropped connection (cancelled run, timeout, network) does not stop a deploy half-way: it carries on and
+writes its output to the log on the server. A rolled-back API keeps any database migration the
 failed version applied (migrations are additive); the backup from step 2 is there if one is not.
 
 ### One-time setup
 
-On the server, as the user that runs the app:
+On the server, as the user that runs the app, **from this `deploy/` folder**:
 
 ```
 ssh-keygen -t ed25519 -N '' -f ~/ci_deploy_key -C ci-deploy
 # allow this key to run ONLY the deploy script, nothing else (one line):
-echo "command=\"$(pwd)/scripts/ci-deploy.sh\",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty $(cat ~/ci_deploy_key.pub)" >> ~/.ssh/authorized_keys
+echo "restrict,command=\"$(pwd)/scripts/ci-deploy.sh\" $(cat ~/ci_deploy_key.pub)" >> ~/.ssh/authorized_keys
 ssh-keyscan -p 22 <server address>        # output = DEPLOY_KNOWN_HOSTS
 ```
 
@@ -98,8 +99,19 @@ In **each** repo on GitHub: Settings → Environments → New environment `produ
 | `DEPLOY_SSH_KEY` | contents of `~/ci_deploy_key` (then delete that file from the server) |
 | `DEPLOY_KNOWN_HOSTS` | the `ssh-keyscan` output (pins the server's identity) |
 
-then Settings → Variables → Actions → New repository variable `DEPLOY_ENABLED` = `true`. Until it is set, CI runs the
+In the `production` environment set **Deployment branches** to `main` only, so no workflow on another branch can read the
+deploy key. Then Settings → Variables → Actions → New repository variable `DEPLOY_ENABLED` = `true`. Until it is set, CI runs the
 tests but never deploys. To approve each deploy by hand, add yourself as a required reviewer of the `production`
 environment. Also protect `main` (Settings → Branches): require the CI checks to pass before merging.
+
+Notes:
+- The web repo is private: environments with secrets on a private repo need a paid GitHub plan (Pro/Team). On the free
+  plan put the five secrets under Settings → Secrets → Actions (repository secrets) instead; the workflow reads them the
+  same way.
+- The server pulls both repos with `git fetch`, so a private repo needs read access from the server: add a read-only
+  **deploy key** (Settings → Deploy keys) for the server's user and clone with the SSH URL.
+- The API health check includes the mail server: an SMTP outage during a deploy makes it roll back. Set
+  `MANAGEMENT_HEALTH_MAIL_ENABLED=false` in `backend.env` if you prefer it not to.
+- The full output of every CI deploy is also kept on the server in `<backup folder>/deploy-output.log`.
 
 Deploy or roll back by hand on the server: `make deploy APP=backend SHA=<commit>` (any commit on main).
