@@ -40,7 +40,7 @@ class BillingOutboxIntegrationTest extends AbstractLedgerIntegrationTest {
             }
             sent.add(m);
         };
-        return new BillingOutboxDrainer(jdbc, new BillingMailService(t, templates, "billing@platform.test"), settings);
+        return new BillingOutboxDrainer(jdbc, new BillingMailService(t, templates, "billing@platform.test", new com.app.config.brand.BrandProperties("Platformname Test")), settings);
     }
 
     @BeforeEach

@@ -94,7 +94,7 @@ class OrderReturnFollowupsIntegrationTest extends AbstractCheckoutIntegrationTes
         return Mockito.mockingDetails(mailTransport).getInvocations().stream()
                 .filter(i -> i.getMethod().getName().equals("send"))
                 .map(i -> (MailMessage) i.getArgument(0))
-                .filter(m -> to.equals(m.to()) && "Order Status Update".equals(m.subject()))
+                .filter(m -> to.equals(m.to()) && m.subject() != null && m.subject().startsWith("Your order ")) // EMAIL-01: per-status subjects
                 .toList();
     }
 
@@ -144,7 +144,8 @@ class OrderReturnFollowupsIntegrationTest extends AbstractCheckoutIntegrationTes
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
                 assertThat(statusMails("retmail@acme.test")).as("DELIVERED + RETURNED").hasSize(2));
         MailMessage returned = statusMails("retmail@acme.test").get(1);
-        assertThat(returned.html()).contains("Order Returned").contains(o.orderNumber()).doesNotContain("Order Delivered");
+        assertThat(returned.subject()).isEqualTo("Your order " + o.orderNumber() + " was returned");
+        assertThat(returned.html()).contains("Your return is complete.").contains(o.orderNumber()).doesNotContain("Your order has arrived.");
 
         // exactly one INFO line about this e-mail (the sent line): no second "about to send" line
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(emailInfoLines(o.orderNumber())).isNotEmpty());

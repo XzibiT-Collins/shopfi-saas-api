@@ -131,9 +131,9 @@ class SideEffectsAfterCommitIntegrationTest extends AbstractCheckoutIntegrationT
         assertThat(raised()).as("attempt 1 published, then was the deadlock victim at commit").isEqualTo(1);
         assertThat(orderStatus(acme, orderNumber)).isEqualTo("CANCELLED");
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
-                assertThat(mails("Order Status Update")).filteredOn(x -> x.to().equals("evt01-r@acme.test")).hasSize(1));
+                assertThat(mails(" was cancelled")).filteredOn(x -> x.to().equals("evt01-r@acme.test")).hasSize(1));
         await().during(Duration.ofMillis(1000)).atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                assertThat(mails("Order Status Update")).filteredOn(x -> x.to().equals("evt01-r@acme.test")).hasSize(1));
+                assertThat(mails(" was cancelled")).filteredOn(x -> x.to().equals("evt01-r@acme.test")).hasSize(1));
     }
 
     // ---- (c) probe Q6

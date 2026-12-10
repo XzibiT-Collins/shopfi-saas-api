@@ -1,5 +1,6 @@
 package com.app.handlers;
 
+import com.app.notification.OtpPurpose;
 import com.app.events.CartTimesEvent;
 import com.app.events.LoginOtpEvent;
 import com.app.events.OwnerSignupOtpEvent;
@@ -70,8 +71,8 @@ class SideEffectListenersAfterCommitTest {
     }
 
     private void verifyEachSent(int times) {
-        verify(email, times(times)).sendOtpEmail("u@shop.test", "123456", "acme");
-        verify(email, times(times)).sendOtpEmail("u@shop.test", "654321", "acme");
+        verify(email, times(times)).sendOtpEmail("u@shop.test", "123456", "acme", OtpPurpose.VERIFY_EMAIL);
+        verify(email, times(times)).sendOtpEmail("u@shop.test", "654321", "acme", OtpPurpose.SIGN_IN);
         verify(email, times(times)).sendOwnerSignupOtpEmail("o@shop.test", "111222");
         verify(email, times(times)).sendForgotPasswordEmail("u@shop.test", "U", "reset-token", "acme");
         verify(products, times(times)).incrementViewCount(5L);

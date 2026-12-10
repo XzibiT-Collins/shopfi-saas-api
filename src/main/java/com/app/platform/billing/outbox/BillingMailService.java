@@ -1,6 +1,8 @@
 package com.app.platform.billing.outbox;
 
+import com.app.config.brand.BrandProperties;
 import com.app.notification.MailMessage;
+import com.app.notification.PlainText;
 import com.app.notification.MailTransport;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -24,12 +26,14 @@ public class BillingMailService {
     private final MailTransport transport;
     private final TemplateEngine templates;
     private final String from;
+    private final String appName;
 
     public BillingMailService(MailTransport transport, TemplateEngine templates,
-                              @Value("${app.admin.email:no-reply@localhost}") String from) {
+                              @Value("${app.admin.email:no-reply@localhost}") String from, BrandProperties brand) {
         this.transport = transport;
         this.templates = templates;
         this.from = from;
+        this.appName = brand.name();
     }
 
     public void send(String kind, String to, Map<String, String> variables) {
@@ -45,11 +49,34 @@ public class BillingMailService {
                 : "FIRST_PAYMENT_REQUIRED".equals(kind) && "PLAN_CHANGED_TO_PAID".equals(clean.get("reason"))
                 ? subject("FIRST_PAYMENT_REQUIRED_PLAN_CHANGED", clean.get("shopName"), null, null) // PLAN-08f: the store already existed
                 : subject(kind, clean.get("shopName"), clean.get("documentType"), clean.get("invoiceNumber"));
+        BillingNotices.Notice notice = BillingNotices.of(kind, clean);
         Context ctx = new Context();
+        ctx.setVariable("brandName", appName); // a platform e-mail to the store's owner (BRAND-01): APP_NAME
         ctx.setVariable("subject", subject);
         ctx.setVariable("vars", clean);
         ctx.setVariable("explanation", explanation(kind, clean));
-        transport.send(new MailMessage(from, to, subject, templates.process("billing-notification", ctx), attachments));
+        ctx.setVariable("notice", notice);
+        ctx.setVariable("preheader", preheader(notice));
+        ctx.setVariable("ctaUrl", absoluteUrl(clean.get("billingUrl")));
+        String html = templates.process("billing-notification", ctx);
+        transport.send(new MailMessage(from, to, subject, html, attachments, null, PlainText.fromHtml(html)));
+    }
+
+    /** EMAIL-01: the inbox preview line: the highlighted fact, else the first sentence of the body. */
+    private static String preheader(BillingNotices.Notice n) {
+        if (n.highlightValue() != null && n.highlightLabel() != null) {
+            return n.highlightLabel() + ": " + n.highlightValue() + ". " + n.intro();
+        }
+        return n.intro();
+    }
+
+    /** Only an absolute http(s) address becomes a button; a bare path cannot be opened from a mail client. */
+    static String absoluteUrl(String url) {
+        if (url == null) {
+            return null;
+        }
+        String u = url.strip();
+        return u.startsWith("https://") || u.startsWith("http://") ? u : null;
     }
 
     static String subject(String kind, String shopName) {

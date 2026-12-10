@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<!--/*
+  EMAIL-01: the shared e-mail layout (Figma e-mail frames 69:8794 / 69:8798) and its building blocks. Every e-mail
+  template replaces its <html> with page(...) and builds its card from the fragments below.
+
+  Rules kept here for every e-mail:
+  - table layout, every style inline (the <style> block only tightens spacing on phones), 640px max, fluid down to 360px;
+  - no images, no SVG, no web fonts, no JavaScript: the icon tile is a tinted cell holding one plain symbol
+    character (U+2713, !, i, U+2192, U+21BB, U+21BA, U+00D7, U+2605) in the brand colour, which every client renders
+    as text;
+  - the name in the header and footer is brandName (APP_NAME for platform mails, the store's name for store mails);
+  - data-text: the plain-text part (PlainText) prints this value instead of the element ("" skips it).
+  Palette (frontend design tokens): #7052E8 brand, #6046BA accent text, #FAF9F6 page, #FFFFFF card, #EEEBE5 secondary
+  surface, #E3E0E8 border, #22212A text, #716E7B secondary text, plus one violet tint #EFEBFD for tiles and panels.
+*/-->
+<html xmlns:th="http://www.thymeleaf.org" lang="en" th:fragment="page(title, preheader, eyebrow, content)">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="x-apple-disable-message-reformatting">
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+  <meta name="color-scheme" content="light">
+  <meta name="supported-color-schemes" content="light">
+  <title th:text="${title}">E-mail</title>
+  <style>
+    @media only screen and (max-width: 480px) {
+      .e-outer { padding: 24px 12px !important; }
+      .e-card { padding: 24px 20px !important; }
+      .e-panel { padding: 20px 16px !important; }
+      .e-h1 { font-size: 26px !important; line-height: 32px !important; }
+      .e-code { font-size: 40px !important; line-height: 48px !important; letter-spacing: 6px !important; }
+      .e-brand { font-size: 20px !important; }
+    }
+    a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; }
+  </style>
+</head>
+<body style="margin:0;padding:0;width:100%;background-color:#FAF9F6;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;" bgcolor="#FAF9F6">
+<div data-text="" style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;color:#FAF9F6;" th:text="${preheader}">Preheader</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FAF9F6" style="background-color:#FAF9F6;">
+  <tr>
+    <td align="center" class="e-outer" style="padding:32px 32px 40px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:640px;">
+        <!--/* header: name left, eyebrow right */-->
+        <tr>
+          <td style="padding:0 0 24px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td valign="middle" class="e-brand" data-brand="header" style="font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:24px;line-height:32px;font-weight:600;color:#22212A;" th:text="${brandName}">Brand</td>
+                <td valign="middle" align="right" data-text="" style="font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:16px;font-weight:500;letter-spacing:0.04em;text-transform:uppercase;color:#716E7B;padding-left:16px;" th:text="${eyebrow}">Eyebrow</td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <!--/* card */-->
+        <tr>
+          <td class="e-card" bgcolor="#FFFFFF" style="background-color:#FFFFFF;border-radius:16px;padding:32px;">
+            <th:block th:replace="${content}"></th:block>
+          </td>
+        </tr>
+        <!--/* footer */-->
+        <tr th:if="${helpUrl != null}">
+          <td align="center" style="padding:32px 0 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+            <p style="margin:0;font-size:14px;line-height:20px;font-weight:500;color:#22212A;" th:text="${helpLine != null ? helpLine : 'A little help? We are here for you.'}">A little help?</p>
+            <p style="margin:12px 0 0;font-size:13px;line-height:20px;"><a th:href="${helpUrl}" href="#" style="color:#7052E8;text-decoration:none;font-weight:500;" th:text="${helpLabel}">Visit</a></p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:24px 0 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr><td height="1" style="height:1px;line-height:1px;font-size:1px;background-color:#E3E0E8;" bgcolor="#E3E0E8">&nbsp;</td></tr>
+            </table>
+          </td>
+        </tr>
+        <tr>
+          <td align="center" style="padding:24px 0 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#716E7B;">
+            <p style="margin:0;">This is a service email from <span th:text="${brandName}">Brand</span>. No reply is required.</p>
+            <p style="margin:12px 0 0;">&copy; <span th:text="${#dates.year(#dates.createNow())}">2026</span> <span data-brand="footer" th:text="${brandName}">Brand</span>. All rights reserved.</p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>
+
+<!--/* ======================================================================= building blocks */-->
+
+<!--/* 48px tinted tile with one symbol character; decorative (no text part) */-->
+<table th:fragment="icon(glyph, center)" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" data-text="" aria-hidden="true">
+  <tr>
+    <td th:align="${center} ? 'center' : 'left'" style="padding:0 0 24px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" th:style="${center} ? 'margin:0 auto;' : 'margin:0;'">
+        <tr>
+          <td width="48" height="48" align="center" valign="middle" bgcolor="#EFEBFD" style="width:48px;height:48px;border-radius:12px;background-color:#EFEBFD;color:#7052E8;font-family:'Segoe UI Symbol','Apple Symbols',Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:22px;line-height:48px;font-weight:700;text-align:center;mso-line-height-rule:exactly;" th:text="${glyph}">&#10003;</td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<!--/* the headline (h1) */-->
+<table th:fragment="headline(text, center)" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td th:align="${center} ? 'center' : 'left'" style="padding:0 0 12px;">
+      <h1 class="e-h1" th:style="'margin:0;font-family:Inter,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:32px;line-height:40px;font-weight:500;letter-spacing:-0.01em;color:#22212A;text-align:' + (${center} ? 'center' : 'left') + ';'" th:text="${text}">Headline</h1>
+    </td>
+  </tr>
+</table>
+
+<!--/* the body paragraph under the headline */-->
+<table th:fragment="lead(text, center)" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td th:align="${center} ? 'center' : 'left'" style="padding:0 0 24px;">
+      <p th:style="'margin:0;font-family:Inter,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#716E7B;text-align:' + (${center} ? 'center' : 'left') + ';'" th:text="${text}">Body</p>
+    </td>
+  </tr>
+</table>
+
+<!--/* small uppercase label inside a panel */-->
+<p th:fragment="label(text, center)" th:style="'margin:0 0 8px;font-family:Inter,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:16px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#6046BA;text-align:' + (${center} ? 'center' : 'left') + ';'" th:text="${text}">Label</p>
+
+<!--/* the highlighted value of a panel (a date, an amount, a plan) */-->
+<p th:fragment="value(text, center)" th:style="'margin:0;font-family:Inter,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:24px;line-height:32px;font-weight:600;color:#6046BA;text-align:' + (${center} ? 'center' : 'left') + ';'" th:text="${text}">Value</p>
+
+<!--/* the helper line under a panel's value */-->
+<p th:fragment="helper(text, center)" th:style="'margin:12px 0 0;font-family:Inter,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:20px;color:#6046BA;text-align:' + (${center} ? 'center' : 'left') + ';'" th:text="${text}">Helper</p>
+
+<!--/* full-width bulletproof button (table cell with the colour, link fills it) */-->
+<table th:fragment="button(url, text)" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0;">
+  <tr>
+    <td align="center" bgcolor="#7052E8" style="background-color:#7052E8;border-radius:8px;">
+      <a th:href="${url}" href="#" target="_blank" style="display:block;padding:14px 24px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:20px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:8px;text-align:center;" th:text="${text}">Button</a>
+    </td>
+  </tr>
+</table>
+
+<!--/* one key / value row of a summary */-->
+<table th:fragment="kv(key, val, strong)" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td valign="top" th:style="'padding:6px 12px 6px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:' + (${strong} ? '16px;font-weight:600;color:#22212A;' : '14px;color:#716E7B;') + 'line-height:22px;'" th:text="${key}">Key</td>
+    <td valign="top" align="right" th:style="'padding:6px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:' + (${strong} ? '16px;font-weight:600;' : '14px;') + 'line-height:22px;color:#22212A;text-align:right;'" th:text="${val}">Value</td>
+  </tr>
+</table>
+
+<!--/* a 1px divider with spacing */-->
+<table th:fragment="divider" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" data-text="">
+  <tr><td style="padding:20px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="1" bgcolor="#E3E0E8" style="height:1px;line-height:1px;font-size:1px;background-color:#E3E0E8;">&nbsp;</td></tr></table></td></tr>
+</table>
+
+<!--/* a section title inside the card ("In your order") */-->
+<table th:fragment="section(text)" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr><td style="padding:8px 0 12px;"><h2 style="margin:0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:18px;line-height:26px;font-weight:600;color:#22212A;" th:text="${text}">Section</h2></td></tr>
+</table>
+
+<!--/* small uppercase caption in grey ("DELIVERING TO") */-->
+<p th:fragment="caption(text)" style="margin:0 0 8px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:16px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#716E7B;" th:text="${text}">Caption</p>
+
+<!--/* a bold line and a secondary line ("Keep this code to yourself.") */-->
+<table th:fragment="note(title, text)" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td style="padding:0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+      <p th:if="${title != null}" style="margin:0 0 6px;font-size:14px;line-height:20px;font-weight:600;color:#22212A;" th:text="${title}">Title</p>
+      <p style="margin:0;font-size:14px;line-height:22px;color:#716E7B;" th:text="${text}">Text</p>
+    </td>
+  </tr>
+</table>
+
+<!--/* "If the button does not work" with the address as selectable text */-->
+<table th:fragment="fallback(url)" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" data-text="">
+  <tr>
+    <td style="padding:16px 0 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#716E7B;">
+      <p style="margin:0;">If the button does not work, copy this address into your browser:</p>
+      <p style="margin:4px 0 0;word-break:break-all;color:#6046BA;" th:text="${url}">https://example.com</p>
+    </td>
+  </tr>
+</table>

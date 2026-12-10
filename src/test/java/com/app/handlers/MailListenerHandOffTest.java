@@ -1,5 +1,6 @@
 package com.app.handlers;
 
+import com.app.notification.OtpPurpose;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -82,7 +83,7 @@ class MailListenerHandOffTest {
     void registrationOtpIsHandedOffNotSentInline() {
         new OTPEmailSendHandler(email, dispatcher).handleUserRegistrationOtpEvent(new UserRegistrationEvent(ADDRESS, "123456", "acme"));
         handedOff("registration OTP").run();
-        verify(email).sendOtpEmail(ADDRESS, "123456", "acme");
+        verify(email).sendOtpEmail(ADDRESS, "123456", "acme", OtpPurpose.VERIFY_EMAIL);
         assertNoAddressLogged();
         assertThat(appenders.get(0).list).isNotEmpty();
     }
@@ -91,7 +92,7 @@ class MailListenerHandOffTest {
     void loginOtpIsHandedOffNotSentInline() {
         new OTPEmailSendHandler(email, dispatcher).handleLoginOtpEvent(new LoginOtpEvent(ADDRESS, "654321", "acme"));
         handedOff("login OTP").run();
-        verify(email).sendOtpEmail(ADDRESS, "654321", "acme");
+        verify(email).sendOtpEmail(ADDRESS, "654321", "acme", OtpPurpose.SIGN_IN);
         assertNoAddressLogged();
     }
 

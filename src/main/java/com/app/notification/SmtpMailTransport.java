@@ -26,11 +26,20 @@ public class SmtpMailTransport implements MailTransport {
     public void send(MailMessage message) {
         try {
             MimeMessage mimeMessage = javaMailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, StandardCharsets.UTF_8.name());
+            // EMAIL-01: a text alternative or an attachment needs a multipart message (MIXED_RELATED puts the text/plain +
+            // text/html pair in a multipart/alternative, attachments beside it); a bare HTML mail stays single-part
+            boolean multipart = message.text() != null || !message.attachments().isEmpty();
+            MimeMessageHelper helper = multipart
+                    ? new MimeMessageHelper(mimeMessage, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED, StandardCharsets.UTF_8.name())
+                    : new MimeMessageHelper(mimeMessage, StandardCharsets.UTF_8.name());
             helper.setTo(message.to());
             helper.setSubject(message.subject());
             setFrom(helper, message);
-            helper.setText(message.html(), true);
+            if (message.text() != null) {
+                helper.setText(message.text(), message.html());
+            } else {
+                helper.setText(message.html(), true);
+            }
             for (MailAttachment a : message.attachments()) {
                 helper.addAttachment(a.filename(), new org.springframework.core.io.ByteArrayResource(a.content()), a.contentType());
             }

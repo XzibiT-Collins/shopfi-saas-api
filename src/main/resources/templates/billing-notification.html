@@ -1,28 +1,51 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title th:text="${subject}">Billing</title>
-</head>
-<body style="font-family: Arial, sans-serif; color: #1e293b;">
-<h2 th:text="${subject}">Billing</h2>
-<p th:if="${explanation}" th:text="${explanation}"></p>
-<p th:if="${vars['shopName']}" th:text="'Shop: ' + ${vars['shopName']}"></p>
-<p th:if="${vars['planName']}" th:text="'Plan: ' + ${vars['planName']}"></p>
-<p th:if="${vars['amount']}" th:text="'Amount: GHS ' + ${vars['amount']}"></p>
-<p th:if="${vars['documentType']}" th:text="'Document: ' + ${vars['documentType']}"></p>
-<p th:if="${vars['invoiceNumber']}" th:text="'Number: ' + ${vars['invoiceNumber']}"></p>
-<p th:if="${vars['trialEndsAt']}" th:text="'Trial ends: ' + ${vars['trialEndsAt']}"></p>
-<p th:if="${vars['daysLeft']}" th:text="'Days left: ' + ${vars['daysLeft']}"></p>
-<p th:if="${vars['interval']}" th:text="'Billing interval: ' + ${vars['interval']}"></p>
-<p th:if="${vars['oldAmount']}" th:text="'Current price: GHS ' + ${vars['oldAmount']}"></p>
-<p th:if="${vars['newAmount']}" th:text="'New price: GHS ' + ${vars['newAmount']}"></p>
-<p th:if="${vars['cardBrand']}" th:text="'Card: ' + ${vars['cardBrand']}"></p>
-<p th:if="${vars['cardLast4']}" th:text="'Card ending in ' + ${vars['cardLast4']}"></p>
-<p th:if="${vars['cardExpiry']}" th:text="'Card expires: ' + ${vars['cardExpiry']}"></p>
-<p th:if="${vars['nextRetryAt']}" th:text="'We will try your card again on: ' + ${vars['nextRetryAt']}"></p>
-<p th:if="${vars['graceEndsAt']}" th:text="'Grace ends: ' + ${vars['graceEndsAt']}"></p>
-<p th:if="${vars['effectiveAt']}" th:text="'Effective: ' + ${vars['effectiveAt']}"></p>
-<p th:if="${vars['billingUrl']}" th:text="'Billing page: ' + ${vars['billingUrl']}"></p>
+<!--/*
+  EMAIL-01: every billing notification (billing.md 16) to a store owner, a platform e-mail (APP_NAME). The wording of each
+  kind (eyebrow, icon, headline, body, the highlighted fact, the extra rows and the button) comes from BillingNotices;
+  a value the outbox row does not carry is left out, never shown as an empty label.
+*/-->
+<html xmlns:th="http://www.thymeleaf.org" lang="en"
+      th:replace="~{email/layout :: page(${subject}, ${preheader}, ${notice.eyebrow()}, ~{::content})}">
+<body>
+<th:block th:fragment="content">
+  <table th:replace="~{email/layout :: icon(${notice.glyph()}, false)}"></table>
+  <table th:replace="~{email/layout :: headline(${notice.headline()}, false)}"></table>
+  <table th:replace="~{email/layout :: lead(${notice.intro()}, false)}"></table>
+
+  <table th:if="${notice.highlightValue() != null}" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+      <td style="padding:0 0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          <tr>
+            <td class="e-panel" bgcolor="#EFEBFD" style="background-color:#EFEBFD;border-radius:12px;padding:24px;">
+              <p th:replace="~{email/layout :: label(${notice.highlightLabel()}, false)}"></p>
+              <p th:replace="~{email/layout :: value(${notice.highlightValue()}, false)}"></p>
+              <th:block th:if="${notice.ctaLabel() != null and ctaUrl != null}"><table th:replace="~{email/layout :: button(${ctaUrl}, ${notice.ctaLabel()})}"></table></th:block>
+              <th:block th:if="${notice.highlightHelper() != null}"><p th:replace="~{email/layout :: helper(${notice.highlightHelper()}, false)}"></p></th:block>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+  <th:block th:if="${notice.highlightValue() == null and notice.ctaLabel() != null and ctaUrl != null}">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:0 0 24px;">
+      <table th:replace="~{email/layout :: button(${ctaUrl}, ${notice.ctaLabel()})}"></table>
+    </td></tr></table>
+  </th:block>
+
+  <th:block th:if="${!notice.rows().isEmpty()}">
+    <th:block th:each="row : ${notice.rows()}"><table th:replace="~{email/layout :: kv(${row.label()}, ${row.value()}, false)}"></table></th:block>
+  </th:block>
+
+  <th:block th:if="${notice.ctaLabel() != null and ctaUrl == null}">
+    <table th:replace="~{email/layout :: note(null, 'To review it, sign in to your store and open Settings, then Billing.')}"></table>
+  </th:block>
+  <th:block th:if="${notice.closing() != null}">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:0;">
+      <table th:replace="~{email/layout :: note(null, ${notice.closing()})}"></table>
+    </td></tr></table>
+  </th:block>
+</th:block>
 </body>
 </html>

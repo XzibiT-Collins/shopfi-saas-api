@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<!--/* EMAIL-01: the order lines and totals shared by the receipt and the two admin order e-mails. */-->
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<body>
+
+<!--/* the items of an order and its totals; totalLabel is "Total paid" or "Order total" */-->
+<th:block th:fragment="summary(order, totalLabel)">
+  <table th:replace="~{email/layout :: section('In this order')}"></table>
+  <table th:each="item : ${order.items}" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+      <td valign="top" style="padding:8px 12px 8px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+        <p style="margin:0;font-size:16px;line-height:24px;font-weight:600;color:#22212A;" th:text="${item.productName}">Item</p>
+        <p style="margin:2px 0 0;font-size:14px;line-height:20px;color:#716E7B;"
+           th:text="'Quantity ' + ${item.quantity} + (${item.unitPrice != null} ? ' · ' + ${item.unitPrice} + ' each' : '')">Quantity 1</p>
+      </td>
+      <td valign="top" align="right" style="padding:8px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;font-weight:600;color:#22212A;white-space:nowrap;text-align:right;"
+          th:text="${item.totalPrice}">GHS 0.00</td>
+    </tr>
+  </table>
+  <table th:replace="~{email/layout :: divider}"></table>
+  <th:block th:if="${order.subtotal != null}"><table th:replace="~{email/layout :: kv('Subtotal', ${order.subtotal}, false)}"></table></th:block>
+  <th:block th:if="${order.discountAmount != null and order.discountAmount.amount != null and order.discountAmount.amount.signum() > 0}">
+    <table th:replace="~{email/layout :: kv('Discount', '- ' + ${order.discountAmount}, false)}"></table>
+  </th:block>
+  <th:block th:if="${order.totalTaxAmount != null and order.totalTaxAmount.amount != null and order.totalTaxAmount.amount.signum() > 0}">
+    <table th:replace="~{email/layout :: kv('Tax', ${order.totalTaxAmount}, false)}"></table>
+  </th:block>
+  <table th:replace="~{email/layout :: kv(${totalLabel}, ${order.totalAmount}, true)}"></table>
+</th:block>
+
+</body>
+</html>

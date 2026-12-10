@@ -27,8 +27,10 @@ public class OtpServiceImpl implements OtpService {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final ApplicationEventPublisher eventPublisher;
-    private static final long LOGIN_OTP_EXPIRATION_MINUTES = 5;
-    private static final long RESET_PASSWORD_TOKEN_EXPIRATION_MINUTES = 15;
+    /** How long a store's e-mailed code (registration and sign-in) is valid; the e-mail states it (EMAIL-01). */
+    public static final long LOGIN_OTP_EXPIRATION_MINUTES = 5;
+    /** How long a password reset link is valid; the e-mail states it (EMAIL-01). */
+    public static final long RESET_PASSWORD_TOKEN_EXPIRATION_MINUTES = 15;
     /** Wrong guesses allowed per issued code; the code is destroyed on the last one (a new code must be requested). */
     static final int MAX_OTP_ATTEMPTS = 5;
     // Every key embeds the tenant scope (see buildKey()): the same email on two tenants has independent OTPs,

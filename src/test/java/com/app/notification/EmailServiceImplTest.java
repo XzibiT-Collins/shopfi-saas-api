@@ -62,12 +62,13 @@ class EmailServiceImplTest {
     void sendOtpEmail_rendersVerifyOtpTemplateAndDelegatesToTransport() {
         when(templateEngine.process(eq("verify-otp"), any(Context.class))).thenReturn("<p>otp</p>");
 
-        emailService.sendOtpEmail("user@example.com", "123456", "acme");
+        emailService.sendOtpEmail("user@example.com", "123456", "acme", OtpPurpose.VERIFY_EMAIL);
 
         ArgumentCaptor<Context> contextCaptor = ArgumentCaptor.forClass(Context.class);
         verify(templateEngine).process(eq("verify-otp"), contextCaptor.capture());
         assertEquals("123456", contextCaptor.getValue().getVariable("otpCode"));
-        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Verify OTP", "<p>otp</p>", List.of(), "Test Store"));
+        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "123456 is your Test Store verification code",
+                "<p>otp</p>", List.of(), "Test Store", "otp"));
     }
 
     @Test
@@ -82,7 +83,8 @@ class EmailServiceImplTest {
         // AUTH-01 AC1: the link targets the tenant's own origin (was the single global FRONTEND_CHANGE_PASSWORD_URL).
         assertEquals("https://acme.example.test/reset-password?resetPasswordToken=reset-token",
                 contextCaptor.getValue().getVariable("resetPasswordLink"));
-        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Password Reset Request", "<p>reset</p>", List.of(), "Test Store"));
+        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Reset your Test Store password", "<p>reset</p>",
+                List.of(), "Test Store", "reset"));
     }
 
     @Test
@@ -128,7 +130,8 @@ class EmailServiceImplTest {
         verify(templateEngine).process(eq("order-status-update"), contextCaptor.capture());
         assertEquals("ORD-123", contextCaptor.getValue().getVariable("orderNumber"));
         assertEquals(OrderProcessingStatus.OUT_FOR_DELIVERY, contextCaptor.getValue().getVariable("orderStatus"));
-        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Order Status Update", "<p>status</p>", List.of(), "Test Store"));
+        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Your order ORD-123 is out for delivery", "<p>status</p>",
+                List.of(), "Test Store", "status"));
     }
 
     @Test
@@ -182,7 +185,8 @@ class EmailServiceImplTest {
         assertEquals("0240000000", contextCaptor.getValue().getVariable("phone"));
         assertEquals("123 Main St", contextCaptor.getValue().getVariable("address"));
         assertEquals("Accra", contextCaptor.getValue().getVariable("city"));
-        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Your Order Receipt - ORD-123", "<p>receipt</p>", List.of(), "Test Store"));
+        verify(mailTransport).send(new MailMessage("admin@example.com", "user@example.com", "Your Order Receipt - ORD-123", "<p>receipt</p>",
+                List.of(), "Test Store", "receipt"));
     }
 
     @Test
@@ -205,7 +209,7 @@ class EmailServiceImplTest {
                 "admin@example.com",
                 "admin@example.com",
                 "Payment successful for order #ORD-123: Awaiting Processing and Delivery",
-                "<p>admin</p>"
+                "<p>admin</p>", List.of(), null, "admin"
         ));
     }
 
@@ -224,7 +228,7 @@ class EmailServiceImplTest {
                 "admin@example.com",
                 "admin@example.com",
                 "New Order Received - ORD-123: Awaiting payment from customer",
-                "<p>created</p>"
+                "<p>created</p>", List.of(), null, "created"
         ));
     }
 }

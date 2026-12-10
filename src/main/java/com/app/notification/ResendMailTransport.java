@@ -48,6 +48,7 @@ public class ResendMailTransport implements MailTransport {
                 List.of(message.to()),
                 message.subject(),
                 message.html(),
+                message.text(),
                 message.attachments().stream()
                         .map(a -> new ResendAttachment(a.filename(), java.util.Base64.getEncoder().encodeToString(a.content())))
                         .toList()
@@ -92,6 +93,9 @@ public class ResendMailTransport implements MailTransport {
             List<String> to,
             String subject,
             String html,
+            /** EMAIL-01: the plain-text alternative (Resend's {@code text} field), left out when there is none. */
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            String text,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
             List<ResendAttachment> attachments
     ) {

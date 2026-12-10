@@ -46,7 +46,7 @@ class DocumentMailIntegrationTest extends AbstractDocumentIntegrationTest {
 
     private BillingOutboxDrainer drainer() {
         MailTransport t = sent::add;
-        return new BillingOutboxDrainer(jdbc, new BillingMailService(t, templates, "billing@platform.test"), settings, attachments);
+        return new BillingOutboxDrainer(jdbc, new BillingMailService(t, templates, "billing@platform.test", new com.app.config.brand.BrandProperties("Platformname Test")), settings, attachments);
     }
 
     @Test
