@@ -4,11 +4,18 @@
 # on the internal network.
 name: ${STACK_NAME:-app}
 
+# container logs: at most 5 x 20 MB per service
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "5"
+
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
-    env_file: backend.env
+    logging: *logging
     environment:
       POSTGRES_DB: ${DB_NAME}
       POSTGRES_USER: ${DB_USER}
@@ -24,6 +31,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *logging
     command: redis-server --appendonly yes
     volumes:
       - redis_data:/data
@@ -37,6 +45,7 @@ services:
     build: ${BACKEND_DIR:-..}
     image: ${STACK_NAME:-app}-backend:latest
     restart: unless-stopped
+    logging: *logging
     env_file: backend.env
     environment:
       # point the API at the containers, whatever backend.env says for localhost
@@ -61,6 +70,8 @@ services:
         NEXT_PUBLIC_SUPPORT_EMAIL: ${NEXT_PUBLIC_SUPPORT_EMAIL:-}
     image: ${STACK_NAME:-app}-frontend:latest
     restart: unless-stopped
+    init: true
+    logging: *logging
     env_file: frontend.env
     environment:
       API_BASE_URL: http://backend:8080

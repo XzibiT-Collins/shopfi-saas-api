@@ -24,7 +24,7 @@ check: ## check Docker, the env files and required values
 	@command -v docker >/dev/null || { echo "Docker is not installed: https://docs.docker.com/engine/install/"; exit 1; }
 	@docker compose version >/dev/null 2>&1 || { echo "Docker Compose v2 plugin is missing"; exit 1; }
 	@for f in deploy.env backend.env frontend.env; do [ -f $$f ] || { echo "missing deploy/$$f: run make init"; exit 1; }; done
-	@missing=""; for k in DB_NAME DB_USER DB_PASSWORD JWT_SECRET APP_NAME TENANT_BASE_DOMAIN BILLING_ENCRYPTION_KEY BILLING_CARD_FINGERPRINT_KEY BILLING_CALLBACK_BASE_URL PLATFORM_ENCRYPTION_KEY; do \
+	@missing=""; for k in DB_NAME DB_USER DB_PASSWORD JWT_SECRET JWT_ACCESS_EXPIRATION JWT_REFRESH_EXPIRATION APP_NAME TENANT_BASE_DOMAIN TENANT_PLATFORM_DOMAINS PLATFORM_API_BASE_URL PLATFORM_ENCRYPTION_KEY PLATFORM_CORS_ALLOWED_ORIGINS PLATFORM_ADMIN_EMAIL PLATFORM_ADMIN_PASSWORD BILLING_ENCRYPTION_KEY BILLING_CARD_FINGERPRINT_KEY BILLING_CALLBACK_BASE_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OAUTH2_CALLBACK_BASE_URL OAUTH2_REDIRECT_URIS FRONTEND_CHANGE_PASSWORD_URL CLOUDINARY_CLOUD_NAME CLOUDINARY_API_KEY CLOUDINARY_API_SECRET ADMIN_EMAIL ADMIN_PASSWORD PROMETHEUS_SCRAPE_TOKEN; do \
 	  grep -Eq "^$$k=.+" backend.env || missing="$$missing $$k"; done; \
 	for k in APP_NAME NEXT_PUBLIC_TENANT_BASE_DOMAIN NEXT_PUBLIC_API_BASE_URL; do \
 	  grep -Eq "^$$k=.+" frontend.env || missing="$$missing frontend:$$k"; done; \
@@ -44,7 +44,7 @@ up: check ## build if needed and start everything (database, Redis, API, web); w
 down: ## stop everything (data is kept)
 	$(COMPOSE) down
 
-restart: ## restart the API and web (S=backend to restart one service)
+restart: ## restart every service (S=backend to restart one)
 	$(COMPOSE) restart $(S)
 
 status: ## what is running, and the last backups
@@ -60,6 +60,7 @@ update: ## pull the latest main of both repos, back up, rebuild and restart
 	git -C "$$(grep -E '^FRONTEND_DIR=' deploy.env | cut -d= -f2- | grep . || echo ../../frontend)" pull --ff-only
 	$(MAKE) backup
 	$(MAKE) up
+	docker image prune -f
 
 backup: ## back up the database now (local copy + encrypted Google Drive upload)
 	@./scripts/backup.sh

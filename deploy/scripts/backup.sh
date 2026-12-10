@@ -7,7 +7,12 @@ cd "$(dirname "$0")/.."
 . ./scripts/lib.sh
 
 load_env
-mkdir -p "$BACKUP_DIR"
+mkdir -p -m 700 "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+lock
+file=""
+# any failure (set -e included) leaves an ERROR line in backup.log and no half-written dump
+trap 'rc=$?; [ -n "$file" ] && rm -f "$file.part"; [ $rc -eq 0 ] || log "ERROR: backup failed (exit $rc)"' EXIT
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 file="$BACKUP_DIR/${DB_NAME}-${stamp}.dump"
 
@@ -23,7 +28,8 @@ log "backup: wrote $file ($(du -h "$file" | cut -f1))"
 if [ -f rclone/rclone.conf ]; then
   log "backup: uploading to ${BACKUP_REMOTE_NAME}: (encrypted, Google Drive folder ${BACKUP_FOLDER})"
   rclone copy "/data/$(basename "$file")" "${BACKUP_REMOTE_NAME}:" --retries 5
-  rclone delete "${BACKUP_REMOTE_NAME}:" --min-age "${KEEP_REMOTE_DAYS}d"
+  # straight delete, not the Drive trash (trashed files still count against the quota)
+  rclone delete "${BACKUP_REMOTE_NAME}:" --min-age "${KEEP_REMOTE_DAYS}d" --drive-use-trash=false
   log "backup: uploaded; Drive copies older than ${KEEP_REMOTE_DAYS} days removed"
 else
   log "backup: WARNING Google Drive is not set up (make gdrive-setup); the backup is local only"
