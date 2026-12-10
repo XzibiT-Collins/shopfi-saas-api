@@ -2,7 +2,7 @@
 umask 077   # dumps, logs and downloads are readable by this user only
 ENV_FILES="--env-file deploy.env --env-file backend.env --env-file frontend.env"
 
-log() { mkdir -p -m 700 "${BACKUP_DIR:-backups}"; printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "${BACKUP_DIR:-backups}/backup.log" >&2; }
+log() { mkdir -p -m 700 "${BACKUP_DIR:-backups}"; printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "${BACKUP_DIR:-backups}/backup.log" >&2 || true; }
 die() { log "ERROR: $*"; exit 1; }
 
 # Values the scripts need, read from the env files without executing them.
@@ -37,5 +37,5 @@ rclone() {
 # One backup or restore at a time (the nightly timer and a manual run must not overlap).
 lock() {
   exec 9>"$BACKUP_DIR/.lock"
-  flock -n 9 || die "another backup or restore is running"
+  flock -w "${LOCK_WAIT:-0}" 9 || die "another backup or restore is running"
 }

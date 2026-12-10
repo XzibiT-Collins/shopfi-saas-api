@@ -41,5 +41,7 @@ for b in b1 b2 b3 b4; do
     -Dspring.datasource.hikari.minimum-idle=0 -Dspring.datasource.hikari.idle-timeout=10000 \
     -Dsurefire.forkedProcessExitTimeoutInSeconds=60 -Dsurefire.timeout=1200 "$@" || { echo "BATCH $b FAILED" >&2; rc=1; }
   sh scripts/check-no-skipped.sh target/surefire-reports || { echo "BATCH $b INVALID (skipped or no report)" >&2; rc=1; }
+  # keep every batch's reports (the next batch starts from an empty folder), e.g. for CI artifacts
+  mkdir -p "target/batch-reports/$b" && cp -r target/surefire-reports/. "target/batch-reports/$b/" 2>/dev/null || true
 done
 exit $rc
