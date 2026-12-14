@@ -23,7 +23,15 @@ load_env() {
   [ -n "$DB_NAME" ] && [ -n "$DB_USER" ] || { echo "DB_NAME and DB_USER must be set in deploy/backend.env" >&2; exit 1; }
 }
 
-compose() { docker compose $ENV_FILES -f docker-compose.yml "$@"; }
+# CICD-01: the image each app runs is <stack>-<app>:<tag>; the tag is the commit recorded in .state/<app> by deploy.sh
+# ("latest", built from the checkout, until the first deploy). Values already in the environment win (deploy.sh sets
+# them to build or start a given commit).
+live_tag() { t=$(sed -n 1p ".state/$1" 2>/dev/null || true); printf '%s' "${t:-latest}"; }
+
+compose() {
+  BACKEND_TAG=${BACKEND_TAG:-$(live_tag backend)} FRONTEND_TAG=${FRONTEND_TAG:-$(live_tag frontend)} \
+    docker compose $ENV_FILES -f docker-compose.yml "$@"
+}
 
 # rclone in a container: its config (Google Drive token + the encrypted "backup" remote) lives in deploy/rclone/,
 # the local backup folder is mounted at /data.

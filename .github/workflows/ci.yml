@@ -1,16 +1,16 @@
 name: CI
-# CICD-01: every pull request and every push to main runs the full test suite against real PostgreSQL and Redis and
-# builds the production image. A push to main that passes is then deployed to the production server (job deploy),
-# exactly that commit, with an automatic rollback if the new version does not come up healthy.
+# CICD-01: every pull request and every push to main or production runs the full test suite against real PostgreSQL
+# and Redis and builds the production image. A push to production that passes is then deployed by the runner on the
+# production server (job deploy): exactly that commit, as an image tagged with it, rolled back if it is not healthy.
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, production]
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/production' }}
 
 jobs:
   test:
@@ -69,30 +69,19 @@ jobs:
         run: for f in deploy/scripts/*.sh; do sh -n "$f"; done
 
   deploy:
-    # Only main, only after the tests pass, only when the repository variable DEPLOY_ENABLED is "true".
-    # The "production" environment holds the secrets; add required reviewers to it in the repo settings to make every
-    # deploy wait for a click.
+    # Runs on this project's own server (a self-hosted runner with the label prod-deploy, set up with
+    # make runner-install), only for pushes to the production branch, only after the tests pass, and only when the
+    # repository variable DEPLOY_ENABLED is "true". It checks nothing out and holds no secrets: the runner's user may
+    # run only prod-deploy, which deploys a commit that is on the production branch (deploy/scripts/ci-deploy.sh).
+    # Never let a pull_request job run on this label: the repository is public.
     needs: test
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/production' && vars.DEPLOY_ENABLED == 'true' }}
+    runs-on: [self-hosted, linux, prod-deploy]
+    timeout-minutes: 45
     environment: production
     concurrency:
       group: deploy-production
       cancel-in-progress: false
     steps:
-      - name: Deploy this commit to the server
-        env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
-          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
-        run: |
-          set -eu
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          # The server's authorized_keys line forces deploy/scripts/ci-deploy.sh: this key can only deploy.
-          ssh -i ~/.ssh/deploy_key -p "$PORT" -o StrictHostKeyChecking=yes -o BatchMode=yes \
-            "$USER@$HOST" "backend ${{ github.sha }}"
+      - name: Build the image for this commit and deploy it
+        run: /usr/local/bin/prod-deploy backend "$GITHUB_SHA"

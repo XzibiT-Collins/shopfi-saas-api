@@ -8,9 +8,17 @@ UNIT := $(shell grep -E '^STACK_NAME=' deploy.env 2>/dev/null | cut -d= -f2- || 
 UNIT := $(if $(UNIT),$(UNIT),app)-backup
 SCHEDULE := $(shell grep -E '^BACKUP_SCHEDULE=' deploy.env 2>/dev/null | cut -d= -f2- | tr -d '"')
 SCHEDULE := $(if $(SCHEDULE),$(SCHEDULE),*-*-* 02:30:00)
+BRANCH := $(shell grep -E '^DEPLOY_BRANCH=' deploy.env 2>/dev/null | cut -d= -f2- || true)
+BRANCH := $(if $(BRANCH),$(BRANCH),production)
+# CICD-01: the image each app runs is tagged with the deployed commit (.state/<app>, written by deploy.sh);
+# "latest", built from the checkout, until the first deploy. Exported so every docker compose call below uses it.
+BACKEND_TAG := $(or $(shell sed -n 1p .state/backend 2>/dev/null),latest)
+FRONTEND_TAG := $(or $(shell sed -n 1p .state/frontend 2>/dev/null),latest)
+export BACKEND_TAG FRONTEND_TAG
 
 .PHONY: help init check up down restart status logs update deploy build backup backups restore gdrive-setup install \
-        uninstall backup-status psql
+        uninstall backup-status psql \
+        rollback runner-install runner-remove runner-status
 
 help: ## list the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -32,11 +40,12 @@ check: ## check Docker, the env files and required values
 	@[ -d "$$(grep -E '^FRONTEND_DIR=' deploy.env | cut -d= -f2- || true)" ] || [ -d ../../frontend ] || { echo "frontend repo not found (set FRONTEND_DIR in deploy.env)"; exit 1; }
 	@$(COMPOSE) config -q && echo "ok: configuration is valid"
 
-build: check ## build the API and web images
-	$(COMPOSE) build
+build: check ## build the API and web images from the checkouts (only apps not yet deployed by commit)
+	@s=""; [ "$(BACKEND_TAG)" = latest ] && s="$$s backend"; [ "$(FRONTEND_TAG)" = latest ] && s="$$s frontend"; \
+	if [ -n "$$s" ]; then $(COMPOSE) build $$s; else echo "both apps run deployed images (make deploy/rollback change them)"; fi
 
-up: check ## build if needed and start everything (database, Redis, API, web); waits until the API answers
-	$(COMPOSE) up -d --build
+up: check ## start everything (database, Redis, API, web) on the deployed images, building any missing; waits for the API
+	$(COMPOSE) up -d
 	@printf "waiting for the API"; port=$$(grep -E '^API_PORT=' deploy.env | cut -d= -f2-); port=$${port:-8080}; \
 	for i in $$(seq 1 60); do curl -fs http://127.0.0.1:$$port/actuator/health >/dev/null 2>&1 && { echo " up"; exit 0; }; printf "."; sleep 5; done; \
 	echo " the API did not answer in 5 minutes: make logs S=backend"; exit 1
@@ -55,16 +64,31 @@ status: ## what is running, and the last backups
 logs: ## follow the logs (S=backend, S=frontend, S=postgres ...)
 	$(COMPOSE) logs -f --tail=200 $(S)
 
-update: ## deploy the latest main of both repos (backup first; each app rolls back if it does not come up)
-	@git -C .. fetch -q origin main
-	@./scripts/deploy.sh backend "$$(git -C .. rev-parse origin/main)"
+update: ## deploy the latest production branch of both repos by hand (what CI does on every push to it)
+	@git -C .. fetch -q origin $(BRANCH)
+	@./scripts/deploy.sh backend "$$(git -C .. rev-parse origin/$(BRANCH))"
 	@F=$$(grep -E '^FRONTEND_DIR=' deploy.env | cut -d= -f2- | grep . || echo ../../frontend); \
-	git -C "$$F" fetch -q origin main && ./scripts/deploy.sh frontend "$$(git -C "$$F" rev-parse origin/main)"
+	git -C "$$F" fetch -q origin $(BRANCH) && ./scripts/deploy.sh frontend "$$(git -C "$$F" rev-parse origin/$(BRANCH))"
 	docker image prune -f
 
-deploy: ## deploy one app at one commit of main: make deploy APP=backend SHA=<commit> (what CI runs)
+deploy: ## deploy one app at one commit of the production branch: make deploy APP=backend SHA=<commit> (what CI runs)
 	@[ -n "$(APP)" ] && [ -n "$(SHA)" ] || { echo "usage: make deploy APP=backend|frontend SHA=<full commit id>"; exit 1; }
 	@./scripts/deploy.sh "$(APP)" "$(SHA)"
+
+rollback: ## go back one release of an app, from the image on the server (no rebuild): make rollback APP=backend
+	@[ -n "$(APP)" ] || { echo "usage: make rollback APP=backend|frontend"; exit 1; }
+	@./scripts/rollback.sh "$(APP)"
+
+runner-install: ## one-time per repo (sudo): CI runner for automatic deploys: REPO=owner/name TOKEN=<token>
+	@[ -n "$(REPO)" ] && [ -n "$(TOKEN)" ] || { echo "usage: make runner-install REPO=owner/name TOKEN=<registration token>"; exit 1; }
+	@./scripts/runner.sh install "$(REPO)" "$(TOKEN)"
+
+runner-remove: ## (sudo) remove a repo's runner: REPO=owner/name TOKEN=<removal token>
+	@[ -n "$(REPO)" ] && [ -n "$(TOKEN)" ] || { echo "usage: make runner-remove REPO=owner/name TOKEN=<removal token>"; exit 1; }
+	@./scripts/runner.sh remove "$(REPO)" "$(TOKEN)"
+
+runner-status: ## the CI runners, the deploy rule and the commit each app runs
+	@./scripts/runner.sh status
 
 backup: ## back up the database now (local copy + encrypted Google Drive upload)
 	@./scripts/backup.sh

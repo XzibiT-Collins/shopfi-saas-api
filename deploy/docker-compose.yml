@@ -2,6 +2,8 @@
 # Every service restarts on failure and comes back after a reboot (restart: unless-stopped + Docker enabled at boot).
 # Only the frontend (3000) and API (8080) are published, on 127.0.0.1, for the host's nginx; Postgres and Redis stay
 # on the internal network.
+# CICD-01: the API and web images are tagged with the deployed commit (BACKEND_TAG / FRONTEND_TAG, set by the scripts
+# and the Makefile from .state/); "latest" until the first deploy.
 name: ${STACK_NAME:-app}
 
 # container logs: at most 5 x 20 MB per service
@@ -43,7 +45,7 @@ services:
 
   backend:
     build: ${BACKEND_DIR:-..}
-    image: ${STACK_NAME:-app}-backend:latest
+    image: ${STACK_NAME:-app}-backend:${BACKEND_TAG:-latest}
     restart: unless-stopped
     logging: *logging
     env_file: backend.env
@@ -68,7 +70,7 @@ services:
         NEXT_PUBLIC_TENANT_ORIGIN_SCHEME: ${NEXT_PUBLIC_TENANT_ORIGIN_SCHEME:-https}
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL}
         NEXT_PUBLIC_SUPPORT_EMAIL: ${NEXT_PUBLIC_SUPPORT_EMAIL:-}
-    image: ${STACK_NAME:-app}-frontend:latest
+    image: ${STACK_NAME:-app}-frontend:${FRONTEND_TAG:-latest}
     restart: unless-stopped
     init: true
     logging: *logging

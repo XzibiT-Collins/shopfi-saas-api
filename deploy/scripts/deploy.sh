@@ -1,67 +1,76 @@
 #!/bin/sh
-# CICD-01: deploy one app at an exact commit of main, with automatic rollback.
-# usage: scripts/deploy.sh backend|frontend <40-char commit sha>      (CI calls it through ci-deploy.sh; `make deploy` too)
-#  1. the commit must be on origin/main (nothing else can be deployed);
-#  2. backend: back up the database first;
-#  3. check out the commit, rebuild and restart only that service;
-#  4. wait until it is healthy; if it is not, go back to the previous commit, rebuild, and exit non-zero.
-set -eu
-cd "$(dirname "$0")/.."
-. ./scripts/lib.sh
-load_env
-app=${1:-}; sha=${2:-}
-case "$app" in
-  backend) repo=..; svc=backend ;;
-  frontend) repo=$(env_get deploy.env FRONTEND_DIR ../../frontend); svc=frontend ;;
-  *) die "deploy: unknown app '$app' (backend or frontend)" ;;
-esac
-[ "$(printf '%s' "$sha" | wc -l)" -eq 0 ] && printf '%s' "$sha" | grep -Eqx '[0-9a-f]{40}' || die "deploy: '$sha' is not a full commit id"
+# CICD-01: deploy one app at an exact commit of the production branch, from a commit-tagged image, with rollback.
+# usage: scripts/deploy.sh backend|frontend <40-char commit sha>     (the CI runner calls it through ci-deploy.sh)
+#  1. the commit must be on origin/<DEPLOY_BRANCH> (default production); nothing else can be deployed;
+#  2. build the image <stack>-<app>:<sha> from a clean export of that commit (skipped if the image already exists).
+#     A failed build changes nothing: the running app is not touched until there is an image to start;
+#  3. backend: back up the database;
+#  4. start the new image and wait until it is healthy. If it is not, start the previous image again (no rebuild)
+#     and exit non-zero;
+#  5. record the release, keep the newest KEEP_RELEASES images, move the server checkout to the commit.
+# The whole script is one function: the shell reads it completely before running, so step 5 moving the checkout
+# (which contains this file) cannot change it half-way.
+main() {
+  set -eu
+  cd "$(dirname "$0")/.."
+  . ./scripts/lib.sh
+  . ./scripts/release.sh
+  load_env
+  release_init "${1:-}"
+  sha=${2:-}
+  case "$sha" in *[!0-9a-f]*|'') die "deploy: '$sha' is not a full commit id" ;; esac
+  [ "${#sha}" -eq 40 ] || die "deploy: '$sha' is not a full commit id"
 
-mkdir -p -m 700 "$BACKUP_DIR"
-exec 8>"$BACKUP_DIR/.deploy.lock"
-flock -w 1800 8 || die "deploy: another deploy is still running"
+  mkdir -p -m 700 "$BACKUP_DIR"
+  exec 8>"$BACKUP_DIR/.deploy.lock"
+  flock -w 1800 8 || die "deploy: another deploy is still running"
 
-git -C "$repo" fetch -q origin main
-git -C "$repo" merge-base --is-ancestor "$sha" origin/main || die "deploy: $sha is not on origin/main; refusing"
-prev=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" fetch -q origin "$BRANCH"
+  git -C "$repo" merge-base --is-ancestor "$sha" "origin/$BRANCH" \
+    || die "deploy: $sha is not on origin/$BRANCH; refusing"
+  live=$(live_tag "$app")
 
-healthy() {
-  if [ "$svc" = backend ]; then url="http://127.0.0.1:$(env_get deploy.env API_PORT 8080)/actuator/health"
-  else url="http://127.0.0.1:$(env_get deploy.env WEB_PORT 3000)/healthz"; fi
-  i=0
-  while [ $i -lt 60 ]; do
-    if curl -fs -o /dev/null "$url"; then return 0; fi
-    i=$((i + 1)); sleep 5
-  done
+  if [ "$live" = "$sha" ]; then
+    # the same commit again (a re-run): fine if it is up, otherwise start its image again
+    if healthy; then log "deploy: $app already at $sha and healthy"; return 0; fi
+    log "deploy: $app is at $sha but not healthy; starting it again"
+    if has_image "$sha" && start_tag "$sha" && healthy; then log "deploy: $app $sha is live"; return 0; fi
+    die "deploy: $app $sha is still not healthy: check make logs S=$svc"
+  fi
+
+  if has_image "$sha"; then
+    log "deploy: image $img:$sha already built; using it"
+  else
+    src=$(mktemp -d)
+    trap 'rm -rf "$src"' EXIT
+    log "deploy: building $img:$sha"
+    git -C "$repo" archive --format=tar "$sha" | tar -x -C "$src"
+    ( export "$TAGVAR=$sha" "$DIRVAR=$src"; compose build "$svc" ) \
+      || die "deploy: build of $app $sha failed; nothing changed, $live is still running"
+    rm -rf "$src"
+  fi
+
+  if [ "$svc" = backend ]; then
+    log "deploy: backing up the database before the new API starts"
+    LOCK_WAIT=1800 ./scripts/backup.sh || die "deploy: backup failed; nothing deployed"
+  fi
+
+  log "deploy: $app $live -> $sha"
+  if start_tag "$sha" && healthy; then
+    record "$sha"
+    log "deploy: $app $sha is live"
+    prune_images
+    follow_checkout "$sha"
+    return 0
+  fi
+
+  log "ERROR: deploy: $app $sha is not healthy; going back to $live"
+  compose logs --tail=80 "$svc" >&2 || true
+  if has_image "$live" && start_tag "$live" && healthy; then
+    log "deploy: rolled back; $app is live again at $live"
+  else
+    log "ERROR: deploy: $app $live does not come up either: check make logs S=$svc now"
+  fi
   return 1
 }
-
-if [ "$prev" = "$sha" ]; then
-  # same commit again (a re-run): fine only if it is actually up; otherwise rebuild it in place
-  if healthy; then log "deploy: $app already at $sha and healthy"; exit 0; fi
-  log "deploy: $app is at $sha but not healthy; rebuilding it"
-  if compose up -d --build --no-deps "$svc" && healthy; then log "deploy: $app $sha is live"; exit 0; fi
-  die "deploy: $app $sha is still not healthy: check make logs S=$svc"
-fi
-
-if [ "$svc" = backend ]; then
-  log "deploy: backing up the database before the new API starts"
-  LOCK_WAIT=1800 ./scripts/backup.sh || die "deploy: backup failed; nothing deployed"
-fi
-
-log "deploy: $app $prev -> $sha"
-git -C "$repo" checkout -q --detach "$sha"
-if compose up -d --build --no-deps "$svc" && healthy; then
-  log "deploy: $app $sha is live"
-  exit 0
-fi
-
-log "ERROR: deploy: $app $sha is not healthy; rolling back to $prev"
-compose logs --tail=80 "$svc" >&2 || true
-git -C "$repo" checkout -q --detach "$prev"
-if compose up -d --build --no-deps "$svc" && healthy; then
-  log "deploy: rolled back; $app is live again at $prev"
-else
-  log "ERROR: deploy: rollback of $app to $prev is not healthy either: check make logs S=$svc now"
-fi
-exit 1
+main "$@"; exit $?
