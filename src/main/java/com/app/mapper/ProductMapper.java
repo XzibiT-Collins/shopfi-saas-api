@@ -124,6 +124,9 @@ public class ProductMapper {
                 .isBaseUnit(isBaseUnit(product))
                 .conversionFactor(conversionFactor(product))
                 .uomCode(uomCode(product))
+                .seoTitle(product.getSeoTitle())
+                .seoDescription(product.getSeoDescription())
+                .imageAlt(product.getImageAlt())
                 .build();
     }
 }

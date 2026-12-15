@@ -145,6 +145,9 @@ public class ProductServiceImpl implements ProductService {
         newProduct.setShortDescription(request.shortDescription());
         newProduct.setSlug(SlugGenerator.generateSlug(name));
         newProduct.setImageUrl(uploadedImageUrl);
+        newProduct.setImageAlt(com.app.seo.SeoText.clean(request.imageAlt()));
+        newProduct.setSeoTitle(com.app.seo.SeoText.clean(request.seoTitle()));
+        newProduct.setSeoDescription(com.app.seo.SeoText.clean(request.seoDescription()));
         newProduct.setPrice(new Money(request.sellingPrice(), request.currency()));
         newProduct.setStockQuantity(0);
         newProduct.setLowStockThreshold(request.lowStockThreshold() != null ? request.lowStockThreshold() : 5);
@@ -585,6 +588,7 @@ public class ProductServiceImpl implements ProductService {
         boolean changed = false;
         changed |= updateNameAndSlug(productToUpdate, request);
         changed |= updateDescriptions(productToUpdate, request);
+        changed |= updateSeoFields(productToUpdate, request);
         changed |= updateFamilyAndUom(productToUpdate, request);
         
         if (productToUpdate.getFamily() != null && productToUpdate.getUnitOfMeasure() != null) {
@@ -679,6 +683,22 @@ public class ProductServiceImpl implements ProductService {
         boolean changed = false;
         changed |= updateIfChanged(product::getDescription, product::setDescription, request.productDescription());
         changed |= updateIfChanged(product::getShortDescription, product::setShortDescription, request.shortDescription());
+        return changed;
+    }
+
+    /** SEO-01: an absent field keeps the stored value; a present one is cleaned (blank clears it). */
+    private boolean updateSeoFields(Product product, ProductRequest request) {
+        boolean changed = false;
+        if (request.seoTitle() != null) {
+            changed |= updateIfChanged(product::getSeoTitle, product::setSeoTitle, com.app.seo.SeoText.clean(request.seoTitle()));
+        }
+        if (request.seoDescription() != null) {
+            changed |= updateIfChanged(product::getSeoDescription, product::setSeoDescription,
+                    com.app.seo.SeoText.clean(request.seoDescription()));
+        }
+        if (request.imageAlt() != null) {
+            changed |= updateIfChanged(product::getImageAlt, product::setImageAlt, com.app.seo.SeoText.clean(request.imageAlt()));
+        }
         return changed;
     }
 

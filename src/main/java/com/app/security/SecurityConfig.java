@@ -105,6 +105,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/theme").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/api/v1/theme").permitAll()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/theme").hasRole("ADMIN")
+                        // SEO-01: the storefront's public SEO reads (store facts and sitemap rows), exact paths, GET and HEAD only
+                        .requestMatchers(HttpMethod.GET, "/api/v1/storefront/seo", "/api/v1/storefront/sitemap/products",
+                                "/api/v1/storefront/sitemap/categories").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/api/v1/storefront/seo", "/api/v1/storefront/sitemap/products",
+                                "/api/v1/storefront/sitemap/categories").permitAll()
                         // Catalog: storefront reads are public; every other category/product route is ADMIN
                         // (FRONT_DESK may also search the admin product list; listing and detail need PRODUCT_VIEW_ADMIN_CATALOG, PERM-BE).
                         .requestMatchers(HttpMethod.GET, "/api/v1/category/all").permitAll()

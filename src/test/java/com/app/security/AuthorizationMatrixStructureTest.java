@@ -108,6 +108,7 @@ class AuthorizationMatrixStructureTest {
         expect(ADMIN, "ShopWideDiscountController", "setShopWideDiscount", "listNotEnded", "getCurrent", "deactivate");
         expect(ADMIN, "StorageLocationController", "create", "update", "updateDefaults");
         expect(ADMIN, "StoreThemeController", "put");
+        expect(ADMIN, "StoreSeoSettingsController", "get", "put"); // SEO-01
         expect(ADMIN, "TaxController", "addTax", "updateTax", "getTaxById", "deleteTax");
 
         // --- CUSTOMER only
@@ -164,6 +165,7 @@ class AuthorizationMatrixStructureTest {
         expect(PUBLIC, "ProductController", "getFeaturedProducts", "getProductListings", "searchProducts", "getProductDetailsPage",
                 "getProductsByIds", "recordView"); // CAT-07 by-ids read; VIEW-01 view beacon (public mutation, a counter)
         expect(PUBLIC, "StoreThemeController", "getTheme");
+        expect(PUBLIC, "StorefrontSeoController", "seo", "products", "categories"); // SEO-01: storefront SEO reads (GET/HEAD)
 
         // --- any signed-in tenant user, no role. /tax and /tax/all: decided to stay open to signed-in users (SEC-03b F8):
         // the storefront does not call them, the rates are not secret (every checkout total shows them) and removing
@@ -193,6 +195,7 @@ class AuthorizationMatrixStructureTest {
             "CategoryController#getCategories", "ProductController#getFeaturedProducts",
             "ProductController#getProductListings", "ProductController#searchProducts",
             "ProductController#getProductDetailsPage", "ProductController#getProductsByIds", "StoreThemeController#getTheme",
+            "StorefrontSeoController#seo", "StorefrontSeoController#products", "StorefrontSeoController#categories",
             "TenantOnboardingController#status", "TenantOnboardingController#plans", "DevBillingController#clock",
             "OnboardingCardController#callbackVerify");
 

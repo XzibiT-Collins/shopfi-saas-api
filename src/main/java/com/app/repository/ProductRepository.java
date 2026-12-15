@@ -141,4 +141,14 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
     List<Product> findTop8ByIsActiveTrueAndIsEnlistedTrueAndIsFeaturedTrueAndStockQuantityGreaterThan(int stockQuantity);
 
     Page<Product> findAllByIsActiveTrue(Specification<Product> spec, Pageable pageable);
+
+    /** SEO-01: the sitemap rows of ACTIVE and LISTED products only, in a stable order (id) so pages never overlap. */
+    @org.springframework.data.jpa.repository.Query(
+            value = "select new com.app.seo.SitemapEntry(p.slug, coalesce(p.updatedAt, p.createdAt)) from Product p "
+                    + "where p.isActive = true and p.isEnlisted = true order by p.id",
+            countQuery = "select count(p) from Product p where p.isActive = true and p.isEnlisted = true")
+    Page<com.app.seo.SitemapEntry> findSitemapEntries(Pageable pageable);
+
+    /** SEO-01: how many products the storefront shows (the public listing's totalElements). */
+    long countByIsActiveTrueAndIsEnlistedTrue();
 }

@@ -91,6 +91,17 @@ public class Product {
 
     private String imageUrl;
 
+    /** SEO-01 (tenant V52): alt text of {@link #imageUrl}; null = the storefront uses the product name. Plain text. */
+    @Column(name = "image_alt", length = 150)
+    private String imageAlt;
+
+    /** SEO-01: optional search-engine title / meta description of the product page (plain text, see SeoText). */
+    @Column(name = "seo_title", length = 70)
+    private String seoTitle;
+
+    @Column(name = "seo_description", length = 160)
+    private String seoDescription;
+
     private Boolean isActive = true;
 
     private Boolean isEnlisted = false;

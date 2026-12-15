@@ -22,7 +22,16 @@ public record ProductDetailsPageResponse(
         boolean isOutOfStock,
 //        boolean isActive,
         boolean isFeatured,
-        String slug
+        String slug,
+        // SEO-01: what the storefront's structured data and meta tags need. Never a stock count, and never the SKU
+        // (a hidden value since SEC-03b: the public search and sort refuse to touch it).
+        String brand,
+        String categorySlug,
+        BigDecimal priceAmount,  // effective (discounted) price as a number, same value as sellingPrice
+        String currency,
+        String seoTitle,
+        String seoDescription,
+        String imageAlt
 ) implements Serializable {
     private static final long serialVersionUID = 1L;
 }
