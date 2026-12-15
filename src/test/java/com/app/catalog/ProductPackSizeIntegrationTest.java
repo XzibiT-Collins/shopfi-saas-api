@@ -31,7 +31,9 @@ class ProductPackSizeIntegrationTest extends AbstractCheckoutIntegrationTest {
             "categoryName", "price", "originalPrice", "onSale", "discountPercentage", "discountEndsAt", "isOutOfStock", "slug");
     static final List<String> PUBLIC_PAGE_KEYS = List.of("productId", "productName", "productShortDescription", "productDescription",
             "productImageUrl", "category", "sellingPrice", "originalPrice", "onSale", "discountPercentage", "discountEndsAt",
-            "isOutOfStock", "isFeatured", "slug");
+            "isOutOfStock", "isFeatured", "slug",
+            // SEO-01 structured-data and meta fields (docs/api/storefront-seo.md): no stock count, no SKU
+            "brand", "categorySlug", "priceAmount", "currency", "seoTitle", "seoDescription", "imageAlt");
 
     long familyId, baseId, boxId, looseId, bravoFamilyId, bravoBoxId;
     String baseSlug, boxSlug, looseSlug;

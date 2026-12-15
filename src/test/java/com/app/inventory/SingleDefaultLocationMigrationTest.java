@@ -115,10 +115,9 @@ class SingleDefaultLocationMigrationTest {
     @Test
     void aNewSchema_endsWithOnlyTheShopFloor_holdingAllThreeDefaultRoles() throws Exception {
         String s = newSchema();
-        migrateAll(s); // provisioning: V1..V51 in one run
+        migrateAll(s); // provisioning: every tenant migration (V51 included) in one run
         assertThat(locations(s)).containsExactly(SEED_ROW);
-        assertThat(rows(s, "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL "
-                + "ORDER BY installed_rank DESC LIMIT 1")).containsExactly("51");
+        assertThat(rows(s, "SELECT version FROM flyway_schema_history WHERE success AND version = '51'")).containsExactly("51");
     }
 
     @Test
@@ -128,13 +127,13 @@ class SingleDefaultLocationMigrationTest {
         String p = product(s);
         sql(s, "INSERT INTO location_stock (product_id, location_id, quantity_on_hand, created_at) "
                 + "SELECT " + p + ", id, 7, now() FROM storage_locations WHERE name = 'Shop Floor'");
-        migrateAll(s);
+        flyway(s, "51").migrate(); // up to V51 only: a later migration would make the replay below out of order
         assertThat(locations(s)).containsExactly(SEED_ROW);
         assertThat(rows(s, "SELECT quantity_on_hand FROM location_stock")).containsExactly("7");
 
         // re-runnable (replay tests delete history rows and run V51 again)
         sql(s, "DELETE FROM flyway_schema_history WHERE version = '51'");
-        migrateAll(s);
+        flyway(s, "51").migrate();
         assertThat(locations(s)).containsExactly(SEED_ROW);
     }
 
