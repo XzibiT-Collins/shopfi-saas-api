@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 . ./scripts/lib.sh
 load_env
 mkdir -p -m 700 "$BACKUP_DIR"
+# no deploy or rollback while the database is replaced (CICD-01)
+exec 8>"$BACKUP_DIR/.deploy.lock"
+flock -w "${LOCK_WAIT:-0}" 8 || die "restore: a deploy or rollback is running; try again when it has finished"
 lock
 name=${1:?usage: make restore FILE=<name>.dump}
 name=$(basename "$name")
@@ -38,6 +41,6 @@ compose exec -T postgres createdb -U "$DB_USER" "$DB_NAME"
 log "restore: loading $name"
 compose exec -T postgres pg_restore -U "$DB_USER" -d "$DB_NAME" --no-owner --exit-on-error < "$BACKUP_DIR/$name"
 # cached entitlements, sessions and codes belong to the old data
-compose exec -T redis redis-cli FLUSHALL > /dev/null
+compose exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli FLUSHALL' > /dev/null
 compose start backend frontend
 log "restore: done from $name${safety:+ (previous database kept in $safety)}"

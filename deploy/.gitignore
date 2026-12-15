@@ -1,5 +1,6 @@
-# DEPLOY-01: filled-in settings, Google Drive token and local backups never go into git
+# DEPLOY-01: filled-in settings, Google Drive token, local backups and the release history never go into git
 *.env
 !*.env.example
 rclone/
 backups/
+.state/
