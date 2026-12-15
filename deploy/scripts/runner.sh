@@ -51,7 +51,7 @@ names() { # owner/repo -> dir, user, unit, sudoers file, marker
   printf '%s' "$1" | grep -Eqx '[A-Za-z0-9-]+/[A-Za-z0-9_.-]+' || die "runner: REPO must look like owner/name"
   owner=${1%%/*}; name=${1#*/}
   # GitHub owner names have no "_", so owner__name cannot collide
-  key="${owner}__$name"
+  key=$(printf '%s__%s' "$owner" "$name" | tr 'A-Z' 'a-z')   # GitHub names are case-insensitive
   hash=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sha256sum | cut -c1-6)
   slug=$(printf '%s' "$name" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | cut -c1-12 | sed 's/-*$//')
   ruser="ghrunner-${slug:-repo}-$hash"
@@ -132,14 +132,26 @@ install_runner() {
     sudo find "$stage" -mindepth 1 ! -type l -exec chmod go-w {} +
     sudo "$stage/bin/installdependencies.sh" > /dev/null
     sudo install -d -o "$ruser" -g "$ruser" -m 750 "$stage/_work" "$stage/_diag"
-    # keep an existing registration: read AS the runner user (a link it planted gives it nothing it could not read)
+    # keep an existing registration: read AS the runner user (a link it planted gives it nothing it could not read),
+    # each file at most 64 KiB and within RUNNER_READ_TIMEOUT seconds (a FIFO or /dev/zero must not hang or fill
+    # anything). All three or none: anything odd and the runner is registered again (the token is required anyway).
     if sudo test -d "$dir"; then
+      kept=""; odd=""
       for f in .runner .credentials .credentials_rsaparams; do
         k=$(newtmp)
-        if sudo -u "$ruser" cat "$dir/$f" > "$k" 2> /dev/null && [ -s "$k" ]; then
-          sudo install -o "$ruser" -g "$ruser" -m 600 "$k" "$stage/$f"
+        if sudo -u "$ruser" timeout "${RUNNER_READ_TIMEOUT:-10}" head -c 65537 -- "$dir/$f" > "$k" 2> /dev/null; then
+          if [ "$(wc -c < "$k")" -gt 65536 ]; then odd="$odd $f (larger than 64 KiB)"
+          elif [ -s "$k" ]; then kept="$kept $f:$k"
+          else odd="$odd $f (empty)"; fi
+        else
+          odd="$odd $f (unreadable or timed out)"
         fi
       done
+      if [ -n "$odd" ]; then
+        log "runner: the old registration is not usable:$odd; dropping it, the runner is registered again"
+      else
+        for e in $kept; do sudo install -o "$ruser" -g "$ruser" -m 600 "${e#*:}" "$stage/${e%%:*}"; done
+      fi
     fi
     # swap in: the old folder (and anything the runner user created in it) goes away whole
     if sudo test -e "$dir"; then

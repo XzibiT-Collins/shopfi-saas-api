@@ -15,6 +15,7 @@ release_init() { # app
   BRANCH=$(env_get deploy.env DEPLOY_BRANCH production)
   printf '%s' "$BRANCH" | grep -Eqx '[A-Za-z0-9._/-]+' || die "DEPLOY_BRANCH in deploy.env is not a branch name"
   KEEP=$KEEP_RELEASES
+  HEALTH_TRIES_OK=$(health_tries); HEALTH_INTERVAL_OK=$(health_interval)
   mkdir -p -m 700 .state
 }
 
@@ -29,7 +30,7 @@ healthy() {
   if [ "$svc" = backend ]; then url="http://127.0.0.1:$(env_get deploy.env API_PORT 8080)/actuator/health"
   else url="http://127.0.0.1:$(env_get deploy.env WEB_PORT 3000)/healthz"; fi
   i=0
-  tries=${HEALTH_TRIES:-$(env_get deploy.env HEALTH_TRIES 60)}; every=${HEALTH_INTERVAL:-$(env_get deploy.env HEALTH_INTERVAL 5)}
+  tries=$HEALTH_TRIES_OK; every=$HEALTH_INTERVAL_OK
   while [ "$i" -lt "$tries" ]; do
     if curl -fs -o /dev/null "$url"; then return 0; fi
     i=$((i + 1)); sleep "$every"

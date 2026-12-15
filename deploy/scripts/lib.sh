@@ -30,6 +30,15 @@ stack_name() {
   printf '%s' "$s" | grep -Eqx '[a-z0-9_-]+' || { echo "STACK_NAME in deploy.env must be [a-z0-9_-]+ (got '$s')" >&2; exit 1; }
   printf '%s' "$s"
 }
+# A whole number between 1 and max: setting name, value, max
+int_setting() {
+  printf '%s' "$2" | grep -Eqx '[1-9][0-9]{0,5}' && [ "$2" -le "$3" ] \
+    || { echo "$1 in deploy.env must be a whole number from 1 to $3 (got '$2')" >&2; exit 1; }
+  printf '%s' "$2"
+}
+# Health check of a new version: HEALTH_TRIES x HEALTH_INTERVAL seconds at most (bounded: a deploy holds the lock)
+health_tries() { int_setting HEALTH_TRIES "${HEALTH_TRIES:-$(env_get deploy.env HEALTH_TRIES 60)}" 120; }
+health_interval() { int_setting HEALTH_INTERVAL "${HEALTH_INTERVAL:-$(env_get deploy.env HEALTH_INTERVAL 5)}" 60; }
 # How many releases (images) per app to keep: an integer >= 1 (0 would prune the running image's history).
 keep_releases() {
   k=$(env_get deploy.env KEEP_RELEASES 3)
