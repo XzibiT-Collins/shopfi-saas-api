@@ -408,6 +408,10 @@ class CatalogAuthorizationMatrixIntegrationTest extends AbstractTenantIsolationT
         assertThat(status(req(HttpMethod.GET, "/api/v1/platform/auth/login", null))).isEqualTo(401);
         assertThat(status(req(HttpMethod.DELETE, "/api/v1/platform/onboarding/signup", null))).isEqualTo(401);
         assertThat(status(req(HttpMethod.POST, "/api/v1/platform/onboarding/status", null))).isEqualTo(401);
+        // SLUG-01: GET/HEAD only, exact path
+        assertThat(status(req(HttpMethod.POST, "/api/v1/platform/onboarding/slug-availability", null))).isEqualTo(401);
+        assertThat(status(req(HttpMethod.DELETE, "/api/v1/platform/onboarding/slug-availability", null))).isEqualTo(401);
+        assertThat(status(req(HttpMethod.GET, "/api/v1/platform/onboarding/slug-availability/x", null))).isEqualTo(401);
         // intentionally public stays public: unknown webhook token is a plain 404 from the controller
         assertThat(status(req(HttpMethod.POST, "/api/v1/webhook/some-token", "acme").header("X-Paystack-Signature", "x").content("{}"))).isEqualTo(404);
     }

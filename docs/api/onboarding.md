@@ -35,6 +35,7 @@ Every example below tagged `<!-- example: <name> <kind> <Schema> [status] -->` i
 | `POST /verify` | `202` | Check the code; on success start provisioning asynchronously |
 | `POST /resend` | `202` (always) | Issue a fresh code (expired, lost, or after a FAILED attempt) |
 | `GET /status?slug=` | `200` | Poll the onboarding state; URLs once ACTIVE |
+| `GET /slug-availability?slug=` | `200` | SLUG-01: is this store address free right now? (section 5c) |
 | `POST /find-store` | `202` (always) | "Find your store": e-mail the owner the sign-in link if the store exists (API-RD-04) |
 | `GET /plans` | `200` | Public active plans for the pricing page and the wizard (PLAN-03 contract, implemented by PLAN-01; [plans.md](plans.md) section 12) |
 | `POST /card/initialize` | `200` | Start the hosted card authorization of the signup (BILL-00 contract, implemented by BILL-02; section 3b) |
@@ -528,6 +529,46 @@ can stay as a secondary link only if product accepts that it reveals nothing (it
 Known gap: `GET /status?slug=` (section 6) still answers `404` for an unknown name and `200` for a known one, so it remains an
 existence oracle for anybody who calls it directly (per-IP throttled only). It exists for the wizard's polling; the frontend must not use it for "Find your store".
 
+## 5c. `GET /slug-availability?slug=<raw>` (SLUG-01): is the store address free?
+
+For the wizard's store-address field, before the owner registers. Public (`permitAll`, `GET` and `HEAD` on this exact path only), no cookie, no tenant, platform scope like every onboarding endpoint. Rate limited per client IP (`slug-availability-ip`, 10 per 60 s by default, section 7); every call spends a token whatever the answer, so a `429` says nothing about the slug. Responses carry `Cache-Control: no-store`.
+
+`slug` is read raw and normalised exactly as `POST /signup` does (trim, lower case, then the allow-list of section 8). The answer is always `200` with `data`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `slug` | string or `null` | The normalised slug; `null` when the input fails the slug rule (the raw value is never echoed) |
+| `available` | boolean | `true` exactly when `POST /signup` would accept this slug right now |
+| `reason` | `null` \| `TAKEN` \| `RESERVED` \| `INVALID` | `null` when available |
+
+- `INVALID`: fails the slug rule of section 8 (length 3-40, allowed characters, hyphens; also a missing or empty parameter, or a raw value longer than 40 characters, which the signup body refuses too).
+- `RESERVED`: a reserved word of section 8 (signup answers `400 slug is reserved`).
+- `TAKEN`: a tenant in **any** state holds the slug, or holds the schema name the slug maps to (`tenant_<slug with - as _>`, for example a tenant created under another slug), or an unfinished signup holds it. An unfinished signup stops holding its slug exactly when signup would purge it: never verified and older than `onboarding.unverified-pending-ttl-minutes`, or any `PENDING` signup older than `onboarding.pending-ttl-hours` (section 3). The check reads only; it never purges.
+
+The answer is the same for an active, suspended, pending, provisioning or failed holder: no tenant id, status or other detail is returned. `available: true` is a snapshot, not a hold: another signup can take the slug a moment later, so `POST /signup` can still answer `409 SIGNUP_SLUG_TAKEN`. An owner resuming their own unfinished signup sees their slug as `TAKEN` here (the check has no e-mail); `POST /signup` with their e-mail still accepts it (`RESUME_REQUIRED`).
+
+<!-- example: slug-availability-available response SlugAvailabilityEnvelope 200 -->
+```json
+{ "description": null, "data": { "slug": "fresh-shop", "available": true, "reason": null } }
+```
+
+<!-- example: slug-availability-taken response SlugAvailabilityEnvelope 200 -->
+```json
+{ "description": null, "data": { "slug": "acme-store", "available": false, "reason": "TAKEN" } }
+```
+
+<!-- example: slug-availability-reserved response SlugAvailabilityEnvelope 200 -->
+```json
+{ "description": null, "data": { "slug": "admin", "available": false, "reason": "RESERVED" } }
+```
+
+<!-- example: slug-availability-invalid response SlugAvailabilityEnvelope 200 -->
+```json
+{ "description": null, "data": { "slug": null, "available": false, "reason": "INVALID" } }
+```
+
+Over the limit: `429` with `Retry-After` and the rate-limited body of section 7.
+
 ## 6. `GET /status?slug=<slug>` and the state machine
 
 `slug` is a required query parameter (missing: `400 Missing required parameter: slug.`). Case and surrounding whitespace are normalised. A slug that is malformed, unknown or whose tenant is `SUSPENDED` returns `404 Unknown tenant` (suspended is deliberately indistinguishable from nonexistent). `429` when over the per-IP limit.
@@ -616,6 +657,7 @@ Token buckets, in memory **per JVM instance** (N instances multiply the effectiv
 | `find-store-ip` | client IP | 10 | 600 s |
 | `find-store-slug` | typed store name (trimmed, lower case) | 3 | 3600 s |
 | `plans-ip` | client IP (`GET /plans`, PLAN-01) | 60 | 60 s |
+| `slug-availability-ip` | client IP (`GET /slug-availability`, SLUG-01) | 10 | 60 s |
 
 `POST /resume` and `POST /abandon` (SIGNUP-RESUME-01) have no rows of their own: they spend the `verify-ip` and `verify-email` tokens (keyed on `ownerEmail` / `email`), so the code-guessing budget of a signup is one budget across the three endpoints. A signup that answers `RESUME_REQUIRED` spends `signup-ip` and `signup-email` tokens like any signup.
 
@@ -647,7 +689,7 @@ Normalised (trim, lowercase) then checked against an allow-list (the slug become
 - 3 to 40 characters.
 - Lowercase letters `a-z`, digits, and hyphens; a hyphen only **between** alphanumerics (no leading, trailing or doubled hyphen). Regex `^[a-z0-9]+(-[a-z0-9]+)*$`. No underscores, dots or Unicode.
 - Reserved (400 `slug is reserved`): `public`, `master`, `tenant-template`, `template`, `tenant`, `tenants`, `www`, `api`, `admin`, `platform`, `postgres`, `information-schema`, `root`, `system`, `internal`, `console`, `app`, `dashboard`, `static`, `assets`, `cdn`, `mail`, `www2`, plus anything starting with `pg-` or `tenant-` (their underscore spellings are reserved too).
-- Uniqueness is checked at signup (`409`); there is no "is this slug free?" endpoint, so a client cannot pre-check availability without attempting signup (open question, section 12).
+- Uniqueness is checked at signup (`409`); the wizard can pre-check a slug with `GET /slug-availability` (SLUG-01, section 5c), which applies these same rules and the same uniqueness check.
 
 The wizard should mirror the rules client-side, but the server is authoritative. Note: `/status` and `/verify` accept any 1..64 character slug string; only invalid ones simply never match.
 
@@ -702,7 +744,7 @@ Flow: `signup` -> OTP screen -> `verify` -> progress screen polling `status` -> 
 
 1. No machine-readable error codes in the shared envelope; clients must key on HTTP status. A stable `code` field would need a change in `GlobalExceptionHandler` and every client.
 2. (Resolved by DOMAIN-01: `Retry-After` is now exposed via CORS, section 11.)
-3. No slug-availability endpoint (section 8).
+3. (Resolved by SLUG-01: `GET /slug-availability`, section 5c.)
 4. FAILED owners get at most 3 resends; after that the signup is stuck until the 24 h purge, which only runs on slug or e-mail reuse. The same cap covers resume triggers (SIGNUP-RESUME-01): a member who used up the codes of a verified signup in the card step can abandon it with a valid card token, else waits for the purge.
 5. Rate limits are per JVM; there is no shared (Redis) limiter.
 6. Swagger UI and `/v3/api-docs` are `permitAll` and not disabled in prod; tracked as SEC-01 (see `openapi-onboarding.json`).

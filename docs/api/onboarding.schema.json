@@ -183,6 +183,44 @@
         "data": { "type": "null" }
       }
     },
+    "SlugAvailability": {
+      "description": "SLUG-01 GET /slug-availability data. slug is the normalised slug (trimmed, lower case), or null when the input fails the slug rule. available is true exactly when POST /signup would accept the slug right now. reason is null when available, else TAKEN (an existing tenant or an unfinished signup holds the slug or its schema name), RESERVED (a reserved word) or INVALID (fails the slug rule). Nothing else about a holder is ever returned.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slug", "available", "reason"],
+      "properties": {
+        "slug": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
+          ]
+        },
+        "available": { "type": "boolean" },
+        "reason": { "enum": [null, "TAKEN", "RESERVED", "INVALID"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "available": { "const": true } } },
+          "then": { "properties": { "reason": { "const": null }, "slug": { "$ref": "#/$defs/Slug" } } },
+          "else": { "properties": { "reason": { "enum": ["TAKEN", "RESERVED", "INVALID"] } } }
+        },
+        {
+          "if": { "properties": { "reason": { "const": "INVALID" } } },
+          "then": { "properties": { "slug": { "type": "null" } } },
+          "else": { "properties": { "slug": { "type": "string" } } }
+        }
+      ]
+    },
+    "SlugAvailabilityEnvelope": {
+      "description": "Success envelope for GET /slug-availability (200, Cache-Control: no-store).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description", "data"],
+      "properties": {
+        "description": { "type": ["string", "null"] },
+        "data": { "$ref": "#/$defs/SlugAvailability" }
+      }
+    },
     "ErrorEnvelope": {
       "description": "Every non-2xx body. description is human readable and NOT a stable machine code; branch on the HTTP status and, where documented, on data.code. data is null, a field map for bean-validation failures (400), or {code} for the coded answers (SIGNUP_EMAIL_REGISTERED, SIGNUP_SLUG_TAKEN, SIGNUP_PROVISIONING_STARTED, OTP_LOCKED, ...).",
       "type": "object",

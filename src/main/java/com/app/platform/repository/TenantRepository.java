@@ -15,6 +15,16 @@ import java.util.Optional;
 public interface TenantRepository extends JpaRepository<Tenant, Long>,
         org.springframework.data.jpa.repository.JpaSpecificationExecutor<Tenant> {
 
+    /**
+     * The PENDING registration {@code t} is stale, i.e. a signup purges it (SIGNUP-RESUME-01 AC4): never verified (no
+     * {@code verified_at} and no card-step row, which only a verified code creates) and created before {@code :unverifiedCutoff},
+     * or created before {@code :cutoff}. Shared by {@link #deleteStalePending} and {@link #existsSlugHolder} so the
+     * availability check can never disagree with the purge signup runs.
+     */
+    String STALE_PENDING = "t.status = 'PENDING' AND (t.created_at < :cutoff OR (t.created_at < :unverifiedCutoff "
+            + "AND NOT EXISTS (SELECT 1 FROM master.tenant_signups s WHERE s.tenant_id = t.id AND s.verified_at IS NOT NULL) "
+            + "AND NOT EXISTS (SELECT 1 FROM master.billing_card_setups c WHERE c.tenant_id = t.id)))";
+
     Optional<Tenant> findBySlug(String slug);
 
     /**
@@ -63,6 +73,21 @@ public interface TenantRepository extends JpaRepository<Tenant, Long>,
 
     boolean existsBySlug(String slug);
 
+    /** SLUG-01: the schema name is unique too, so a tenant under another slug can hold the schema a slug maps to. */
+    boolean existsBySchemaName(String schemaName);
+
+    /**
+     * SLUG-01, read only: whether {@code POST /signup} would refuse this (normalised, non-reserved) slug as taken right now. Signup
+     * first purges the stale PENDING rows holding the SLUG ({@link #deleteStalePending}), then refuses when any tenant still
+     * holds the slug or its schema name. So: a row with the schema name under another slug always holds it (the purge matches
+     * by slug only); a row with the slug holds it unless {@link #STALE_PENDING}.
+     */
+    @Query(nativeQuery = true, value = "SELECT EXISTS (SELECT 1 FROM master.tenants t WHERE (t.slug = :slug OR t.schema_name = :schemaName) "
+            + "AND NOT (t.slug = :slug AND " + STALE_PENDING + "))")
+    boolean existsSlugHolder(@Param("slug") String slug, @Param("schemaName") String schemaName,
+                             @Param("unverifiedCutoff") java.time.LocalDateTime unverifiedCutoff,
+                             @Param("cutoff") java.time.LocalDateTime cutoff);
+
     boolean existsByOwnerEmail(String ownerEmail);
 
     List<Tenant> findByStatus(TenantStatus status);
@@ -105,10 +130,8 @@ public interface TenantRepository extends JpaRepository<Tenant, Long>,
      * The signup row goes with it (FK ON DELETE CASCADE); a card-step row is removed by the card-setup cleanup.
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query(nativeQuery = true, value = "DELETE FROM master.tenants t WHERE t.status = 'PENDING' AND t.id <> :keepId "
-            + "AND (t.slug = :slug OR t.owner_email = :email) AND (t.created_at < :cutoff OR (t.created_at < :unverifiedCutoff "
-            + "AND NOT EXISTS (SELECT 1 FROM master.tenant_signups s WHERE s.tenant_id = t.id AND s.verified_at IS NOT NULL) "
-            + "AND NOT EXISTS (SELECT 1 FROM master.billing_card_setups c WHERE c.tenant_id = t.id)))")
+    @Query(nativeQuery = true, value = "DELETE FROM master.tenants t WHERE t.id <> :keepId "
+            + "AND (t.slug = :slug OR t.owner_email = :email) AND " + STALE_PENDING)
     int deleteStalePending(@Param("slug") String slug, @Param("email") String email,
                            @Param("unverifiedCutoff") java.time.LocalDateTime unverifiedCutoff,
                            @Param("cutoff") java.time.LocalDateTime cutoff, @Param("keepId") long keepId);

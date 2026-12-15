@@ -30,6 +30,18 @@ public final class TenantSlugs {
 
     /** Trims and lowercases (ROOT locale), then validates. @throws InvalidProvisioningRequestException if rejected. */
     public static String normalize(String raw) {
+        String slug = normalizeSyntax(raw);
+        if (isReserved(slug)) {
+            throw new InvalidProvisioningRequestException("slug is reserved");
+        }
+        return slug;
+    }
+
+    /**
+     * {@link #normalize} without the reserved-word check (SLUG-01: the availability check reports RESERVED apart from INVALID).
+     * Callers that provision must use {@link #normalize}. @throws InvalidProvisioningRequestException if the syntax is rejected.
+     */
+    public static String normalizeSyntax(String raw) {
         if (raw == null) {
             throw new InvalidProvisioningRequestException("slug is required");
         }
@@ -49,9 +61,6 @@ public final class TenantSlugs {
         if (!SLUG.matcher(slug).matches()) {
             throw new InvalidProvisioningRequestException(
                     "slug may contain only lowercase letters, digits and single hyphens between them");
-        }
-        if (isReserved(slug)) {
-            throw new InvalidProvisioningRequestException("slug is reserved");
         }
         return slug;
     }

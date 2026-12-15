@@ -145,6 +145,9 @@ public class SecurityConfig {
                         // PLAN-01: the public plan list, exact path (never /onboarding/**): GET and HEAD only
                         .requestMatchers(HttpMethod.GET, "/api/v1/platform/onboarding/plans").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/api/v1/platform/onboarding/plans").permitAll()
+                        // SLUG-01: is a store address free, exact path (never /onboarding/**): GET and HEAD only, per-IP limited
+                        .requestMatchers(HttpMethod.GET, "/api/v1/platform/onboarding/slug-availability").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/api/v1/platform/onboarding/slug-availability").permitAll()
                         // BILL-01b: the Paystack billing webhook, exact path and POST only, authenticated by the HMAC of the raw body
                         // (billing.md 12.1). It MUST stay before the SUPER_ADMIN rule below; other methods fall to that rule (401).
                         .requestMatchers(HttpMethod.POST, "/api/v1/platform/billing/webhooks/paystack/*").permitAll()
