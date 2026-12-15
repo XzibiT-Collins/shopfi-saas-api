@@ -11,9 +11,10 @@ release_init() { # app
     frontend) svc=frontend; repo=$(env_get deploy.env FRONTEND_DIR ../../frontend); TAGVAR=FRONTEND_TAG; DIRVAR=FRONTEND_DIR ;;
     *) die "unknown app '$app' (backend or frontend)" ;;
   esac
-  img="$(env_get deploy.env STACK_NAME app)-$svc"
+  img="$STACK_NAME-$svc"
   BRANCH=$(env_get deploy.env DEPLOY_BRANCH production)
-  KEEP=$(env_get deploy.env KEEP_RELEASES 3)
+  printf '%s' "$BRANCH" | grep -Eqx '[A-Za-z0-9._/-]+' || die "DEPLOY_BRANCH in deploy.env is not a branch name"
+  KEEP=$KEEP_RELEASES
   mkdir -p -m 700 .state
 }
 

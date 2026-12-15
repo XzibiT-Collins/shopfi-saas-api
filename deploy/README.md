@@ -10,12 +10,12 @@ server for 7 days and uploaded **encrypted** to Google Drive for 30 days.
    to the `docker` group (`sudo usermod -aG docker $USER`, then log in again).
 2. Put both repos side by side:
    ```
-   mkdir -p /opt/app && cd /opt/app
+   sudo install -d -o $USER -m 700 /opt/app && cd /opt/app      # 700: no other user (CI runners) can read the code
    git clone <api repo url> backend
    git clone <web repo url> frontend
    cd backend/deploy
    ```
-3. `make init`, then fill in `deploy.env`, `backend.env` and `frontend.env` (`make check` says what is missing).
+3. `make init` (it also generates the Redis password), then fill in `deploy.env`, `backend.env` and `frontend.env` (`make check` says what is missing).
    Generate secrets with `openssl rand -base64 48`. **Keep `BILLING_ENCRYPTION_KEY`, `BILLING_CARD_FINGERPRINT_KEY`,
    `BACKUP_PASSPHRASE` and `BACKUP_SALT` in your password manager**: without them stored payment keys and the Drive
    backups cannot be read, and they must never change once real stores exist.
@@ -72,14 +72,16 @@ Both repos run GitHub Actions (on GitHub's machines) on every pull request and e
 that push passes its tests, job `deploy` runs **on this server** (a self-hosted GitHub runner) and deploys exactly that
 commit of that repo (`scripts/deploy.sh`):
 
-1. refuses anything that is not a commit on `origin/production` (`DEPLOY_BRANCH` in `deploy.env`);
+1. refuses anything that is not the **newest** commit of `origin/production` (`DEPLOY_BRANCH` in `deploy.env`): a
+   re-run of an older CI job is refused, so CI can never take the app back to an older release (a person can, below);
 2. builds the image `<STACK_NAME>-backend:<commit>` (or `-frontend`) from a clean export of the commit. If the build
    fails, nothing changes: the running version is untouched;
 3. API only: backs up the database (a failed backup stops the deploy);
 4. starts the new image and waits up to 5 minutes for `/actuator/health` (API) or `/healthz` (web). If it does not come
-   up, it starts the previous image again (no rebuild) and fails the CI job, so GitHub emails you;
-5. records the release in `.state/<app>`, keeps the newest `KEEP_RELEASES` (3) images and moves the server's checkout
-   to the commit.
+   up, it starts the previous image again (no rebuild) and fails the CI job, so GitHub emails you. The failed
+   container's output stays on the server (`<backup folder>/deploys/*-container.log`), never in the Actions log;
+5. records the release in `.state/<app>`, keeps the newest `KEEP_RELEASES` (3) images, moves the server's checkout
+   to the commit and clears Docker build cache older than a week.
 
 `make up`, `make restart` and the containers' own restarts after a reboot always use the recorded image, so a reboot
 never rebuilds or changes the version. `make rollback APP=backend` goes back one release in seconds from the image
@@ -102,14 +104,18 @@ that brings them still runs with the previous files, so a compose change takes e
    make runner-install REPO=<owner>/<web repo>  TOKEN=<token>
    ```
    Get each token from the repo's Settings → Actions → Runners → New self-hosted runner (it is valid for one hour).
-   This downloads the pinned runner release (checked against its SHA-256), creates the system user `ghrunner`, registers
-   the runner with the label `prod-deploy`, starts it as a systemd service (it survives reboots) and installs the deploy
-   rule. `make runner-status` shows it; the runner also shows as Idle on GitHub.
+   For each repo this creates its own system user `ghrunner-<repo>`, checks that user **cannot read either checkout**
+   (it stops and says how to fix the permissions if it can: keep the folder holding both checkouts at mode 700, owned by
+   the deploy user), downloads the pinned runner release (checked against its SHA-256), registers the runner with the
+   label `prod-deploy`, starts it as a systemd service (it survives reboots) and installs its deploy rule.
+   `make runner-status` shows them; the runners also show as Idle on GitHub. Running it again is safe: it repairs a
+   half-finished install and keeps an existing registration. To upgrade the runner, change the pinned version in
+   `scripts/runner.sh` and run it again (the runners do not update themselves).
 3. In each repo: Settings → Variables → Actions → New repository variable `DEPLOY_ENABLED` = `true`. Until it is set, CI
    runs the tests but never deploys.
 4. Protect both branches (Settings → Branches / Rules): `main` and `production` require pull requests or restrict who can
    push, require the CI checks to pass, and block force pushes and deletion. Whoever can push to `production` can put
-   code live.
+   code live. Branch protection does **not** keep other branches off the runner: see Security below.
 5. Optional: to approve each API deploy by hand, add yourself as a required reviewer of the `production` environment in
    the API repo (environments are not available on private repos on the free plan, so the web job does not use one).
 
@@ -119,32 +125,56 @@ The server pulls both repos with `git fetch`, so the private web repo needs read
 The API health check includes the mail server: an SMTP outage during a deploy makes it roll back. Set
 `MANAGEMENT_HEALTH_MAIL_ENABLED=false` in `backend.env` if you prefer it not to.
 
-### Security: why the runner cannot do much
+### Security: who can use the runner, and what it can do
 
-> **The API repo is public.** A self-hosted runner executes whatever a workflow tells it to. GitHub lets a pull request
-> from a fork run workflows, and the fork can edit the workflow file. Before installing the runner:
-> - Settings → Actions → General → *Fork pull request workflows from outside collaborators*: choose **Require approval
->   for all external contributors**, and never approve a run you have not read.
-> - Never add a job that runs on `prod-deploy` (or `self-hosted`) for `pull_request` events.
-> - Consider making the API repo private; GitHub advises against self-hosted runners on public repositories.
+A self-hosted runner runs whatever a workflow file tells it to, and the workflow file comes from the branch or pull
+request being built. So:
 
-The design limits the damage if a workflow is abused anyway:
+- **Anyone who can push any branch** of a repo, or open a pull request from a branch of the same repo, can write a job
+  for `runs-on: [self-hosted, prod-deploy]` and run it on this server. Protecting `production` does not prevent that.
+  Only give write access to people you would trust with the server.
+- **Forks (the API repo is public).** A pull request from a fork can also edit the workflow. GitHub's default only asks
+  for approval for *first-time* contributors. Before installing the runner, set Settings → Actions → General → *Fork
+  pull request workflows from outside collaborators* to **Require approval for all external contributors** and never
+  approve a run you have not read, or better, make the API repo private (GitHub advises against self-hosted runners on
+  public repositories).
+- Never add a job that runs on `prod-deploy` (or `self-hosted`) for `pull_request` events.
+- The runners are **not ephemeral**: a job can leave files or processes behind for the next one, under that runner's
+  user. Treat everything a runner user can touch as untrusted.
 
-- The runner runs as `ghrunner`, a system user that is **not** in the `docker` group. Docker access is root access on the
-  server, so the runner never gets it.
-- `ghrunner` cannot read `deploy/*.env` (mode 600) or the backups (mode 700).
-- Its only extra right is one sudoers rule (`/etc/sudoers.d/<STACK_NAME>-deploy`): run `scripts/ci-deploy.sh` as the
-  deploy user. `/usr/local/bin/prod-deploy` is the wrapper the workflows call.
-- `ci-deploy.sh` accepts exactly `backend|frontend <40-character commit>` and `deploy.sh` deploys only commits already
-  on `production`. So a misused runner can at most redeploy a released version.
-- The workflows hold no secrets and the deploy job checks nothing out.
+What a misused runner can still do is limited:
+
+- Each repo's runner has its own user, `ghrunner-<repo>`, so the public repo's runner cannot touch the private one's
+  work folder. Neither user is in the `docker` group (Docker access is root access on the server).
+- They cannot read the checkouts (install checks it), `deploy/*.env` (mode 600) or the backups (mode 700). Keep it that
+  way: **the checkouts must never be readable by the runner users**.
+- The runner's own files are root-owned: a job cannot change the runner program or its systemd unit.
+- Their only extra right is one sudoers rule each (`/etc/sudoers.d/<STACK_NAME>-deploy-<repo>`): run
+  `scripts/ci-deploy.sh` as the deploy user (`/usr/local/bin/prod-deploy` is the wrapper the workflows call). It
+  accepts exactly `backend|frontend <40-character commit>`, and only the commit `production` points at right now. So a
+  misused runner can at most redeploy the current production commit; it cannot roll back or deploy anything else.
+- The workflows hold no secrets and the deploy job checks nothing out. Redis requires a password (`REDIS_PASSWORD`,
+  generated by `make init`); Postgres is only on the internal Docker network.
+- A runner user can still reach the app's published ports on `127.0.0.1` (3000, 8080) like any local user. To shut the
+  runners out of those and of the Docker networks entirely, add an owner-match firewall rule per runner user (optional,
+  not done by the kit; persist it with `iptables-persistent` or your firewall tool):
+  ```
+  for u in $(getent passwd | cut -d: -f1 | grep '^ghrunner-'); do
+    sudo iptables -I OUTPUT -m owner --uid-owner "$u" -d 127.0.0.0/8 -p tcp -m multiport --dports 3000,8080 -j REJECT
+    sudo iptables -I OUTPUT -m owner --uid-owner "$u" -d 172.16.0.0/12 -j REJECT
+  done
+  ```
+  (172.16.0.0/12 is Docker's default range; check yours with `docker network inspect`.) The runners keep their
+  internet access, which they need to talk to GitHub.
 
 The registration token is passed on the command line and is briefly visible to other users of the server in the process
-list; it expires after an hour and only registers a runner. The runner keeps itself up to date from GitHub; the pinned
-version and digests in `scripts/runner.sh` cover the first download only.
+list; it expires after an hour and only registers a runner. The runners never update themselves (`--disableupdate`):
+GitHub stops sending jobs to a runner that is too far behind, so bump the pinned version when GitHub warns about it.
+A runner restart (upgrade, `systemctl restart`) stops every process of that runner, including a deploy it started: do
+it when no deploy is running.
 
-Remove a runner with `make runner-remove REPO=<owner>/<repo> TOKEN=<removal token>` (same Settings page, Remove). When
-the last one is gone, the deploy rule and `prod-deploy` are removed too.
+Remove a runner with `make runner-remove REPO=<owner>/<repo> TOKEN=<removal token>` (same Settings page, Remove). This also
+removes its user and deploy rule; when the last one is gone, `prod-deploy` is removed too.
 
-Deploy or roll back by hand on the server: `make deploy APP=backend SHA=<commit>` (any commit on `production`),
-`make update` (the latest `production` of both repos), `make rollback APP=frontend`.
+Deploy or roll back by hand on the server: `make deploy APP=backend SHA=<commit>` (any commit on `production`,
+including older ones), `make update` (the latest `production` of both repos), `make rollback APP=frontend`.

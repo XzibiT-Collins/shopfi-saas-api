@@ -27,16 +27,20 @@ init: ## first run: create deploy.env, backend.env and frontend.env from the exa
 	@for f in deploy backend frontend; do \
 	  if [ -f $$f.env ]; then echo "$$f.env exists, kept"; else cp $$f.env.example $$f.env && chmod 600 $$f.env && echo "created $$f.env: fill it in"; fi; \
 	done
+	@if grep -Eq '^REDIS_PASSWORD=$$' backend.env; then \
+	  p=$$(openssl rand -hex 32) && sed -i "s/^REDIS_PASSWORD=$$/REDIS_PASSWORD=$$p/" backend.env && echo "generated REDIS_PASSWORD in backend.env"; fi
 
 check: ## check Docker, the env files and required values
 	@command -v docker >/dev/null || { echo "Docker is not installed: https://docs.docker.com/engine/install/"; exit 1; }
 	@docker compose version >/dev/null 2>&1 || { echo "Docker Compose v2 plugin is missing"; exit 1; }
 	@for f in deploy.env backend.env frontend.env; do [ -f $$f ] || { echo "missing deploy/$$f: run make init"; exit 1; }; done
-	@missing=""; for k in DB_NAME DB_USER DB_PASSWORD JWT_SECRET JWT_ACCESS_EXPIRATION JWT_REFRESH_EXPIRATION APP_NAME TENANT_BASE_DOMAIN TENANT_PLATFORM_DOMAINS PLATFORM_API_BASE_URL PLATFORM_ENCRYPTION_KEY PLATFORM_CORS_ALLOWED_ORIGINS PLATFORM_ADMIN_EMAIL PLATFORM_ADMIN_PASSWORD BILLING_ENCRYPTION_KEY BILLING_CARD_FINGERPRINT_KEY BILLING_CALLBACK_BASE_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OAUTH2_CALLBACK_BASE_URL OAUTH2_REDIRECT_URIS FRONTEND_CHANGE_PASSWORD_URL CLOUDINARY_CLOUD_NAME CLOUDINARY_API_KEY CLOUDINARY_API_SECRET ADMIN_EMAIL ADMIN_PASSWORD PROMETHEUS_SCRAPE_TOKEN; do \
+	@missing=""; for k in DB_NAME DB_USER DB_PASSWORD JWT_SECRET JWT_ACCESS_EXPIRATION JWT_REFRESH_EXPIRATION APP_NAME TENANT_BASE_DOMAIN TENANT_PLATFORM_DOMAINS PLATFORM_API_BASE_URL PLATFORM_ENCRYPTION_KEY PLATFORM_CORS_ALLOWED_ORIGINS PLATFORM_ADMIN_EMAIL PLATFORM_ADMIN_PASSWORD BILLING_ENCRYPTION_KEY BILLING_CARD_FINGERPRINT_KEY BILLING_CALLBACK_BASE_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OAUTH2_CALLBACK_BASE_URL OAUTH2_REDIRECT_URIS FRONTEND_CHANGE_PASSWORD_URL CLOUDINARY_CLOUD_NAME CLOUDINARY_API_KEY CLOUDINARY_API_SECRET ADMIN_EMAIL ADMIN_PASSWORD PROMETHEUS_SCRAPE_TOKEN REDIS_PASSWORD; do \
 	  grep -Eq "^$$k=.+" backend.env || missing="$$missing $$k"; done; \
 	for k in APP_NAME NEXT_PUBLIC_TENANT_BASE_DOMAIN NEXT_PUBLIC_API_BASE_URL; do \
 	  grep -Eq "^$$k=.+" frontend.env || missing="$$missing frontend:$$k"; done; \
 	[ -z "$$missing" ] || { echo "empty values:$$missing"; exit 1; }
+	@grep -Eq '^REDIS_PASSWORD=[A-Za-z0-9]{24,}$$' backend.env || { echo "REDIS_PASSWORD must be 24+ letters/digits (openssl rand -hex 32)"; exit 1; }
+	@. ./scripts/lib.sh; stack_name > /dev/null; keep_releases > /dev/null
 	@[ -d "$$(grep -E '^FRONTEND_DIR=' deploy.env | cut -d= -f2- || true)" ] || [ -d ../../frontend ] || { echo "frontend repo not found (set FRONTEND_DIR in deploy.env)"; exit 1; }
 	@$(COMPOSE) config -q && echo "ok: configuration is valid"
 

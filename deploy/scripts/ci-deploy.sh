@@ -2,8 +2,9 @@
 # CICD-01: the ONLY command the CI runner may run. The runner's user has no Docker access; one sudoers rule (written by
 # make runner-install) lets it run this file, and nothing else, as the deploy user:
 #     /usr/local/bin/prod-deploy backend|frontend <commit sha>   ->   sudo -u <deploy user> <this file> <app> <sha>
-# It accepts exactly an app name and a full commit id and hands them to deploy.sh, which refuses any commit that is not
-# on the production branch. So whatever a workflow runs on the runner, it can at most redeploy a released commit.
+# It accepts exactly an app name and a full commit id and hands them to deploy.sh with DEPLOY_REQUIRE_TIP=1: only the
+# newest commit of the production branch is deployed (a stale re-run or an older release is refused). So whatever a
+# workflow runs on the runner, it can at most redeploy what production already points at.
 set -eu
 if [ "$#" -ne 2 ]; then echo "refused: expected <backend|frontend> <commit sha>" >&2; exit 2; fi
 case "$1" in backend|frontend) ;; *) echo "refused: unknown app" >&2; exit 2 ;; esac
@@ -26,13 +27,16 @@ out="$logdir/deploys/$(date -u +%Y%m%dT%H%M%SZ)-$app-$(printf '%.12s' "$sha").lo
 
 # A cancelled or timed-out CI job kills this process and its process group. The deploy runs in its own session
 # (setsid), so it carries on to the end (or to its rollback) regardless; this process only streams its log.
-setsid -w sh -c '"$0" "$1" "$2" >> "$3" 2>&1; echo $? > "$3.rc"' "$dir/scripts/deploy.sh" "$app" "$sha" "$out" \
+setsid -w sh -c 'DEPLOY_REQUIRE_TIP=1 "$0" "$1" "$2" >> "$3" 2>&1; echo $? > "$3.rc"' "$dir/scripts/deploy.sh" "$app" "$sha" "$out" \
   < /dev/null > /dev/null 2>&1 &
 pid=$!
-tail -n +1 -f "$out" &
+# the log streamer ends with the deploy (--pid) and with this script (trap), never outlives both
+tail -n +1 -f --pid="$pid" "$out" &
 tpid=$!
+trap 'kill "$tpid" 2> /dev/null || true' EXIT
+trap 'exit 1' HUP INT TERM
 while [ ! -s "$out.rc" ] && kill -0 "$pid" 2> /dev/null; do sleep 2; done
-sleep 1; kill "$tpid" 2> /dev/null || true
+wait "$tpid" 2> /dev/null || true
 rc=$(cat "$out.rc" 2> /dev/null || echo 1)
 rm -f "$out.rc"
 # keep the newest 100 deploy logs

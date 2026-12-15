@@ -21,6 +21,20 @@ load_env() {
   KEEP_LOCAL_DAYS=$(env_get deploy.env KEEP_LOCAL_DAYS 7)
   KEEP_REMOTE_DAYS=$(env_get deploy.env KEEP_REMOTE_DAYS 30)
   [ -n "$DB_NAME" ] && [ -n "$DB_USER" ] || { echo "DB_NAME and DB_USER must be set in deploy/backend.env" >&2; exit 1; }
+  STACK_NAME=$(stack_name); KEEP_RELEASES=$(keep_releases)
+}
+
+# STACK_NAME names images, containers, the backup timer and the sudoers file: lower-case letters, digits, - and _ only.
+stack_name() {
+  s=$(env_get deploy.env STACK_NAME app)
+  printf '%s' "$s" | grep -Eqx '[a-z0-9_-]+' || { echo "STACK_NAME in deploy.env must be [a-z0-9_-]+ (got '$s')" >&2; exit 1; }
+  printf '%s' "$s"
+}
+# How many releases (images) per app to keep: an integer >= 1 (0 would prune the running image's history).
+keep_releases() {
+  k=$(env_get deploy.env KEEP_RELEASES 3)
+  printf '%s' "$k" | grep -Eqx '[1-9][0-9]*' || { echo "KEEP_RELEASES in deploy.env must be a whole number >= 1 (got '$k')" >&2; exit 1; }
+  printf '%s' "$k"
 }
 
 # CICD-01: the image each app runs is <stack>-<app>:<tag>; the tag is the commit recorded in .state/<app> by deploy.sh

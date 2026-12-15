@@ -34,11 +34,17 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     logging: *logging
-    command: redis-server --appendonly yes
+    # password from backend.env (REDIS_PASSWORD), put in a config file so it never shows in a process list
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in backend.env (make init generates it)}
+    command:
+      - sh
+      - -c
+      - umask 077 && printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf && exec redis-server /tmp/redis.conf --appendonly yes
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 10
@@ -52,7 +58,7 @@ services:
     environment:
       # point the API at the containers, whatever backend.env says for localhost
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       SERVER_PORT: "8080"
     depends_on:
       postgres:

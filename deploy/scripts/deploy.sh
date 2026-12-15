@@ -1,7 +1,9 @@
 #!/bin/sh
 # CICD-01: deploy one app at an exact commit of the production branch, from a commit-tagged image, with rollback.
 # usage: scripts/deploy.sh backend|frontend <40-char commit sha>     (the CI runner calls it through ci-deploy.sh)
-#  1. the commit must be on origin/<DEPLOY_BRANCH> (default production); nothing else can be deployed;
+#  1. the commit must be on origin/<DEPLOY_BRANCH> (default production); nothing else can be deployed. From CI
+#     (ci-deploy.sh sets DEPLOY_REQUIRE_TIP=1) it must be the branch's newest commit, so CI can never take the app back
+#     to an older release; an operator can (make deploy SHA=<any commit on the branch>);
 #  2. build the image <stack>-<app>:<sha> from a clean export of that commit (skipped if the image already exists).
 #     A failed build changes nothing: the running app is not touched until there is an image to start;
 #  3. backend: back up the database;
@@ -28,6 +30,10 @@ main() {
   git -C "$repo" fetch -q origin "$BRANCH"
   git -C "$repo" merge-base --is-ancestor "$sha" "origin/$BRANCH" \
     || die "deploy: $sha is not on origin/$BRANCH; refusing"
+  if [ "${DEPLOY_REQUIRE_TIP:-}" = 1 ]; then
+    tip=$(git -C "$repo" rev-parse "origin/$BRANCH")
+    [ "$sha" = "$tip" ] || die "deploy: $sha is not the newest commit of $BRANCH ($tip); CI deploys only the newest, refusing"
+  fi
   live=$(live_tag "$app")
 
   if [ "$live" = "$sha" ]; then
@@ -60,12 +66,19 @@ main() {
     record "$sha"
     log "deploy: $app $sha is live"
     prune_images
+    # build cache from old builds (a week and older)
+    docker builder prune -f --filter until=168h > /dev/null 2>&1 || true
     follow_checkout "$sha"
     return 0
   fi
 
   log "ERROR: deploy: $app $sha is not healthy; going back to $live"
-  compose logs --tail=80 "$svc" >&2 || true
+  # container output can hold secrets or customer data and CI shows this script's output in the Actions log
+  # (public for the API repo): keep it on the server only
+  clog="$BACKUP_DIR/deploys/$(date -u +%Y%m%dT%H%M%SZ)-$app-$(printf '%.12s' "$sha")-container.log"
+  mkdir -p -m 700 "$BACKUP_DIR/deploys"
+  compose logs --tail=200 "$svc" > "$clog" 2>&1 || true
+  log "deploy: the failed container's output is on the server in $clog (make logs S=$svc)"
   if has_image "$live" && start_tag "$live" && healthy; then
     log "deploy: rolled back; $app is live again at $live"
   else
