@@ -47,9 +47,9 @@ public class StorefrontSeoController {
 
     @GetMapping("/sitemap/products")
     public ResponseEntity<CustomApiResponse<SitemapPage>> products(HttpServletRequest request,
-                                                                  @RequestParam(defaultValue = "0") int page,
-                                                                  @RequestParam(defaultValue = "" + StorefrontSeoService.SITEMAP_PAGE_MAX) int size) {
-        return ok(request, service.productPage(page, size));
+                                                                  @RequestParam(defaultValue = "0") long page) {
+        // `size` is not a parameter (any value sent is ignored): every page holds SITEMAP_PAGE_MAX rows
+        return ok(request, service.productPage(page));
     }
 
     @GetMapping("/sitemap/categories")

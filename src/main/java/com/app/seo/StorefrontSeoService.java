@@ -1,6 +1,7 @@
 package com.app.seo;
 
 import com.app.enums.CurrencyCode;
+import com.app.exception.ResourceNotFoundException;
 import com.app.repository.CategoryRepository;
 import com.app.repository.ProductRepository;
 import com.app.repository.StoreSettingsRepository;
@@ -33,6 +34,7 @@ public class StorefrontSeoService {
     /** Most rows in one sitemap page; the storefront splits its sitemap index into files of this size (< 50,000). */
     public static final int SITEMAP_PAGE_MAX = 5000;
     static final String STORE_CURRENCY = CurrencyCode.GHS.name();
+    public static final String PAGE_NOT_FOUND = "Sitemap page not found.";
 
     private final ProductRepository products;
     private final CategoryRepository categories;
@@ -52,7 +54,7 @@ public class StorefrontSeoService {
 
     @Transactional(readOnly = true)
     public StorefrontSeoResponse summary() {
-        long count = cached("sitemap:count", Long.class, products::countByIsActiveTrueAndIsEnlistedTrue);
+        long count = listedCount();
         StoreSeoRow seo = settings.findSeo().orElse(null);
         String slug = TenantContext.getSlug();
         String name = TenantContext.getDisplayName();
@@ -64,14 +66,29 @@ public class StorefrontSeoService {
                 seo != null ? seo.getSeoDescription() : null, STORE_CURRENCY, count, count > 0);
     }
 
+    /**
+     * One page of {@link #SITEMAP_PAGE_MAX} rows. The page size is fixed (any requested size is ignored), so the cache
+     * key space is bounded by the number of real pages. A page outside {@code [0, lastPage]} (lastPage from the cached
+     * listed-product count; page 0 always exists, empty for an empty store) is a 404 WITHOUT a query or a cache entry:
+     * no int overflow of the offset, no O(N) OFFSET scan, no cache filling with made-up page numbers.
+     */
     @Transactional(readOnly = true)
-    public SitemapPage productPage(int page, int size) {
-        int p = Math.max(0, page);
-        int s = size <= 0 ? SITEMAP_PAGE_MAX : Math.min(size, SITEMAP_PAGE_MAX);
-        return cached("sitemap:products:" + p + ":" + s, SitemapPage.class, () -> {
-            Page<SitemapEntry> rows = products.findSitemapEntries(PageRequest.of(p, s));
-            return new SitemapPage(List.copyOf(rows.getContent()), p, s, rows.getTotalElements(), rows.getTotalPages());
+    public SitemapPage productPage(long page) {
+        long count = listedCount();
+        long pages = Math.max(1, (count + SITEMAP_PAGE_MAX - 1) / SITEMAP_PAGE_MAX);
+        if (page < 0 || page >= pages || page > Integer.MAX_VALUE) {
+            throw new ResourceNotFoundException(PAGE_NOT_FOUND);
+        }
+        int p = (int) page; // an existing page: its offset is at most the listed-product count
+        return cached("sitemap:products:" + p, SitemapPage.class, () -> {
+            Page<SitemapEntry> rows = products.findSitemapEntries(PageRequest.of(p, SITEMAP_PAGE_MAX));
+            return new SitemapPage(List.copyOf(rows.getContent()), p, SITEMAP_PAGE_MAX, rows.getTotalElements(),
+                    rows.getTotalPages());
         });
+    }
+
+    private long listedCount() {
+        return cached("sitemap:count", Long.class, products::countByIsActiveTrueAndIsEnlistedTrue);
     }
 
     @SuppressWarnings("unchecked")

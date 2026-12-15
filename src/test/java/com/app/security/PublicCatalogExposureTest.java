@@ -39,7 +39,7 @@ class PublicCatalogExposureTest extends AbstractCheckoutIntegrationTest {
      */
     @BeforeEach
     void clearCatalogCaches() {
-        for (String name : List.of("publicCustomerProductListings", "publicFeaturedProducts", "productDetailsPage")) {
+        for (String name : List.of("publicCustomerProductListings", "publicFeaturedProducts", "productDetailsPageV2")) {
             tenants.runAs(acme, () -> cacheManager.getCache(name)).clear();
         }
     }

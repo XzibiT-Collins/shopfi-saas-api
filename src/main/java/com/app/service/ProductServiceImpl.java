@@ -760,7 +760,13 @@ public class ProductServiceImpl implements ProductService {
         if (image == null || image.isEmpty()) return false;
 
         String uploadedImageUrl = cloudinaryFileUploadUtil.uploadProductImage(image);
-        return updateIfChanged(product::getImageUrl, product::setImageUrl, uploadedImageUrl);
+        boolean changed = updateIfChanged(product::getImageUrl, product::setImageUrl, uploadedImageUrl);
+        // SEO-01: the stored alt text described the OLD photo; a new photo sent without its own alt text has none
+        // (the storefront then falls back to the product name)
+        if (request.imageAlt() == null) {
+            changed |= updateIfChanged(product::getImageAlt, product::setImageAlt, null);
+        }
+        return changed;
     }
 
     private <T> boolean updateIfChanged(Supplier<T> currentValue, Consumer<T> setter, T newValue) {

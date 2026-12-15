@@ -18,7 +18,8 @@ them to its branded 404 (with `noindex`), an empty `robots.txt` disallow-all, an
 `Cache-Control: public, max-age=300, s-maxage=300` and `Vary: Origin, Referer` when the tenant came from `Origin`;
 `private, no-store` otherwise (as the theme, THEME-04c). Server-side, sitemap rows and the listed-product count live in
 the tenant-prefixed public catalog cache (`publicCustomerProductListings`, keys `sitemap:*`), which every catalog write
-already evicts. The owner's SEO text and the canonical origin are read per request.
+already evicts. The public product page cache is `productDetailsPageV2` (renamed in SEO-01 so entries of the previous
+response shape are never read after a deploy). The owner's SEO text and the canonical origin are read per request.
 
 ## `GET /api/v1/storefront/seo`
 
@@ -43,10 +44,13 @@ already evicts. The owner's SEO text and the canonical origin are read per reque
 - `listedProductCount`: active AND listed products (the public listing's `totalElements`).
 - `indexable`: `listedProductCount > 0`. An empty store (e.g. a fresh trial) is `noindex` with an empty sitemap.
 
-## `GET /api/v1/storefront/sitemap/products?page=0&size=5000`
+## `GET /api/v1/storefront/sitemap/products?page=0`
 
-Active and listed products only, ordered by id (pages never overlap). `page` is 0-based (negative = 0); `size` defaults
-to and is capped at 5000 (`0` or negative = 5000). A non-numeric value is 400.
+Active and listed products only, ordered by id (pages never overlap). Every page holds 5000 rows (`size` is fixed; a
+`size` parameter is ignored). `page` is 0-based; the pages are `0 .. totalPages-1`, from the cached listed-product
+count, and page 0 always exists (empty for an empty store). Any other page (negative, beyond the last, or large enough
+to overflow an offset) is **404** `Sitemap page not found.`, answered before any row query and never cached, so made-up
+page numbers cannot fill the cache. A non-numeric `page` is 400.
 
 ```json
 { "data": { "content": [ { "slug": "sourdough-loaf-1a2b3c4d", "updatedAt": "2026-12-01T10:00:00" } ],
@@ -71,8 +75,9 @@ hidden value since SEC-03b, so the storefront's Product structured data carries 
 `{ "seoTitle": string|null, "seoDescription": string|null }`.
 
 Product fields on `POST /api/v1/product/add-product` and `PUT /api/v1/product/update/{id}` (multipart): `seoTitle`,
-`seoDescription`, `imageAlt`. On update an ABSENT field keeps the stored value and a blank one clears it. The admin
-`ProductDetails` answer echoes all three.
+`seoDescription`, `imageAlt`. On update an ABSENT field keeps the stored value and a blank one clears it; a new
+`productImage` sent WITHOUT `imageAlt` clears the stored alt text (it described the old photo; the storefront then uses
+the product name). The admin `ProductDetails` answer echoes all three.
 
 ## Text rules (`SeoText`)
 

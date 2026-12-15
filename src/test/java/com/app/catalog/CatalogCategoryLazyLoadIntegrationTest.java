@@ -40,7 +40,7 @@ class CatalogCategoryLazyLoadIntegrationTest extends AbstractCheckoutIntegration
 
     static final String LISTINGS = "publicCustomerProductListings";
     static final String FEATURED = "publicFeaturedProducts";
-    static final String DETAILS = "productDetailsPage";
+    static final String DETAILS = "productDetailsPageV2";
 
     @Autowired CacheManager cacheManager;
     @Autowired ProductRepository productRepository;

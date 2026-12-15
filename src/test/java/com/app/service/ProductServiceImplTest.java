@@ -621,6 +621,38 @@ class ProductServiceImplTest {
         verify(productRepository).save(baseProduct);
     }
 
+    /** SEO-01 review L2: the stored alt text described the old photo. */
+    @Test
+    void updateProduct_ANewPhotoWithoutAltText_clearsTheOldAlt_withAltText_storesIt_noPhoto_keepsIt() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(baseProduct));
+        when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
+        when(unitOfMeasureRepository.findByCode("BOX")).thenReturn(Optional.of(boxUom));
+        when(productRepository.save(any(Product.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(cloudinaryFileUploadUtil.uploadProductImage(productImage)).thenReturn("http://image.com/new.jpg");
+
+        baseProduct.setImageAlt("The old photo");
+        productService.updateProduct(1L, withPhotoAndAlt(productImage, null));
+        assertEquals("http://image.com/new.jpg", baseProduct.getImageUrl());
+        assertNull(baseProduct.getImageAlt());
+
+        baseProduct.setImageAlt("The old photo");
+        when(cloudinaryFileUploadUtil.uploadProductImage(productImage)).thenReturn("http://image.com/newer.jpg");
+        productService.updateProduct(1L, withPhotoAndAlt(productImage, "  The new\nphoto "));
+        assertEquals("The new photo", baseProduct.getImageAlt());
+
+        baseProduct.setImageAlt("Kept");
+        productService.updateProduct(1L, withPhotoAndAlt(null, null));
+        assertEquals("Kept", baseProduct.getImageAlt());
+    }
+
+    private ProductRequest withPhotoAndAlt(MultipartFile photo, String imageAlt) {
+        ProductRequest r = buildRequest(false, 5L, "BOX", 12, new BigDecimal("80.00"), true);
+        return new ProductRequest(r.productName(), r.productDescription(), r.shortDescription(), r.brand(), r.size(),
+                r.currency(), r.sellingPrice(), r.costPrice(), r.lowStockThreshold(), r.categoryId(), r.familyId(),
+                r.uomCode(), r.conversionFactor(), r.isNewProduct(), r.isActive(), r.isEnlisted(), r.isFeatured(), photo,
+                null, null, imageAlt);
+    }
+
     @Test
     void createProduct_AllowsWalkInOnlyProductWithoutImage() {
         ProductRequest request = new ProductRequest(

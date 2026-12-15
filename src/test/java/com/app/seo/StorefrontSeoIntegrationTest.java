@@ -146,26 +146,41 @@ class StorefrontSeoIntegrationTest extends AbstractCheckoutIntegrationTest {
     }
 
     @Test
-    void productSitemapIsPagedAndTheSizeIsCapped() throws Exception {
+    void productSitemapPagesAreFixedSize_andOutOfRangePagesAre404WithoutACacheEntry() throws Exception {
         for (int i = 0; i < 5; i++) listed("tenant_acme", "P" + i);
+        // the page size is fixed: a requested size is ignored (bounded cache key space)
         JsonNode p0 = data(anon("/api/v1/storefront/sitemap/products?page=0&size=2", "acme"));
-        JsonNode p2 = data(anon("/api/v1/storefront/sitemap/products?page=2&size=2", "acme"));
-        assertThat(slugs(p0)).hasSize(2);
-        assertThat(slugs(p2)).hasSize(1);
+        assertThat(slugs(p0)).hasSize(5);
+        assertThat(p0.get("size").asInt()).isEqualTo(StorefrontSeoService.SITEMAP_PAGE_MAX);
         assertThat(p0.get("totalElements").asLong()).isEqualTo(5);
-        assertThat(p0.get("totalPages").asInt()).isEqualTo(3);
-        // stable order (by id): the pages never overlap
-        List<String> all = new ArrayList<>(slugs(p0));
-        all.addAll(slugs(data(anon("/api/v1/storefront/sitemap/products?page=1&size=2", "acme"))));
-        all.addAll(slugs(p2));
-        assertThat(Set.copyOf(all)).hasSize(5);
+        assertThat(p0.get("totalPages").asInt()).isEqualTo(1);
+        assertThat(data(anon("/api/v1/storefront/sitemap/products?size=999999", "acme")).get("size").asInt())
+                .isEqualTo(StorefrontSeoService.SITEMAP_PAGE_MAX);
 
-        JsonNode big = data(anon("/api/v1/storefront/sitemap/products?size=999999", "acme"));
-        assertThat(big.get("size").asInt()).isEqualTo(StorefrontSeoService.SITEMAP_PAGE_MAX);
-        JsonNode bad = data(anon("/api/v1/storefront/sitemap/products?page=-4&size=0", "acme"));
-        assertThat(bad.get("page").asInt()).isZero();
-        assertThat(bad.get("size").asInt()).isPositive();
+        // beyond the last page, negative, and offsets that overflow an int (review S1: these were 500s): a clean 404
+        for (String page : List.of("1", "-4", "429497", "2147483647", "9223372036854775807")) {
+            MvcResult r = anon("/api/v1/storefront/sitemap/products?page=" + page + "&size=5000", "acme");
+            assertThat(r.getResponse().getStatus()).as("page " + page).isEqualTo(404);
+            assertThat(r.getResponse().getContentAsString()).as("page " + page).doesNotContain("p0-" + tag);
+        }
         assertThat(anon("/api/v1/storefront/sitemap/products?page=abc", "acme").getResponse().getStatus()).isEqualTo(400);
+
+        // only the real page is cached: no key for any out-of-range page number
+        tenants.runAs(acme, () -> {
+            org.springframework.cache.Cache c = cacheManager.getCache(CatalogCaches.PUBLIC_LISTINGS);
+            assertThat(c.get("sitemap:products:0")).as("page 0 cached").isNotNull();
+            for (String k : List.of("1", "-4", "429497", "2147483647", "9223372036854775807")) {
+                assertThat(c.get("sitemap:products:" + k)).as("page " + k + " not cached").isNull();
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void anEmptyStoreHasAnEmptyPageZero_andNoPageOne() throws Exception {
+        JsonNode p0 = data(anon("/api/v1/storefront/sitemap/products", "acme"));
+        assertThat(slugs(p0)).isEmpty();
+        assertThat(anon("/api/v1/storefront/sitemap/products?page=1", "acme").getResponse().getStatus()).isEqualTo(404);
     }
 
     @Test
