@@ -25,17 +25,30 @@ mkdir -p -m 700 "$logdir/deploys"
 out="$logdir/deploys/$(date -u +%Y%m%dT%H%M%SZ)-$app-$(printf '%.12s' "$sha").log"
 : > "$out"
 
-# A cancelled or timed-out CI job kills this process and its process group. The deploy runs in its own session
-# (setsid), so it carries on to the end (or to its rollback) regardless; this process only streams its log.
-setsid -w sh -c 'DEPLOY_REQUIRE_TIP=1 "$0" "$1" "$2" >> "$3" 2>&1; echo $? > "$3.rc"' "$dir/scripts/deploy.sh" "$app" "$sha" "$out" \
-  < /dev/null > /dev/null 2>&1 &
-pid=$!
-# the log streamer ends with the deploy (--pid) and with this script (trap), never outlives both
-tail -n +1 -f --pid="$pid" "$out" &
+# The deploy runs in the deploy user's own systemd instance (systemd-run --user; make runner-install enables
+# lingering so it always exists), outside the runner's service: neither a cancelled CI job nor a stop or restart of the
+# runner can cut it half-way. This process only streams its log. Without a user instance it falls back to its own
+# session (setsid): that survives a cancelled job, but not a runner stop.
+run='DEPLOY_REQUIRE_TIP=1 "$0" "$1" "$2" >> "$3" 2>&1; echo $? > "$3.rc"'
+XDG_RUNTIME_DIR="/run/user/$(id -u)"; export XDG_RUNTIME_DIR
+dunit="deploy-$app-$(printf '%.12s' "$sha")-$(date -u +%s)-$$"
+if [ -S "$XDG_RUNTIME_DIR/systemd/private" ] && systemd-run --user --quiet --collect --unit="$dunit" \
+     --setenv=PATH="$PATH" --setenv=HOME="$HOME" /bin/sh -c "$run" "$dir/scripts/deploy.sh" "$app" "$sha" "$out" 2> /dev/null; then
+  alive() { systemctl --user is-active --quiet "$dunit"; }
+else
+  echo "WARNING: no systemd user instance for $(id -un) (make runner-install enables it): a runner restart would stop this deploy" >> "$out"
+  setsid -w sh -c "$run" "$dir/scripts/deploy.sh" "$app" "$sha" "$out" < /dev/null > /dev/null 2>&1 &
+  dpid=$!
+  alive() { kill -0 "$dpid" 2> /dev/null; }
+fi
+# the log streamer ends with this script, however it ends (--pid), and is stopped when the deploy has finished
+tail -n +1 -f --pid="$$" "$out" &
 tpid=$!
 trap 'kill "$tpid" 2> /dev/null || true' EXIT
 trap 'exit 1' HUP INT TERM
-while [ ! -s "$out.rc" ] && kill -0 "$pid" 2> /dev/null; do sleep 2; done
+while [ ! -s "$out.rc" ] && alive; do sleep 2; done
+sleep 1   # let the streamer print the last lines
+kill "$tpid" 2> /dev/null || true
 wait "$tpid" 2> /dev/null || true
 rc=$(cat "$out.rc" 2> /dev/null || echo 1)
 rm -f "$out.rc"

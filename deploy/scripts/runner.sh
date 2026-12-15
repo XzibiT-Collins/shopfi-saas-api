@@ -6,15 +6,20 @@
 # Run as the deploy user (the one that owns this folder and is in the docker group); it asks for sudo.
 #
 # Least privilege (see README, CI/CD):
-#  - each repo's runner runs as its own system user, ghrunner-<repo>, NOT in the docker group, and must not be able to
-#    read either checkout or deploy/*.env (install refuses otherwise);
-#  - the runner's files are root-owned: its user can create files in the runner folder (config writes .runner,
-#    .credentials*, .env, .path there) and write _work and _diag, but cannot change or replace any file root or systemd
-#    runs. Root never runs anything from the runner folder except the unpacked, root-owned dependency installer;
+#  - each repo's runner runs as its own system user (ghrunner-<repo>-<hash>), NOT in the docker group, and must not be
+#    able to read either checkout (install refuses otherwise);
+#  - the runner's files are unpacked by root into a root-only staging folder, made read-only for everyone else, and
+#    only then moved into place; the runner user can then create files in the top folder (config writes .runner,
+#    .credentials*, .env, .path there) and write _work and _diag, but cannot change or replace anything root or
+#    systemd runs. Root runs nothing from the runner folder except the dependency installer, in the staging folder;
+#  - root never copies a file the runner user controls: the registration kept across a reinstall is read AS the
+#    runner user;
 #  - the runner never updates itself (--disableupdate): upgrade by changing the pinned version below and re-running
 #    install, which reinstalls the files and keeps the registration;
 #  - its only extra right is one sudoers rule: run deploy/scripts/ci-deploy.sh as the deploy user, which deploys only
-#    the newest commit of the production branch.
+#    the newest commit of the production branch, in the deploy user's own systemd instance (outside the runner's
+#    service, so a runner restart cannot cut a deploy);
+#  - install and remove wait for a running deploy (the deploy lock) before they stop or restart a runner.
 set -eu
 cd "$(dirname "$0")/.."
 . ./scripts/lib.sh
@@ -34,26 +39,48 @@ STACK=$(stack_name)
 DEPLOY_USER=$(id -un)
 ENTRY="$(pwd)/scripts/ci-deploy.sh"
 
-tmpfiles=""; keepdir=""
-cleanup() { for f in $tmpfiles; do rm -f "$f"; done; [ -z "$keepdir" ] || sudo rm -rf "$keepdir"; }
+tmpfiles=""; rootdirs=""
+cleanup() {
+  for f in $tmpfiles; do rm -f "$f"; done
+  for d in $rootdirs; do sudo rm -rf "$d"; done
+}
 trap cleanup EXIT
 newtmp() { t=$(mktemp); tmpfiles="$tmpfiles $t"; printf '%s' "$t"; }
 
 names() { # owner/repo -> dir, user, unit, sudoers file, marker
-  printf '%s' "$1" | grep -Eqx '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' || die "runner: REPO must look like owner/name"
-  key=$(printf '%s' "$1" | tr '/' '-')
-  slug=$(printf '%s' "${1#*/}" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | cut -c1-22)
-  ruser="ghrunner-$slug"
+  printf '%s' "$1" | grep -Eqx '[A-Za-z0-9-]+/[A-Za-z0-9_.-]+' || die "runner: REPO must look like owner/name"
+  owner=${1%%/*}; name=${1#*/}
+  # GitHub owner names have no "_", so owner__name cannot collide
+  key="${owner}__$name"
+  hash=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sha256sum | cut -c1-6)
+  slug=$(printf '%s' "$name" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | cut -c1-12 | sed 's/-*$//')
+  ruser="ghrunner-${slug:-repo}-$hash"
+  [ "${#ruser}" -le 32 ] || die "runner: user name $ruser is too long"
+  printf '%s' "$ruser" | grep -Eqx '[a-z][a-z0-9-]*' || die "runner: bad user name $ruser"
   dir="$BASE/$key"
   unit="actions.runner.$key.service"
-  sudoers="$SUDOERS_DIR/$STACK-deploy-$slug"
+  sudoers="$SUDOERS_DIR/$STACK-deploy-${slug:-repo}-$hash"
   marker="$BASE/.$key.installed"
 }
 
-checkouts() { # the two checkouts and a file each one always has
-  printf '%s\n' "$(cd .. && pwd)/pom.xml"
+# The folder holding each checkout and a file it always has. Fails if a checkout is not where deploy.env says.
+checkouts() {
+  b=$(cd .. && pwd) || die "runner: API checkout not found"
   f=$(env_get deploy.env FRONTEND_DIR ../../frontend)
-  printf '%s\n' "$(cd "$f" 2> /dev/null && pwd || echo "$f")/package.json"
+  w=$(cd "$f" 2> /dev/null && pwd) || die "runner: web checkout $f (FRONTEND_DIR) not found"
+  case "$b$w" in *[[:space:]]*) die "runner: checkout paths must not contain spaces" ;; esac
+  [ -f "$b/pom.xml" ] || die "runner: $b/pom.xml not found; is this the API checkout?"
+  [ -f "$w/package.json" ] || die "runner: $w/package.json not found; is FRONTEND_DIR the web checkout?"
+  printf '%s %s\n' "$b" pom.xml "$w" package.json
+}
+
+# Hold the deploy lock (waiting for a running deploy) before stopping or restarting a runner.
+deploy_lock() {
+  load_env
+  mkdir -p -m 700 "$BACKUP_DIR"
+  exec 8>"$BACKUP_DIR/.deploy.lock"
+  log "runner: waiting for any running deploy to finish"
+  flock -w 3600 8 || die "runner: a deploy has been running for an hour; try again later"
 }
 
 install_runner() {
@@ -67,44 +94,61 @@ install_runner() {
     aarch64|arm64) arch=arm64; sum=$RUNNER_SHA256_ARM64 ;;
     *) die "runner: unsupported CPU $(uname -m)" ;;
   esac
+  co=$(checkouts)
 
-  # 1. the repo's own user, never in the docker group, unable to read the checkouts
+  # 1. the repo's own user, never in the docker group, unable to read the checkouts (fails closed)
   if ! id "$ruser" > /dev/null 2>&1; then
     sudo useradd --system --user-group --create-home --home-dir "/var/lib/$ruser" --shell /usr/sbin/nologin "$ruser"
   fi
   if id -nG "$ruser" | tr ' ' '\n' | grep -qx docker; then
     die "runner: $ruser is in the docker group (that is root on this server); remove it: sudo gpasswd -d $ruser docker"
   fi
-  for f in $(checkouts); do
-    if sudo -u "$ruser" test -r "$f"; then
-      die "runner: $ruser can read $f. The runner of one repo must not read the code or settings of the other. Make the checkouts private to $DEPLOY_USER, e.g.: chmod 700 $(dirname "$(dirname "$f")") (the folder holding both checkouts) or chmod -R o-rwx on each checkout; then run this again"
+  set -- $co
+  while [ "$#" -ge 2 ]; do
+    if sudo -u "$ruser" test -r "$1" || sudo -u "$ruser" test -x "$1" || sudo -u "$ruser" test -r "$1/$2"; then
+      die "runner: $ruser can read $1. The runner of one repo must not read the code or settings of either. Make the checkouts private to $DEPLOY_USER, e.g.: chmod 700 $(dirname "$1") (the folder holding both checkouts) or chmod -R o-rwx $1; then run this again"
     fi
+    shift 2
   done
 
-  # 2. runner files: unpacked by root into a fresh root-owned folder (also repairs a half-finished install or upgrades)
+  # deploys run in the deploy user's own systemd instance (ci-deploy.sh), which must outlive logins
+  sudo loginctl enable-linger "$DEPLOY_USER"
+
+  # from here on: no deploy may be running while a runner is stopped, restarted or reinstalled
+  deploy_lock
+  changed=""
+
+  # 2. runner files (fresh install, upgrade or repair of a half-finished one)
   if [ "$(sudo cat "$marker" 2> /dev/null || true)" != "$RUNNER_VERSION" ]; then
+    changed=1
     tgz=$(newtmp)
     curl -fsSL -o "$tgz" "https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-linux-$arch-$RUNNER_VERSION.tar.gz"
     echo "$sum  $tgz" | sha256sum -c --quiet - || die "runner: download does not match the pinned SHA-256; not installed"
     sudo install -d -o root -g root -m 755 "$BASE"
-    keepdir=$(sudo mktemp -d)        # root-only (700): holds the runner's credentials during a reinstall
-    if sudo test -s "$dir/.runner" && ! sudo test -L "$dir/.runner"; then
-      # upgrade/repair of a registered runner: keep its registration (regular files only, never links)
+    sudo systemctl stop "$unit" 2> /dev/null || true
+    # root-only staging folder: nobody else can put anything in it before root has finished with it
+    stage=$(sudo mktemp -d "$BASE/.stage.XXXXXX"); rootdirs="$rootdirs $stage"
+    sudo tar -xzf "$tgz" -C "$stage" --no-same-owner
+    sudo find "$stage" -mindepth 1 ! -type l -exec chmod go-w {} +
+    sudo "$stage/bin/installdependencies.sh" > /dev/null
+    sudo install -d -o "$ruser" -g "$ruser" -m 750 "$stage/_work" "$stage/_diag"
+    # keep an existing registration: read AS the runner user (a link it planted gives it nothing it could not read)
+    if sudo test -d "$dir"; then
       for f in .runner .credentials .credentials_rsaparams; do
-        if sudo test -f "$dir/$f" && ! sudo test -L "$dir/$f"; then sudo cp "$dir/$f" "$keepdir/$f"; fi
+        k=$(newtmp)
+        if sudo -u "$ruser" cat "$dir/$f" > "$k" 2> /dev/null && [ -s "$k" ]; then
+          sudo install -o "$ruser" -g "$ruser" -m 600 "$k" "$stage/$f"
+        fi
       done
     fi
-    sudo systemctl stop "$unit" 2> /dev/null || true
-    sudo rm -rf "$dir" "$marker"       # rm never follows links
-    sudo install -d -o root -g "$ruser" -m 1770 "$dir"
-    sudo tar -xzf "$tgz" -C "$dir" --no-same-owner      # root-owned, modes as published
-    # nothing unpacked may be writable by anyone but root (find does not follow links)
-    sudo find "$dir" -mindepth 1 ! -type l -exec chmod go-w {} +
-    sudo "$dir/bin/installdependencies.sh" > /dev/null
-    sudo install -d -o "$ruser" -g "$ruser" -m 750 "$dir/_work" "$dir/_diag"
-    for f in .runner .credentials .credentials_rsaparams; do
-      if sudo test -f "$keepdir/$f"; then sudo install -o "$ruser" -g "$ruser" -m 600 "$keepdir/$f" "$dir/$f"; fi
-    done
+    # swap in: the old folder (and anything the runner user created in it) goes away whole
+    if sudo test -e "$dir"; then
+      old=$(sudo mktemp -d "$BASE/.old.XXXXXX"); rootdirs="$rootdirs $old"
+      sudo mv "$dir" "$old/"
+    fi
+    sudo mv "$stage" "$dir"
+    sudo chgrp "$ruser" "$dir"
+    sudo chmod 1770 "$dir"
     printf '%s\n' "$RUNNER_VERSION" | sudo tee "$marker" > /dev/null
   fi
 
@@ -112,11 +156,12 @@ install_runner() {
   if sudo test -s "$dir/.runner" && ! sudo test -L "$dir/.runner"; then
     echo "runner for $repo is already registered (make runner-remove first to register it again)"
   else
+    changed=1
     sudo -u "$ruser" sh -c 'cd "$1" && ./config.sh --unattended --replace --disableupdate --url "https://github.com/$2" --token "$3" --name "$4" --labels "$5" --work _work' \
-      _ "$dir" "$repo" "$token" "$(hostname -s)-$slug" "$LABEL"
+      _ "$dir" "$repo" "$token" "$(hostname -s)-${slug:-repo}" "$LABEL"
   fi
 
-  # 4. systemd unit, root-owned, written here (svc.sh is never used)
+  # 4. systemd unit, root-owned, written here (svc.sh is never used); restarted only when something changed
   u=$(newtmp)
   cat > "$u" <<EOT
 # CICD-01: GitHub Actions runner for $repo (written by deploy/scripts/runner.sh)
@@ -140,27 +185,31 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 EOT
-  sudo install -o root -g root -m 644 "$u" "$UNIT_DIR/$unit"
-  sudo systemctl daemon-reload
+  if ! sudo cmp -s "$u" "$UNIT_DIR/$unit"; then
+    changed=1
+    sudo install -o root -g root -m 644 "$u" "$UNIT_DIR/$unit"
+    sudo systemctl daemon-reload
+  fi
   sudo systemctl enable "$unit"
-  sudo systemctl restart "$unit"
+  if [ -n "$changed" ]; then sudo systemctl restart "$unit"; else sudo systemctl start "$unit"; fi
 
   # 5. the one command this runner may run, as the deploy user, and the wrapper the workflows call
   s=$(newtmp)
   printf '# CICD-01: the runner of %s may run the deploy entrypoint as %s, nothing else.\n%s ALL=(%s) NOPASSWD: %s\n' \
     "$repo" "$DEPLOY_USER" "$ruser" "$DEPLOY_USER" "$ENTRY" > "$s"
-  sudo visudo -cqf "$s" || die "runner: generated sudoers rule is invalid; nothing installed"
+  sudo visudo -cqf "$s" > /dev/null || die "runner: generated sudoers rule is invalid; nothing installed"
   sudo install -o root -g root -m 440 "$s" "$sudoers"
   w=$(newtmp)
   printf '#!/bin/sh\n# CICD-01: deploy entrypoint for the CI runners (see %s/%s-deploy-*)\nexec sudo -n -u %s %s "$@"\n' \
     "$SUDOERS_DIR" "$STACK" "$DEPLOY_USER" "$ENTRY" > "$w"
   sudo install -o root -g root -m 755 "$w" "$WRAPPER"
-  echo "runner for $repo runs as $ruser with label '$LABEL'; the only command it may run: $WRAPPER <app> <commit>"
+  echo "runner for $repo runs as $ruser with label '$LABEL'${changed:+ (restarted)}; the only command it may run: $WRAPPER <app> <commit>"
 }
 
 remove_runner() {
   names "$1"; repo=$1; token=${2:-}
   [ -n "$token" ] || die "runner: TOKEN is required (repo Settings > Actions > Runners > the runner > Remove)"
+  deploy_lock
   sudo systemctl disable --now "$unit" 2> /dev/null || true
   sudo rm -f "$UNIT_DIR/$unit"
   sudo systemctl daemon-reload

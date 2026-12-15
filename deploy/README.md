@@ -104,7 +104,7 @@ that brings them still runs with the previous files, so a compose change takes e
    make runner-install REPO=<owner>/<web repo>  TOKEN=<token>
    ```
    Get each token from the repo's Settings → Actions → Runners → New self-hosted runner (it is valid for one hour).
-   For each repo this creates its own system user `ghrunner-<repo>`, checks that user **cannot read either checkout**
+   For each repo this creates its own system user `ghrunner-<repo>-<hash>`, checks that user **cannot read either checkout**
    (it stops and says how to fix the permissions if it can: keep the folder holding both checkouts at mode 700, owned by
    the deploy user), downloads the pinned runner release (checked against its SHA-256), registers the runner with the
    label `prod-deploy`, starts it as a systemd service (it survives reboots) and installs its deploy rule.
@@ -144,12 +144,12 @@ request being built. So:
 
 What a misused runner can still do is limited:
 
-- Each repo's runner has its own user, `ghrunner-<repo>`, so the public repo's runner cannot touch the private one's
+- Each repo's runner has its own user, `ghrunner-<repo>-<hash>`, so the public repo's runner cannot touch the private one's
   work folder. Neither user is in the `docker` group (Docker access is root access on the server).
 - They cannot read the checkouts (install checks it), `deploy/*.env` (mode 600) or the backups (mode 700). Keep it that
   way: **the checkouts must never be readable by the runner users**.
 - The runner's own files are root-owned: a job cannot change the runner program or its systemd unit.
-- Their only extra right is one sudoers rule each (`/etc/sudoers.d/<STACK_NAME>-deploy-<repo>`): run
+- Their only extra right is one sudoers rule each (`/etc/sudoers.d/<STACK_NAME>-deploy-<repo>-<hash>`): run
   `scripts/ci-deploy.sh` as the deploy user (`/usr/local/bin/prod-deploy` is the wrapper the workflows call). It
   accepts exactly `backend|frontend <40-character commit>`, and only the commit `production` points at right now. So a
   misused runner can at most redeploy the current production commit; it cannot roll back or deploy anything else.
@@ -167,11 +167,18 @@ What a misused runner can still do is limited:
   (172.16.0.0/12 is Docker's default range; check yours with `docker network inspect`.) The runners keep their
   internet access, which they need to talk to GitHub.
 
+**Upgrading a server set up before the Redis password** (`REDIS_PASSWORD`): run `make init` (it adds a generated
+password to `backend.env` and keeps everything else), then `make up` (recreates Redis and the API with it). Cached
+sessions and codes in Redis are kept.
+
 The registration token is passed on the command line and is briefly visible to other users of the server in the process
 list; it expires after an hour and only registers a runner. The runners never update themselves (`--disableupdate`):
 GitHub stops sending jobs to a runner that is too far behind, so bump the pinned version when GitHub warns about it.
-A runner restart (upgrade, `systemctl restart`) stops every process of that runner, including a deploy it started: do
-it when no deploy is running.
+Deploys started by CI run in the deploy user's own systemd instance (`systemd-run --user`; `make runner-install`
+turns on lingering for the deploy user so that instance always exists), not inside the runner's service, so stopping or
+restarting a runner cannot cut a deploy half-way. `make runner-install` and `make runner-remove` also wait for a
+running deploy before they stop or restart a runner, and a re-run that changes nothing does not restart it. A server
+reboot during a deploy can still interrupt one: check `make status` afterwards and `make deploy` again if needed.
 
 Remove a runner with `make runner-remove REPO=<owner>/<repo> TOKEN=<removal token>` (same Settings page, Remove). This also
 removes its user and deploy rule; when the last one is gone, `prod-deploy` is removed too.

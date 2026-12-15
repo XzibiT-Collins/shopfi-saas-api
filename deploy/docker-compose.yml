@@ -40,7 +40,10 @@ services:
     command:
       - sh
       - -c
-      - umask 077 && printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf && exec redis-server /tmp/redis.conf --appendonly yes
+      # the image's entrypoint sees a *.conf first argument, runs redis-server and drops to the redis user (gosu)
+      - >-
+        umask 077 && printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf && chown redis /tmp/redis.conf
+        && exec docker-entrypoint.sh /tmp/redis.conf --appendonly yes
     volumes:
       - redis_data:/data
     healthcheck:

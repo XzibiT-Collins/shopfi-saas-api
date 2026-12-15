@@ -29,9 +29,10 @@ healthy() {
   if [ "$svc" = backend ]; then url="http://127.0.0.1:$(env_get deploy.env API_PORT 8080)/actuator/health"
   else url="http://127.0.0.1:$(env_get deploy.env WEB_PORT 3000)/healthz"; fi
   i=0
-  while [ "$i" -lt "${HEALTH_TRIES:-60}" ]; do
+  tries=${HEALTH_TRIES:-$(env_get deploy.env HEALTH_TRIES 60)}; every=${HEALTH_INTERVAL:-$(env_get deploy.env HEALTH_INTERVAL 5)}
+  while [ "$i" -lt "$tries" ]; do
     if curl -fs -o /dev/null "$url"; then return 0; fi
-    i=$((i + 1)); sleep "${HEALTH_INTERVAL:-5}"
+    i=$((i + 1)); sleep "$every"
   done
   return 1
 }

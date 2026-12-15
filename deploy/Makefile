@@ -28,7 +28,9 @@ init: ## first run: create deploy.env, backend.env and frontend.env from the exa
 	  if [ -f $$f.env ]; then echo "$$f.env exists, kept"; else cp $$f.env.example $$f.env && chmod 600 $$f.env && echo "created $$f.env: fill it in"; fi; \
 	done
 	@if grep -Eq '^REDIS_PASSWORD=$$' backend.env; then \
-	  p=$$(openssl rand -hex 32) && sed -i "s/^REDIS_PASSWORD=$$/REDIS_PASSWORD=$$p/" backend.env && echo "generated REDIS_PASSWORD in backend.env"; fi
+	  p=$$(openssl rand -hex 32) && sed -i "s/^REDIS_PASSWORD=$$/REDIS_PASSWORD=$$p/" backend.env && echo "generated REDIS_PASSWORD in backend.env"; \
+	elif ! grep -Eq '^REDIS_PASSWORD=' backend.env; then \
+	  p=$$(openssl rand -hex 32) && printf '\n# Password of the Redis container (added by make init)\nREDIS_PASSWORD=%s\n' "$$p" >> backend.env && echo "added REDIS_PASSWORD to backend.env"; fi
 
 check: ## check Docker, the env files and required values
 	@command -v docker >/dev/null || { echo "Docker is not installed: https://docs.docker.com/engine/install/"; exit 1; }
