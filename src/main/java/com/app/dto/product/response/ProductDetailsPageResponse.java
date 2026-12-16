@@ -31,7 +31,10 @@ public record ProductDetailsPageResponse(
         String currency,
         String seoTitle,
         String seoDescription,
-        String imageAlt
+        String imageAlt,
+        // MEDIA-01: the additional images after the main one (productImageUrl / imageAlt), position 1..4 in display
+        // order; [] when none (never null)
+        java.util.List<ProductImageResponse> images
 ) implements Serializable {
     private static final long serialVersionUID = 1L;
 }

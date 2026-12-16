@@ -88,6 +88,12 @@ public class ProductMapper {
     }
 
     public static ProductDetails toProductDetails(Product product, EffectivePrice effectivePrice){
+        return toProductDetails(product, effectivePrice, java.util.List.of());
+    }
+
+    /** MEDIA-01: {@code images} are the product's additional images, already in position order. */
+    public static ProductDetails toProductDetails(Product product, EffectivePrice effectivePrice,
+                                                  java.util.List<com.app.dto.product.response.ProductImageResponse> images){
         Category category = product.getCategory();
         int stockQuantity = product.getStockQuantity() != null ? product.getStockQuantity() : 0;
         return ProductDetails.builder()
@@ -96,12 +102,7 @@ public class ProductMapper {
                 .productShortDescription(product.getShortDescription())
                 .productDescription(product.getDescription())
                 .productImageUrl(product.getImageUrl())
-                .category(category != null ? CategoryResponse.builder()
-                        .categoryName(category.getName())
-                        .categoryId(category.getId())
-                        .description(category.getDescription())
-                        .slug(category.getSlug())
-                        .build(): null)
+                .category(category != null ? CategoryMapper.toResponse(category) : null)
                 .sellingPrice(effectivePrice.effectiveDisplay())
                 .originalPrice(effectivePrice.originalDisplay())
                 .onSale(effectivePrice.onSale())
@@ -129,6 +130,15 @@ public class ProductMapper {
                 .seoDescription(product.getSeoDescription())
                 .imageAlt(product.getImageAlt())
                 .barcode(product.getBarcode())
+                .images(images == null ? java.util.List.of() : java.util.List.copyOf(images))
                 .build();
+    }
+
+    /** MEDIA-01: the response rows of a product's additional images (already ordered by position). */
+    public static java.util.List<com.app.dto.product.response.ProductImageResponse> toImageResponses(
+            java.util.List<com.app.model.ProductImage> images) {
+        return images.stream()
+                .map(i -> new com.app.dto.product.response.ProductImageResponse(i.getId(), i.getUrl(), i.getAlt(), i.getPosition()))
+                .toList();
     }
 }

@@ -21,6 +21,7 @@ import java.util.List;
 public class ProductCatalogCacheService {
     private final ProductRepository productRepository;
     private final EffectivePriceService effectivePriceService;
+    private final com.app.repository.ProductImageRepository productImageRepository; // MEDIA-01
 
     @Cacheable(cacheNames = CatalogCaches.PUBLIC_FEATURED)
     public List<PublicProductListing> getFeaturedProducts() {
@@ -74,6 +75,7 @@ public class ProductCatalogCacheService {
                 .seoTitle(product.getSeoTitle())
                 .seoDescription(product.getSeoDescription())
                 .imageAlt(product.getImageAlt())
+                .images(ProductMapper.toImageResponses(productImageRepository.findByProductIdOrderByPositionAsc(product.getId())))
                 .build();
     }
 }

@@ -45,5 +45,8 @@ public record ProductDetails(
         String seoDescription,
         String imageAlt,
         // BARCODE-01 (admin only): canonical barcode, null when the product has none
-        String barcode
+        String barcode,
+        // MEDIA-01: the additional images (not the main one, which is productImageUrl / imageAlt), position 1..4 in
+        // display order; [] when none (never null)
+        java.util.List<ProductImageResponse> images
 ) {}

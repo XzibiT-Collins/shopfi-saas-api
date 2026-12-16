@@ -653,12 +653,14 @@ class AdminOrderIntegrationTest extends AbstractCheckoutIntegrationTest {
     void sortWhitelistIsHonouredWithDeterministicTieBreak() throws Exception {
         List<Placed> os = three();
         List<String> numbers = new ArrayList<>(os.stream().map(Placed::orderNumber).toList());
-        List<String> asc = listNumbers("sort=orderNumber,asc");
-        List<String> sorted = new ArrayList<>(numbers);
-        java.util.Collections.sort(sorted);
-        assertThat(asc).containsExactlyElementsOf(sorted);
-        java.util.Collections.reverse(sorted);
-        assertThat(listNumbers("sort=orderNumber,desc")).containsExactlyElementsOf(sorted);
+        // MEDIA-01 (owner item 7): the order id / order number are no longer client sorts
+        for (String gone : new String[]{"orderNumber,asc", "orderNumber,desc", "id,asc", "id,desc", "id"}) {
+            MvcResult r = mvc.perform(admin(get("/api/v1/order/all?sort=" + gone))).andReturn();
+            assertThat(status(r)).as(gone).isEqualTo(400);
+            assertThat(code(r)).isEqualTo("INVALID_SORT");
+            assertThat(body(r).get("description").asText()).as(gone)
+                    .isEqualTo("Unsupported sort property. Allowed: createdAt, deliveryStatus, status.");
+        }
 
         // default: newest first
         List<String> byId = new ArrayList<>(numbers);

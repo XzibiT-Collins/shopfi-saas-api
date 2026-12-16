@@ -104,7 +104,7 @@ class CatalogCacheAndVisibilityIntegrationTest extends AbstractCheckoutIntegrati
     @Test
     void catalogCacheNamesAreTheThreePublicOnes() {
         assertThat(com.app.service.CatalogCaches.PUBLIC_CATALOG)
-                .containsExactly("publicCustomerProductListings", "publicFeaturedProducts", "productDetailsPageV2");
+                .containsExactly("publicCustomerProductListings", "publicFeaturedProducts", "productDetailsPageV3");
     }
 
     private Map<String, Object> discountBody() {
@@ -212,14 +212,14 @@ class CatalogCacheAndVisibilityIntegrationTest extends AbstractCheckoutIntegrati
         assertThat(anon("/api/v1/product/listing").getResponse().getStatus()).isEqualTo(200);
         assertThat(anon("/api/v1/product/featured").getResponse().getStatus()).isEqualTo(200);
         assertThat(anon("/api/v1/product/" + slug(p)).getResponse().getStatus()).isEqualTo(200);
-        assertThat(cache("productDetailsPageV2").get(slug(p))).as("detail cached").isNotNull();
+        assertThat(cache("productDetailsPageV3").get(slug(p))).as("detail cached").isNotNull();
         long id = category("AMBER-" + tag);
 
         MvcResult r = asAdmin(put("/api/v1/category/update/" + id).contentType("application/json")
                 .content(json.writeValueAsString(Map.of("categoryName", "Resin-" + tag, "description", "cat02"))));
         assertThat(r.getResponse().getStatus()).isEqualTo(200);
 
-        assertThat(cache("productDetailsPageV2").get(slug(p))).as("detail evicted").isNull();
+        assertThat(cache("productDetailsPageV3").get(slug(p))).as("detail evicted").isNull();
         for (String n : CATALOG_CACHES) {
             assertThat(((java.util.Map<?, ?>) cache(n).getNativeCache())).as(n + " emptied").isEmpty();
         }
@@ -254,7 +254,7 @@ class CatalogCacheAndVisibilityIntegrationTest extends AbstractCheckoutIntegrati
         jdbc.update("UPDATE tenant_acme.products SET category_id = ?, is_featured = true WHERE id = ?", id, p);
         // warm all three caches with the old name
         assertThat(publicCategoryNames(p)).containsOnly("CEDAR-" + tag);
-        assertThat(cache("productDetailsPageV2").get(slug(p))).as("detail cached").isNotNull();
+        assertThat(cache("productDetailsPageV3").get(slug(p))).as("detail cached").isNotNull();
 
         MvcResult r = asAdmin(put("/api/v1/category/update/" + id).contentType("application/json")
                 .content(json.writeValueAsString(Map.of("categoryName", "Vetiver-" + tag, "description", "cat02"))));
@@ -303,7 +303,7 @@ class CatalogCacheAndVisibilityIntegrationTest extends AbstractCheckoutIntegrati
             MvcResult r = anon("/api/v1/product/" + slug(hidden));
             assertThat(r.getResponse().getStatus()).as("detail of hidden " + hidden).isEqualTo(404);
             assertThat(r.getResponse().getContentAsString()).doesNotContain(slug(hidden).substring(0, 10) + "\"");
-            assertThat(cache("productDetailsPageV2").get(slug(hidden))).as("a 404 is not cached").isNull();
+            assertThat(cache("productDetailsPageV3").get(slug(hidden))).as("a 404 is not cached").isNull();
         }
         // the product listing hides them too
         JsonNode listing = body(anon("/api/v1/product/listing")).get("data").get("content");

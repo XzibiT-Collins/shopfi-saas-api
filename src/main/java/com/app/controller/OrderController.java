@@ -28,6 +28,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class OrderController {
     private final OrderService orderService;
+    private final com.app.service.OrderReceiptService orderReceiptService;
 
     @PreAuthorize("hasRole('CUSTOMER')")
     @GetMapping("/my-orders")
@@ -43,6 +44,19 @@ public class OrderController {
         return ResponseEntity.ok().body(
                 CustomApiResponse.success(orderService.getOrderByOrderNumber(orderNumber))
         );
+    }
+
+    /**
+     * MEDIA-01: the printable receipt of an online order (docs/api/orders.md#online-order-receipt-media-01). ADMIN: any
+     * order of the store; FRONT_DESK: any order, with ONLINE_ORDER_RECEIPT_VIEW (service check); CUSTOMER: own orders
+     * only (404 otherwise).
+     */
+    @PreAuthorize("hasAnyRole('CUSTOMER','ADMIN','FRONT_DESK')")
+    @GetMapping("/{orderNumber}/receipt")
+    public ResponseEntity<CustomApiResponse<com.app.dto.order.receipt.OrderReceiptResponse>> getOrderReceipt(@PathVariable String orderNumber){
+        return ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(CustomApiResponse.success(orderReceiptService.receipt(orderNumber)));
     }
 
     /** Owner cancel of an unpaid order; releases its stock reservation once. 404 for anyone else's order. */

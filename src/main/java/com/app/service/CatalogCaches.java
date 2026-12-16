@@ -16,9 +16,9 @@ public final class CatalogCaches {
     /**
      * SEO-01: renamed from {@code productDetailsPage} when {@code ProductDetailsPageResponse} gained the structured-data
      * fields, so entries cached by the previous release (same serialVersionUID, missing fields) are never read and simply
-     * expire with their TTL.
+     * expire with their TTL. MEDIA-01: renamed again ({@code productDetailsPageV2} -> V3) when it gained {@code images}.
      */
-    public static final String PRODUCT_DETAILS = "productDetailsPageV2";
+    public static final String PRODUCT_DETAILS = "productDetailsPageV3";
 
     public static final List<String> PUBLIC_CATALOG = List.of(PUBLIC_LISTINGS, PUBLIC_FEATURED, PRODUCT_DETAILS);
 

@@ -278,7 +278,8 @@ class CheckoutApiIntegrationTest extends AbstractCheckoutIntegrationTest {
         Customer c = ready("a16@acme.test", p, 1);
         checkout(c, null, null);
         assertThat(mvc.perform(as(get("/api/v1/order/my-orders").param("sort", "createdAt,desc"), c)).andReturn().getResponse().getStatus()).isEqualTo(200);
-        for (String bad : new String[]{"nonsense,asc", "user.password,asc", "totalAmount.amount,desc", "id;drop table orders,asc"}) {
+        for (String bad : new String[]{"nonsense,asc", "user.password,asc", "totalAmount.amount,desc", "id;drop table orders,asc",
+                "id,asc", "orderNumber,desc"}) { // MEDIA-01: no order id / order number sort
             MvcResult r = mvc.perform(as(get("/api/v1/order/my-orders").param("sort", bad), c)).andReturn();
             assertThat(r.getResponse().getStatus()).as(bad).isEqualTo(400);
             assertThat(body(r).at("/data/code").asText()).isEqualTo("INVALID_SORT");
