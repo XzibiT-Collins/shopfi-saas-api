@@ -13,7 +13,12 @@ public final class CatalogCaches {
     /** NEW names since SEC-03b: entries of the old (admin-shaped) DTO live under the old names and are never read. */
     public static final String PUBLIC_LISTINGS = "publicCustomerProductListings";
     public static final String PUBLIC_FEATURED = "publicFeaturedProducts";
-    public static final String PRODUCT_DETAILS = "productDetailsPage";
+    /**
+     * SEO-01: renamed from {@code productDetailsPage} when {@code ProductDetailsPageResponse} gained the structured-data
+     * fields, so entries cached by the previous release (same serialVersionUID, missing fields) are never read and simply
+     * expire with their TTL.
+     */
+    public static final String PRODUCT_DETAILS = "productDetailsPageV2";
 
     public static final List<String> PUBLIC_CATALOG = List.of(PUBLIC_LISTINGS, PUBLIC_FEATURED, PRODUCT_DETAILS);
 

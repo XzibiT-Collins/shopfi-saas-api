@@ -24,7 +24,7 @@ Verified against reflection and `SecurityConfig` (SEC-03b). `AuthorizationMatrix
 
 | Method + path | Why public |
 |---|---|
-| `GET /api/v1/category/all`, `GET /api/v1/product/{featured,listing,search}`, `GET /api/v1/product/{slug}`, `GET /api/v1/theme` | storefront reads (tenant from Origin) |
+| `GET /api/v1/category/all`, `GET /api/v1/product/{featured,listing,search}`, `GET /api/v1/product/{slug}`, `GET /api/v1/theme`, `GET /api/v1/storefront/{seo,sitemap/products,sitemap/categories}` | storefront reads (tenant from Origin) |
 | `POST /api/v1/auth/{register,verify-otp,verify-login-otp,resend-otp,resend-login-otp,login,logout,refresh,forgot-password,reset-password}` | sign-in flow; `GET /auth/me`, `PATCH /auth/me` and `POST /auth/change-password` (API-RD-08) are authenticated; any other `/auth/**` is authenticated |
 | `POST /api/v1/webhook/{token}` | Paystack; per-tenant token + HMAC signature (TENANT-05). Other methods: 401 |
 | `POST /api/v1/platform/auth/{login,refresh,logout}`, `POST /api/v1/platform/onboarding/{signup,verify,resend,find-store,resume,abandon}`, `GET /api/v1/platform/onboarding/status`, `GET /api/v1/platform/onboarding/plans` (PLAN-01, exact path), `GET /api/v1/platform/onboarding/slug-availability` (SLUG-01, exact path), `POST /api/v1/platform/onboarding/card/initialize`, `GET /api/v1/platform/onboarding/card/callback-verify` (BILL-02, exact paths, setup-token header) | platform sign-in and public onboarding (`find-store` is the non-enumerating "Find your store" lookup, API-RD-04); every other `/platform/**` is `SUPER_ADMIN` (including `POST /platform/auth/change-password`, API-RD-07) |
@@ -199,6 +199,11 @@ Pushes use `convertAndSendToUser("<tenant>:<email>", "/queue/notifications", ...
 | StorageLocationController | PATCH | `/api/v1/admin/inventory/locations/{id}/defaults` | authenticated (anyRequest) | `hasRole('ADMIN')` | mutates |
 | StoreThemeController | GET | `/api/v1/theme` | permitAll (GET) | - | reads tenant data (SF-BE-01: response gains themeId; no authz change) |
 | StoreThemeController | PUT | `/api/v1/theme` | ADMIN (PUT) | `hasRole('ADMIN')` | mutates (SF-BE-01: no authz change; body is canonicalized, see theme-contract.md 2.5 and 3.2) |
+| StoreSeoSettingsController | GET | `/api/v1/admin/store-seo` | authenticated (anyRequest) | `hasRole('ADMIN')` | reads tenant data (SEO-01: the store's SEO title and meta description) |
+| StoreSeoSettingsController | PUT | `/api/v1/admin/store-seo` | authenticated (anyRequest) | `hasRole('ADMIN')` | mutates (SEO-01; text cleaned and length-checked server-side) |
+| StorefrontSeoController | GET | `/api/v1/storefront/seo` | permitAll (GET) | - | reads tenant data (SEO-01: store name, canonical origin, SEO text, listed-product count; see storefront-seo.md) |
+| StorefrontSeoController | GET | `/api/v1/storefront/sitemap/products` | permitAll (GET) | - | reads tenant data (SEO-01: slug + updatedAt of active, listed products only) |
+| StorefrontSeoController | GET | `/api/v1/storefront/sitemap/categories` | permitAll (GET) | - | reads tenant data (SEO-01: slug + updatedAt of categories showing a listed product) |
 | SubscriptionController | GET | `/api/v1/admin/subscription` | authenticated (anyRequest) | `hasAnyRole('ADMIN','FRONT_DESK')` | reads the caller's own tenant plan, status and usage counts; tenant from `TenantContext` only; never plan-gated (PLAN-02) |
 | TaxController | GET | `/api/v1/tax` | authenticated (anyRequest) | - | reads tax rates (any signed-in user) |
 | TaxController | POST | `/api/v1/tax/add-tax` | authenticated (anyRequest) | `hasRole('ADMIN')` | mutates |

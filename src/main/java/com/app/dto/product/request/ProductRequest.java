@@ -6,6 +6,8 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import com.app.seo.SeoText;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
@@ -28,5 +30,19 @@ public record ProductRequest(
         Boolean isActive,
         Boolean isEnlisted,
         Boolean isFeatured,
-        @Nullable MultipartFile productImage
-) {}
+        @Nullable MultipartFile productImage,
+        // SEO-01: optional; on update an ABSENT value keeps the stored one and a blank one clears it (cleaned by SeoText)
+        @Nullable @Size(max = SeoText.TITLE_MAX, message = SeoText.TITLE_TOO_LONG) String seoTitle,
+        @Nullable @Size(max = SeoText.DESCRIPTION_MAX, message = SeoText.DESCRIPTION_TOO_LONG) String seoDescription,
+        @Nullable @Size(max = SeoText.ALT_MAX, message = SeoText.ALT_TOO_LONG) String imageAlt
+) {
+    /** The request without the SEO-01 fields (all absent). */
+    public ProductRequest(String productName, String productDescription, String shortDescription, String brand, String size,
+                          CurrencyCode currency, BigDecimal sellingPrice, BigDecimal costPrice, Integer lowStockThreshold,
+                          Long categoryId, Long familyId, String uomCode, Integer conversionFactor, Boolean isNewProduct,
+                          Boolean isActive, Boolean isEnlisted, Boolean isFeatured, MultipartFile productImage) {
+        this(productName, productDescription, shortDescription, brand, size, currency, sellingPrice, costPrice,
+                lowStockThreshold, categoryId, familyId, uomCode, conversionFactor, isNewProduct, isActive, isEnlisted,
+                isFeatured, productImage, null, null, null);
+    }
+}

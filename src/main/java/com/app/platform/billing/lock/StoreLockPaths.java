@@ -25,7 +25,8 @@ public final class StoreLockPaths {
 
     /** Exact paths exempt for GET and HEAD only. */
     static final Set<String> READS = Set.of("/api/v1/admin/subscription", "/api/v1/theme", "/api/v1/category/all",
-            "/api/v1/product/featured", "/api/v1/product/listing", "/api/v1/product/search", "/api/v1/product/by-ids");
+            "/api/v1/product/featured", "/api/v1/product/listing", "/api/v1/product/search", "/api/v1/product/by-ids",
+            "/api/v1/storefront/seo", "/api/v1/storefront/sitemap/products", "/api/v1/storefront/sitemap/categories");
 
     private static final String PRODUCT = "/api/v1/product/";
 

@@ -67,6 +67,13 @@ public class ProductCatalogCacheService {
                 .isOutOfStock(product.getStockQuantity() <= 0)
                 .isFeatured(Boolean.TRUE.equals(product.getIsFeatured()))
                 .slug(product.getSlug())
+                .brand(product.getBrand())
+                .categorySlug(product.getCategory() != null ? product.getCategory().getSlug() : null)
+                .priceAmount(effectivePrice.effectiveAmount())
+                .currency(effectivePrice.currencyCode() != null ? effectivePrice.currencyCode().name() : null)
+                .seoTitle(product.getSeoTitle())
+                .seoDescription(product.getSeoDescription())
+                .imageAlt(product.getImageAlt())
                 .build();
     }
 }

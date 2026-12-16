@@ -145,6 +145,9 @@ public class ProductServiceImpl implements ProductService {
         newProduct.setShortDescription(request.shortDescription());
         newProduct.setSlug(SlugGenerator.generateSlug(name));
         newProduct.setImageUrl(uploadedImageUrl);
+        newProduct.setImageAlt(com.app.seo.SeoText.clean(request.imageAlt()));
+        newProduct.setSeoTitle(com.app.seo.SeoText.clean(request.seoTitle()));
+        newProduct.setSeoDescription(com.app.seo.SeoText.clean(request.seoDescription()));
         newProduct.setPrice(new Money(request.sellingPrice(), request.currency()));
         newProduct.setStockQuantity(0);
         newProduct.setLowStockThreshold(request.lowStockThreshold() != null ? request.lowStockThreshold() : 5);
@@ -585,6 +588,7 @@ public class ProductServiceImpl implements ProductService {
         boolean changed = false;
         changed |= updateNameAndSlug(productToUpdate, request);
         changed |= updateDescriptions(productToUpdate, request);
+        changed |= updateSeoFields(productToUpdate, request);
         changed |= updateFamilyAndUom(productToUpdate, request);
         
         if (productToUpdate.getFamily() != null && productToUpdate.getUnitOfMeasure() != null) {
@@ -682,6 +686,22 @@ public class ProductServiceImpl implements ProductService {
         return changed;
     }
 
+    /** SEO-01: an absent field keeps the stored value; a present one is cleaned (blank clears it). */
+    private boolean updateSeoFields(Product product, ProductRequest request) {
+        boolean changed = false;
+        if (request.seoTitle() != null) {
+            changed |= updateIfChanged(product::getSeoTitle, product::setSeoTitle, com.app.seo.SeoText.clean(request.seoTitle()));
+        }
+        if (request.seoDescription() != null) {
+            changed |= updateIfChanged(product::getSeoDescription, product::setSeoDescription,
+                    com.app.seo.SeoText.clean(request.seoDescription()));
+        }
+        if (request.imageAlt() != null) {
+            changed |= updateIfChanged(product::getImageAlt, product::setImageAlt, com.app.seo.SeoText.clean(request.imageAlt()));
+        }
+        return changed;
+    }
+
     private boolean updatePrices(Product product, ProductRequest request) {
         boolean changed = false;
 
@@ -740,7 +760,13 @@ public class ProductServiceImpl implements ProductService {
         if (image == null || image.isEmpty()) return false;
 
         String uploadedImageUrl = cloudinaryFileUploadUtil.uploadProductImage(image);
-        return updateIfChanged(product::getImageUrl, product::setImageUrl, uploadedImageUrl);
+        boolean changed = updateIfChanged(product::getImageUrl, product::setImageUrl, uploadedImageUrl);
+        // SEO-01: the stored alt text described the OLD photo; a new photo sent without its own alt text has none
+        // (the storefront then falls back to the product name)
+        if (request.imageAlt() == null) {
+            changed |= updateIfChanged(product::getImageAlt, product::setImageAlt, null);
+        }
+        return changed;
     }
 
     private <T> boolean updateIfChanged(Supplier<T> currentValue, Consumer<T> setter, T newValue) {

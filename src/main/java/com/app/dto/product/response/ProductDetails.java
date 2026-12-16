@@ -39,5 +39,9 @@ public record ProductDetails(
         Long familyId,
         Boolean isBaseUnit,
         Integer conversionFactor,
-        String uomCode
+        String uomCode,
+        // SEO-01: owner search-engine text and image alt text (plain text; null when not set)
+        String seoTitle,
+        String seoDescription,
+        String imageAlt
 ) {}
