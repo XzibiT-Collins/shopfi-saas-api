@@ -192,7 +192,7 @@ public class TenantOnboardingService {
                     if (!unfinished(mine, su, awaitingCard(mine.getId()))) {
                         throw emailRegistered();
                     }
-                    if (!d.slug().equals(mine.getSlug()) && tenantRepository.existsBySlug(d.slug())) {
+                    if (!d.slug().equals(mine.getSlug()) && slugHeld(d)) {
                         throw slugTaken();
                     }
                     // AC1: only a fresh code (the resend rules); the stored details, the card token and verified_at stay as they are
@@ -200,7 +200,7 @@ public class TenantOnboardingService {
                     return new SignupOutcome(new OnboardingStatusResponse(d.slug(), TenantStatus.PENDING.name(), null, null,
                             PHASE_RESUME_REQUIRED, null, null, null, null), code, false);
                 }
-                if (tenantRepository.existsBySlug(d.slug())) {
+                if (slugHeld(d)) {
                     throw slugTaken();
                 }
                 // PLAN-08h: the chosen plan, validated in THIS transaction (a plan deactivated meanwhile is refused), or the
@@ -232,6 +232,40 @@ public class TenantOnboardingService {
         }
         log.info("Onboarding signup {} for slug {}", out.created() ? "accepted" : "found an unfinished signup", d.slug());
         return out.response();
+    }
+
+    /**
+     * After the stale-row purge: a tenant holds the slug, or the schema name it maps to (unique too, so a tenant under another slug
+     * can hold it). {@link #slugAvailability} answers the same question read-only via {@link TenantRepository#existsSlugHolder}.
+     */
+    private boolean slugHeld(Details d) {
+        return tenantRepository.existsBySlug(d.slug()) || tenantRepository.existsBySchemaName(d.schemaName());
+    }
+
+    /**
+     * SLUG-01 {@code GET /slug-availability} (onboarding.md 5c): whether {@code POST /signup} would accept this slug right now, with
+     * the signup's own rules: the raw length bound of the request body, {@link TenantSlugs} (INVALID / RESERVED), then taken by a
+     * tenant or an unfinished signup that the signup purge would keep, by slug or by schema name (TAKEN). Reads only, never purges;
+     * the answer carries nothing about a holder. An owner resuming their own unfinished signup sees it TAKEN (no e-mail here).
+     */
+    public com.app.platform.dto.SlugAvailabilityResponse slugAvailability(String raw) {
+        // TenantSignupRequest @Size(max = 40) applies to the raw value, before the trim
+        if (raw == null || raw.length() > TenantSlugs.MAX_LENGTH) {
+            return com.app.platform.dto.SlugAvailabilityResponse.invalid();
+        }
+        String slug;
+        try {
+            slug = TenantSlugs.normalizeSyntax(raw);
+        } catch (InvalidProvisioningRequestException e) {
+            return com.app.platform.dto.SlugAvailabilityResponse.invalid();
+        }
+        if (TenantSlugs.isReserved(slug)) {
+            return com.app.platform.dto.SlugAvailabilityResponse.reserved(slug);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        boolean held = tenantRepository.existsSlugHolder(slug, TenantSlugs.schemaNameFor(slug),
+                now.minusMinutes(props.getUnverifiedPendingTtlMinutes()), now.minusHours(props.getPendingTtlHours()));
+        return held ? com.app.platform.dto.SlugAvailabilityResponse.taken(slug) : com.app.platform.dto.SlugAvailabilityResponse.free(slug);
     }
 
     /** Unfinished = PENDING and either never verified or verified and still waiting for its card (AC1). */
@@ -516,7 +550,7 @@ public class TenantOnboardingService {
             return check;
         }
         // the code is correct: from here a refusal throws, so the transaction rolls back and the code stays usable
-        if (!d.slug().equals(tenant.getSlug()) && tenantRepository.existsBySlug(d.slug())) {
+        if (!d.slug().equals(tenant.getSlug()) && slugHeld(d)) {
             throw slugTaken();
         }
         long planId = planIdFor(d);

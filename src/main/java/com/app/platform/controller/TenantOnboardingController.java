@@ -119,6 +119,28 @@ public class TenantOnboardingController {
     }
 
     /**
+     * SLUG-01 (onboarding.md section 5c): is this store address free right now? Always 200 with {slug, available, reason}; the
+     * per-IP limit is spent BEFORE the lookup, on every call, so a 429 says nothing about the slug. Never cached (no-store):
+     * the answer changes as signups come and go.
+     */
+    @Operation(summary = "Is this store address (slug) free? Same rules and uniqueness check as POST /signup (onboarding.md section 5c)",
+            description = "Public, no auth. Always 200 with data {slug, available, reason}: reason is null when available, else TAKEN "
+                    + "(a tenant or an unfinished signup holds the slug or its schema name), RESERVED or INVALID (slug is then null). "
+                    + "Nothing about the holder is returned. Cache-Control: no-store. Rate limited per client IP (slug-availability-ip, "
+                    + "10 per 60 s by default).")
+    @ApiResponse(responseCode = "200", description = "The answer; Cache-Control: no-store")
+    @ApiResponse(responseCode = "429", description = "Rate limited per client IP (Retry-After)", content = @Content)
+    @GetMapping("/slug-availability")
+    public ResponseEntity<CustomApiResponse<com.app.platform.dto.SlugAvailabilityResponse>> slugAvailability(
+            @io.swagger.v3.oas.annotations.Parameter(description = "The store address as typed; trimmed and lower-cased by the server")
+            @RequestParam(value = "slug", required = false) String slug, HttpServletRequest http) {
+        limiter.checkSlugAvailabilityIp(ClientIps.rateLimitKey(http));
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(CustomApiResponse.success(service.slugAvailability(slug)));
+    }
+
+    /**
      * PLAN-01 public plan list (docs/api/plans.md section 12): public AND active plans in display order, the PUBLIC shape
      * only (no version, admins or tenant counts), plus the feature catalog. No tenant, no cookie (sets none), served from
      * a short in-process cache (at most 60 s stale), per-IP rate limited ({@code plans-ip}).

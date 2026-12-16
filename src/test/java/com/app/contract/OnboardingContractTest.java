@@ -112,6 +112,13 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
         })).andReturn();
     }
 
+    private MvcResult getSlugAvailability(String slug, String ip) throws Exception {
+        return mvc.perform(get(BASE + "/slug-availability").param("slug", slug).with(r -> {
+            r.setRemoteAddr(ip);
+            return r;
+        })).andReturn();
+    }
+
     private static JsonNode body(MvcResult r) throws Exception {
         return MAPPER.readTree(r.getResponse().getContentAsString());
     }
@@ -212,6 +219,14 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
             assertFalse(created.getResponse().getContentAsString().contains(password), "password never echoed");
             assertFalse(created.getResponse().getContentAsString().contains(email), "e-mail never echoed");
             record("status-pending", getStatus(DOC_SLUG, ip), DOC_SLUG);
+
+            // ---- SLUG-01 slug availability: the unfinished signup holds its slug; free, reserved and invalid answers ----
+            MvcResult taken = getSlugAvailability(" ACME-Store ", ip);
+            assertEquals("no-store", taken.getResponse().getHeader("Cache-Control"));
+            record("slug-availability-taken", taken, DOC_SLUG);
+            record("slug-availability-available", getSlugAvailability("Fresh-Shop", ip), "none");
+            record("slug-availability-reserved", getSlugAvailability("admin", ip), "none");
+            record("slug-availability-invalid", getSlugAvailability("bad_slug!", ip), "none");
 
             // ---- SIGNUP-RESUME-01: the same e-mail again is the resume answer (200), the slug with another e-mail is 409 ----
             record("signup-resume-required", postJson("/signup", signup.toString(), ip), DOC_SLUG);
@@ -619,6 +634,7 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
                 "/api/v1/platform/onboarding/resend", "/api/v1/platform/onboarding/status",
                 "/api/v1/platform/onboarding/find-store", "/api/v1/platform/onboarding/plans",
                 "/api/v1/platform/onboarding/resume", "/api/v1/platform/onboarding/abandon",
+                "/api/v1/platform/onboarding/slug-availability",
                 "/api/v1/platform/onboarding/card/initialize", "/api/v1/platform/onboarding/card/callback-verify"), fieldNames(paths));
         assertTrue(paths.get(BASE + "/card/initialize").get("post").get("responses").has("200")); // BILL-02
         assertTrue(paths.get(BASE + "/card/initialize").get("post").get("responses").has("429"));
@@ -637,6 +653,8 @@ class OnboardingContractTest extends AbstractPostgresIntegrationTest {
         assertTrue(paths.get(BASE + "/resend").get("post").get("responses").has("202"));
         assertTrue(paths.get(BASE + "/status").get("get").get("responses").has("404"));
         assertTrue(paths.get(BASE + "/status").get("get").get("responses").has("429"));
+        assertTrue(paths.get(BASE + "/slug-availability").get("get").get("responses").has("200")); // SLUG-01
+        assertTrue(paths.get(BASE + "/slug-availability").get("get").get("responses").has("429"));
         JsonNode schemas = filtered.get("components").get("schemas");
         for (String s : List.of("TenantSignupRequest", "TenantVerifyRequest", "TenantResendRequest", "StoreLookupRequest",
                 "TenantResumeRequest", "TenantAbandonRequest")) {
