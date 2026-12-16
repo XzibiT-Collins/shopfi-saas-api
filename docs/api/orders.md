@@ -80,7 +80,7 @@ tenant is a 404 `ORDER_NOT_FOUND` exactly like a non-existent one (see [authoriz
 
 | Query | Meaning |
 |---|---|
-| `paymentStatus`, `orderStatus` | exact filters (`orderStatus` is the delivery status), as before |
+| `paymentStatus`, `orderStatus` | exact filters (`orderStatus` is the delivery status), as before; both together are ANDed, e.g. `?orderStatus=PENDING&paymentStatus=COMPLETED` = paid orders awaiting delivery (the dashboard's `totalPendingOrders`, [metrics.md](metrics.md), MEDIA-01) |
 | `from`, `to` | order time range. Each is an ISO-8601 date (`2026-11-01`, a UTC day) or a date-time with offset (`2026-11-01T10:00:00Z`; encode `+` as `%2B`). `from` is inclusive; `to` as a **date includes that whole day**, as a **date-time is exclusive**. Unparseable: 400 `INVALID_DATE_FILTER`; `from` not before `to`: 400 `INVALID_DATE_RANGE` |
 | `q` | text search, case-insensitive *contains* over the **order number, the delivery recipient name, the delivery phone number and the account e-mail**. `%`, `_` and `\` match literally. Blank = no search; more than 100 characters or any control character: 400 `INVALID_SEARCH` (never truncated) |
 | `sort` | `createdAt` (default, descending), `status`, `deliveryStatus`, as `?sort=createdAt,desc`. The unique `id` is always the final tie-break, so pages never reorder (also on `GET /order/my-orders`, ORD-05b). Any other property: 400 `INVALID_SORT` (description `Unsupported sort property. Allowed: createdAt, deliveryStatus, status.`). **MEDIA-01 (owner request 2026-12-16): `orderNumber` and `id` are no longer accepted (400 `INVALID_SORT`)**; the order page has no order id sort. **Before ORD-01 the sort was silently ignored.** `status` is the **payment** status column (not the delivery status; sort by `deliveryStatus` for that). Both are stored as text, so an enum sorts by NAME, not by declaration order: `status` ascending is `CANCELLED`, `COMPLETED`, `FAILED`, `INITIATED`, `PENDING`; `deliveryStatus` ascending is `CANCELLED`, `DELIVERED`, `OUT_FOR_DELIVERY`, `PACKING`, `PENDING`, `RETURNED`. |
@@ -338,6 +338,57 @@ audit trail). A negative or non-numeric value stops the application from startin
 * Concurrency: the order row lock is taken first, then products / inventory layers, location ledger, ledger accounts and
   the coupon last (the global lock order of [checkout.md](checkout.md)), so a return racing a refund acknowledgement, a
   status change or a payment webhook serialises and nothing is applied twice.
+
+## GET /api/v1/order/{orderNumber}/receipt (ADMIN, FRONT_DESK, CUSTOMER; MEDIA-01)
+
+<a id="online-order-receipt-media-01"></a>
+A printable receipt of one **online** order (the walk-in receipt stays `GET /api/v1/walk-in/...`, [walk-in.md](walk-in.md)).
+
+| Caller | Gets |
+|---|---|
+| `ADMIN` | any order of the store |
+| `FRONT_DESK` | any order of the store **only with** the permission `ONLINE_ORDER_RECEIPT_VIEW` ([auth-me.md](auth-me.md)); without it `403` before any lookup. Not granted by default |
+| `CUSTOMER` | own orders only; another customer's order is `404 ORDER_NOT_FOUND` (never `403`, so order numbers cannot be probed) |
+| anonymous | `401` |
+
+Another store's order number is `404 ORDER_NOT_FOUND` (schema per tenant). The response is `Cache-Control: no-store`.
+It is served for every payment status (an unpaid order has `paidAt: null`, `paymentStatus` `INITIATED`/`PENDING`/`FAILED`):
+label it "unpaid" in the UI rather than hiding it. There is no delivery fee in the order model, so the receipt has none.
+
+| Field | Meaning |
+|---|---|
+| `storeName` | the store's display name |
+| `orderNumber`, `channel` (`"ONLINE"`), `orderedAt`, `paidAt` | ISO-8601 UTC instants; `paidAt` null until paid |
+| `paymentStatus`, `paymentMethod`, `paymentReference` | from the latest payment of the order; `paymentMethod` as the gateway reported it (e.g. `mobile_money`, `card`) or null |
+| `deliveryStatus` | delivery status |
+| `customerName`, `customerEmail`, `deliveryAddress` | `deliveryAddress` is the `DeliveryDetailResponse` of the order |
+| `items[]` | `productName`, `sku`, `quantity`, `unitPrice`, `totalPrice` (display money strings) |
+| `originalSubtotal`, `automaticDiscountAmount`, `subtotal`, `couponCode`, `discountAmount` | as on `OrderResponse` |
+| `taxes[]`, `totalTaxAmount`, `totalAmount`, `totalAmountValue` (number), `currency` | as on `OrderResponse` |
+| `refundRequired`, `cancelledAt`, `returnedAt` | state flags for a "cancelled" / "returned" stamp |
+
+Example (from `OrderReceiptIntegrationTest`, address shortened):
+
+```json
+{
+  "description": null,
+  "data": {
+    "storeName": "acme", "orderNumber": "PB-20261216-TKJ3EPGZ3H", "channel": "ONLINE",
+    "orderedAt": "2026-12-16T23:04:11.569974Z", "paidAt": "2026-12-16T10:15:00Z",
+    "paymentStatus": "COMPLETED", "paymentMethod": "mobile_money", "paymentReference": "T81934ef6ba92",
+    "deliveryStatus": "PENDING", "customerName": "Cust", "customerEmail": "rcpt1@acme.test",
+    "deliveryAddress": { "recipientName": "Cust", "phoneNumber": "0200000000", "addressLine1": "1 Main St", "city": "Accra", "region": "Greater Accra" },
+    "items": [
+      { "productName": "Receipt Soap", "sku": "receipt-soap-501f72", "quantity": 1, "unitPrice": "GHS 3.00", "totalPrice": "GHS 3.00" },
+      { "productName": "Receipt Candle", "sku": "receipt-candle-ebcd96", "quantity": 2, "unitPrice": "GHS 12.50", "totalPrice": "GHS 25.00" }
+    ],
+    "originalSubtotal": "GHS 28.00", "automaticDiscountAmount": "GHS 0.00", "subtotal": "GHS 28.00",
+    "couponCode": null, "discountAmount": "GHS 0.00", "taxes": [], "totalTaxAmount": "GHS 0.00",
+    "totalAmount": "GHS 28.00", "totalAmountValue": 28.0, "currency": "GHS",
+    "refundRequired": false, "cancelledAt": null, "returnedAt": null
+  }
+}
+```
 
 ## Audit trail
 

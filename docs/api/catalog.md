@@ -15,6 +15,7 @@ part, from "Family codes and SKUs", documents product create and family codes (O
 | `PUT` / `DELETE /admin/{productId}/discount` | ADMIN | product discount |
 | `GET /admin/listing`, `GET /admin/search` | ADMIN / ADMIN + FRONT_DESK | admin rows |
 | `GET /admin/lookup?code=` | ADMIN + FRONT_DESK (exactly as `/admin/search`) | one admin row by exact barcode, then SKU (BARCODE-01) |
+| `POST /admin/{productId}/images`, `PUT` / `DELETE /admin/{productId}/images/{imageId}`, `PUT /admin/{productId}/images/order` | ADMIN | additional images (MEDIA-01), see "Product gallery" |
 | `GET /featured`, `/listing`, `/search`, `/by-ids`, `/{slug}` | none | storefront, public rows |
 
 ### Request: `ProductRequest` (create and update, multipart form fields)
@@ -199,6 +200,76 @@ to **8 featured products that are in stock** (stock quantity above zero), so a s
 `inStock=false` (the default) is the unchanged list. Any other value of `inStock` is `400`. Both lists are cached
 separately and evicted together with the rest of the public catalog.
 
+
+<a id="categories-media-01"></a>
+### Categories: names and image (MEDIA-01)
+
+Routes (`/api/v1/category`): `POST /add-category` and `PUT /update/{categoryId}` (ADMIN) accept **either** a JSON body
+(as before) **or** `multipart/form-data`; `GET /all` (public), `GET /{categoryId}` and `DELETE /delete/{categoryId}` (ADMIN)
+are unchanged in shape.
+
+**Names.** Stored as entered: trimmed, inner whitespace collapsed to one space, at most 255 characters (the old forced
+UPPER CASE is gone). Uniqueness is **case-insensitive** (`Kids & Baby` and `KIDS & BABY` clash): `409`
+`data.code = CATEGORY_NAME_TAKEN`, `"A category with this name already exists."`; also enforced by the unique index
+`uq_categories_name_lower` on `lower(name)`, so a race answers the same `409`. Tenant migration
+`V54__category_names_and_image` rewrote existing ALL-CAPS names to `initcap` form (`MEN'S SHOES` -> `Men's Shoes`;
+names with lower-case letters or no letters untouched). If two names became equal ignoring case, the older category keeps
+the name and each later one gets ` (<id>)` appended (`Kids & Baby (3)`). Acronyms become title case (`TV` -> `Tv`): rename
+them in the dashboard if needed.
+
+**Multipart fields** (create and update): `categoryName` (required), `description` (required), `imageAlt` (optional, at
+most 150 characters, cleaned like product SEO text), `removeImage` (optional `true`, update only), `image` (optional file).
+The image follows the product image rules above: PNG/JPEG/WebP by magic bytes else `400`
+`"Category image must be a PNG, JPEG or WebP image"`, more than 5 MB `413` `"Category image must be at most 5 MB"`,
+storage down `502 IMAGE_UPLOAD_FAILED` with nothing saved. On update: a new `image` replaces the old one (the old file is
+deleted from storage after the commit) and takes `imageAlt` (none sent = no alt); `removeImage=true` clears image and alt;
+`image` together with `removeImage=true` is `400` `"Send either an image or removeImage, not both."`; `imageAlt` alone
+changes the alt (blank clears it); nothing sent keeps both. The JSON body takes `categoryName`, `description`, `imageAlt`,
+`removeImage` (no file). Deleting a category deletes its image file after the commit.
+
+**Response** (`CategoryResponse`, admin and public `GET /all`): `categoryId`, `categoryName`, `description`, `slug`,
+**`imageUrl`** (string or `null`), **`imageAlt`** (string or `null`).
+
+```json
+{ "categoryId": 17, "categoryName": "Qmc Watches", "description": "Qmc fixture", "slug": "qmc-watches",
+  "imageUrl": "https://img.test/m1.png", "imageAlt": "Gold watch" }
+```
+
+<a id="product-gallery-media-01"></a>
+### Product gallery (MEDIA-01)
+
+A product has its **main image** (as before: `productImage` part on create/update, `productImageUrl` + `imageAlt` in
+responses) plus **up to 4 additional images**, ordered by `position` 1..4, each with optional alt text (tenant migration
+`V55__product_images`: table `product_images`, `ON DELETE CASCADE` with the product, `UNIQUE (product_id, position)`).
+
+Additional images have their own routes, one file per request: the whole request is capped at 12 MB and one image may be
+5 MB, so a main image plus four extras cannot travel in one create/update request. Every route is ADMIN only and answers
+the product's full list of additional images in position order (`[{imageId, url, alt, position}]`).
+
+| Route | Body | Effect |
+|---|---|---|
+| `POST /api/v1/product/admin/{productId}/images` | multipart: `image` (required file), `imageAlt` (optional) | appends at position n + 1. A fifth image is `409` `data.code = GALLERY_FULL`, `data.max = 4`, `"A product can have at most 4 additional images; remove one first."` (checked before uploading) |
+| `PUT /api/v1/product/admin/{productId}/images/{imageId}` | multipart: `image` (optional), `imageAlt` (optional) | replaces the file and/or the alt; position kept. A new file without `imageAlt` has no alt; `imageAlt` alone changes it (blank clears). Neither: `400` `"Send a new image, alt text, or both."` |
+| `PUT /api/v1/product/admin/{productId}/images/order` | JSON `{"imageIds": [11, 9, 10]}` | new order; the list must name every image of the product exactly once, else `400` `data.code = INVALID_IMAGE_ORDER` |
+| `DELETE /api/v1/product/admin/{productId}/images/{imageId}` | none | removes it; later images move up (positions stay 1..n) |
+
+Image validation is the product image rule (`400` wrong type, `413` over 5 MB, `502 IMAGE_UPLOAD_FAILED`), with the subject
+"Product image". Unknown product (or another store's): `404`; an image that is not this product's: `404`
+`data.code = PRODUCT_IMAGE_NOT_FOUND`. `imageAlt` over 150 characters: `400`. A replaced or removed file is deleted from
+storage after the commit, as are all gallery files when the product is deleted.
+
+**Where it shows.** `images` (additional images only, position order, `[]` when none; the main image is **not** repeated
+in it) is on the admin `GET /main/{productId}` (`ProductDetails`) and the public `GET /{slug}` product page. Listing, search,
+featured and by-ids rows keep the main image only. The storefront should show the main image first, then `images`.
+
+```json
+"productImageUrl": "https://img.test/main.png",
+"imageAlt": "Main vase",
+"images": [
+  { "imageId": 20, "url": "https://img.test/m1.png", "alt": "Vase top", "position": 1 },
+  { "imageId": 21, "url": "https://img.test/m2.png", "alt": null, "position": 2 }
+]
+```
 
 ## Family codes and SKUs
 
