@@ -40,6 +40,13 @@ public abstract class AbstractMediaIntegrationTest extends AbstractCheckoutInteg
     static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13};
     static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16};
 
+    /** Front-desk permission rows reference users (FK); remove them before the base class deletes the users. */
+    @org.junit.jupiter.api.AfterEach
+    void dropPermissionOverrides() {
+        jdbc.update("DELETE FROM tenant_acme.front_desk_user_permission_overrides");
+        jdbc.update("DELETE FROM tenant_bravo.front_desk_user_permission_overrides");
+    }
+
     @BeforeEach
     void fakeStorage() {
         reset(storage);
@@ -74,7 +81,6 @@ public abstract class AbstractMediaIntegrationTest extends AbstractCheckoutInteg
 
     /** A front-desk account of {@code t} holding exactly {@code permissions}. */
     protected Cookie frontDesk(TestTenant t, String email, String... permissions) {
-        jdbc.update("DELETE FROM " + t.schemaName() + ".users WHERE email = ?", email);
         Long id = jdbc.queryForObject("INSERT INTO " + t.schemaName() + ".users (full_name, email, password, roles, is_active, email_verified, created_at) "
                 + "VALUES ('Desk', ?, 'x', 'FRONT_DESK', true, true, now()) RETURNING id", Long.class, email);
         for (String p : permissions) {

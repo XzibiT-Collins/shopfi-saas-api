@@ -260,7 +260,7 @@ class CatalogCacheAndVisibilityIntegrationTest extends AbstractCheckoutIntegrati
                 .content(json.writeValueAsString(Map.of("categoryName", "Vetiver-" + tag, "description", "cat02"))));
         assertThat(r.getResponse().getStatus()).as(r.getResponse().getContentAsString()).isEqualTo(200);
 
-        assertThat(publicCategoryNames(p)).containsOnly("VETIVER-" + tag.toUpperCase());
+        assertThat(publicCategoryNames(p)).containsOnly("Vetiver-" + tag); // MEDIA-01: stored as entered
     }
 
     // ------------------------------------------------------------------ (c) hidden products stay hidden

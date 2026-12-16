@@ -246,6 +246,5 @@ class CategoryMediaIntegrationTest extends AbstractMediaIntegrationTest {
         }
         assertThat(row(id)).containsEntry("name", "Qmc Locked");
         assertThat(row(id).get("image_url")).isNotNull();
-        jdbc.update("DELETE FROM tenant_acme.users WHERE email = 'desk-media01@acme.test'");
     }
 }

@@ -100,6 +100,8 @@ public class CategoryServiceImpl implements CategoryService {
         return categoryRepository.findAll().stream().map(CategoryMapper::toResponse).toList();
     }
 
+    /** Same eviction as the 3-argument overload: a call through this one does not pass the proxy a second time. */
+    @CacheEvict(cacheNames = {CatalogCaches.PUBLIC_LISTINGS, CatalogCaches.PUBLIC_FEATURED, CatalogCaches.PRODUCT_DETAILS}, allEntries = true)
     @Override
     public CategoryResponse updateCategory(Long categoryId, CategoryRequest request) {
         return updateCategory(categoryId, request, null);

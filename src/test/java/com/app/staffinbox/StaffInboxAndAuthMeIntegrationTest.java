@@ -351,7 +351,7 @@ class StaffInboxAndAuthMeIntegrationTest extends AbstractCheckoutIntegrationTest
                 assertThat(routeStatus(route, deskA)).as("everything but %s -> %s".formatted(e.getKey(), route)).isEqualTo(403);
             }
         }
-        assertThat(checked).isEqualTo(15);
+        assertThat(checked).isEqualTo(16); // MEDIA-01: + GET /order/{orderNumber}/receipt
     }
 
     private static final List<String> VIEW_ROUTES = List.of("GET /product/admin/listing", "GET /product/main/{id}",

@@ -3,7 +3,6 @@ package com.app.catalog.media;
 import com.app.support.TestTenant;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.Cookie;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -36,11 +35,6 @@ class ProductGalleryIntegrationTest extends AbstractMediaIntegrationTest {
 
     static final String DESK = "desk-gallery01@acme.test";
     static final String CUSTOMER = "cust-gallery01@acme.test";
-
-    @AfterEach
-    void dropUsers() {
-        jdbc.update("DELETE FROM tenant_acme.users WHERE email IN (?, ?)", DESK, CUSTOMER);
-    }
 
     private String base(long productId) {
         return "/api/v1/product/admin/" + productId + "/images";

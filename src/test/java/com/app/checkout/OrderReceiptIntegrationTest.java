@@ -20,6 +20,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 class OrderReceiptIntegrationTest extends AbstractCheckoutIntegrationTest {
 
+    /** Front-desk permission rows reference users (FK); remove them before the base class deletes the users. */
+    @org.junit.jupiter.api.AfterEach
+    void dropPermissionOverrides() {
+        jdbc.update("DELETE FROM tenant_acme.front_desk_user_permission_overrides");
+        jdbc.update("DELETE FROM tenant_bravo.front_desk_user_permission_overrides");
+    }
+
     private String placeOrder(Customer c, long productId, int qty) throws Exception {
         cart(c, productId, qty);
         MvcResult r = checkout(c, null, null);
