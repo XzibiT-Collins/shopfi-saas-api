@@ -36,6 +36,7 @@ public class ProductMapper {
                 .isBaseUnit(isBaseUnit(product))
                 .conversionFactor(conversionFactor(product))
                 .uomCode(uomCode(product))
+                .barcode(product.getBarcode())
                 .build();
     }
 
@@ -127,6 +128,7 @@ public class ProductMapper {
                 .seoTitle(product.getSeoTitle())
                 .seoDescription(product.getSeoDescription())
                 .imageAlt(product.getImageAlt())
+                .barcode(product.getBarcode())
                 .build();
     }
 }

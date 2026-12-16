@@ -24,6 +24,11 @@ public interface ProductService {
     List<PublicProductListing> getFeaturedProducts(boolean inStockOnly);
 
     PageResponse<ProductListing> searchAdminProducts(Long categoryId, String searchTerm, Pageable pageable);
+    /**
+     * BARCODE-01: the one product whose barcode (normalised, ignoring case) or else SKU (ignoring case) equals {@code code},
+     * as an admin search row. 400 BARCODE_INVALID for a blank / over-long / unprintable code, 404 PRODUCT_CODE_NOT_FOUND.
+     */
+    ProductListing lookupAdminProductByCode(String code);
     ProductDetails getProductDetails(Long productId);
     /** The public product page. Read only: it never counts a view (VIEW-01, see {@link #recordView}). */
     ProductDetailsPageResponse getProductDetailsPage(String slug);

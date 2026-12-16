@@ -125,6 +125,7 @@ class AuthorizationMatrixStructureTest {
         expect(FRONT_DESK, "NotificationController", "getNotifications", "getUnreadCount", "markAsRead", "markAllAsRead");
         expect(FRONT_DESK, "ProductController", "searchAdminProducts", "getAdminProductListings",
                 "getProductDetails"); // PERM-BE: the last two also need PRODUCT_VIEW_ADMIN_CATALOG (service check)
+        expect(FRONT_DESK, "ProductController", "lookupAdminProductByCode"); // BARCODE-01: same access as searchAdminProducts
         expect(FRONT_DESK, "StockConversionController", "getReverseConversionTargetVariants", "convertForward", "convertReverse");
         expect(FRONT_DESK, "StockTransferController", "transfer", "history");
         expect(FRONT_DESK, "StorageLocationController", "list", "get");
@@ -630,7 +631,7 @@ class AuthorizationMatrixStructureTest {
                 "ProductController#getAdminProductListings", "ProductController#getProductDetails",
                 "NotificationController#getNotifications", "NotificationController#getUnreadCount",
                 "NotificationController#markAsRead", "NotificationController#markAllAsRead",
-                "ProductController#searchAdminProducts",
+                "ProductController#searchAdminProducts", "ProductController#lookupAdminProductByCode", // BARCODE-01
                 "StockConversionController#getReverseConversionTargetVariants", "StockConversionController#convertForward",
                 "StockConversionController#convertReverse",
                 "StockTransferController#transfer", "StockTransferController#history",

@@ -34,7 +34,10 @@ public record ProductRequest(
         // SEO-01: optional; on update an ABSENT value keeps the stored one and a blank one clears it (cleaned by SeoText)
         @Nullable @Size(max = SeoText.TITLE_MAX, message = SeoText.TITLE_TOO_LONG) String seoTitle,
         @Nullable @Size(max = SeoText.DESCRIPTION_MAX, message = SeoText.DESCRIPTION_TOO_LONG) String seoDescription,
-        @Nullable @Size(max = SeoText.ALT_MAX, message = SeoText.ALT_TOO_LONG) String imageAlt
+        @Nullable @Size(max = SeoText.ALT_MAX, message = SeoText.ALT_TOO_LONG) String imageAlt,
+        // BARCODE-01: optional; on update an ABSENT value keeps the stored one and a blank one clears it. Normalised and
+        // validated by ProductBarcode (400 BARCODE_INVALID), unique per store (409 BARCODE_IN_USE).
+        @Nullable String barcode
 ) {
     /** The request without the SEO-01 fields (all absent). */
     public ProductRequest(String productName, String productDescription, String shortDescription, String brand, String size,
@@ -43,6 +46,17 @@ public record ProductRequest(
                           Boolean isActive, Boolean isEnlisted, Boolean isFeatured, MultipartFile productImage) {
         this(productName, productDescription, shortDescription, brand, size, currency, sellingPrice, costPrice,
                 lowStockThreshold, categoryId, familyId, uomCode, conversionFactor, isNewProduct, isActive, isEnlisted,
-                isFeatured, productImage, null, null, null);
+                isFeatured, productImage, null, null, null, null);
+    }
+
+    /** The request without the BARCODE-01 field (absent). */
+    public ProductRequest(String productName, String productDescription, String shortDescription, String brand, String size,
+                          CurrencyCode currency, BigDecimal sellingPrice, BigDecimal costPrice, Integer lowStockThreshold,
+                          Long categoryId, Long familyId, String uomCode, Integer conversionFactor, Boolean isNewProduct,
+                          Boolean isActive, Boolean isEnlisted, Boolean isFeatured, MultipartFile productImage,
+                          String seoTitle, String seoDescription, String imageAlt) {
+        this(productName, productDescription, shortDescription, brand, size, currency, sellingPrice, costPrice,
+                lowStockThreshold, categoryId, familyId, uomCode, conversionFactor, isNewProduct, isActive, isEnlisted,
+                isFeatured, productImage, seoTitle, seoDescription, imageAlt, null);
     }
 }

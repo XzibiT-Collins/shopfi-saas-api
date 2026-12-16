@@ -876,4 +876,196 @@ class ProductServiceImplTest {
                 .requireAccess(com.app.enums.FrontDeskPermission.PRODUCT_VIEW_ADMIN_CATALOG);
         org.mockito.Mockito.verifyNoMoreInteractions(frontDeskAccessService);
     }
+
+    // ---------------------------------------------------------------- BARCODE-01
+
+    private static ProductRequest withBarcode(ProductRequest r, String barcode) {
+        return new ProductRequest(r.productName(), r.productDescription(), r.shortDescription(), r.brand(), r.size(),
+                r.currency(), r.sellingPrice(), r.costPrice(), r.lowStockThreshold(), r.categoryId(), r.familyId(),
+                r.uomCode(), r.conversionFactor(), r.isNewProduct(), r.isActive(), r.isEnlisted(), r.isFeatured(),
+                r.productImage(), null, null, null, barcode);
+    }
+
+    private static Product holder() {
+        return Product.builder().id(77L).name("Cola 50cl").sku("COL-123-EA").barcode("0012345678905").build();
+    }
+
+    private static void assertBarcodeInUse(Throwable thrown, String message) {
+        com.app.exception.ApiCodeException e = assertInstanceOf(com.app.exception.ApiCodeException.class, thrown);
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, e.getStatus());
+        assertEquals("BARCODE_IN_USE", e.getCode());
+        assertEquals(message, e.getMessage());
+    }
+
+    @Test
+    void createProduct_storesTheCanonicalBarcode_upcABecomesEan13() {
+        ProductRequest request = withBarcode(buildRequest(true, null, null, null, new BigDecimal("80.00"), false), " 012345678905 ");
+        stubNewFamilyCreate();
+        when(productFamilyRepository.existsByFamilyCode(any())).thenReturn(false);
+
+        ProductDetails result = productService.createProduct(request);
+
+        assertEquals("0012345678905", result.barcode());
+        verify(productRepository).findByBarcodeIgnoringCase("0012345678905");
+    }
+
+    @Test
+    void createProduct_aBarcodeAnotherProductHas_is409NamingIt_beforeTheUploadAndAnyWrite() {
+        ProductRequest request = withBarcode(buildRequest(true, null, null, null, new BigDecimal("80.00"), false), "0012345678905");
+        when(productRepository.findByBarcodeIgnoringCase("0012345678905")).thenReturn(Optional.of(holder()));
+
+        Throwable thrown = assertThrows(RuntimeException.class, () -> productService.createProduct(request));
+
+        assertBarcodeInUse(thrown, "Barcode already used by \"Cola 50cl\" (SKU COL-123-EA)");
+        verifyNoInteractions(cloudinaryFileUploadUtil, productFamilyRepository);
+        verify(productRepository, never()).save(any(Product.class));
+    }
+
+    @Test
+    void createProduct_anInvalidBarcodeIs400_beforeTheUploadAndAnyRead() {
+        ProductRequest request = withBarcode(buildRequest(true, null, null, null, new BigDecimal("80.00"), false), "4006381333932");
+
+        Throwable thrown = assertThrows(RuntimeException.class, () -> productService.createProduct(request));
+
+        com.app.exception.ApiCodeException e = assertInstanceOf(com.app.exception.ApiCodeException.class, thrown);
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, e.getStatus());
+        assertEquals("BARCODE_INVALID", e.getCode());
+        verifyNoInteractions(cloudinaryFileUploadUtil, productRepository);
+    }
+
+    @Test
+    void createProduct_NewFamily_aRaceLostOnTheBarcodeIndexIs409NamingTheWinner_andIsNotRetried() {
+        ProductRequest request = withBarcode(buildRequest(true, null, null, null, new BigDecimal("80.00"), false), "012345678905");
+        stubNewFamilyCreate();
+        when(productFamilyRepository.existsByFamilyCode(any())).thenReturn(false);
+        // the pre-check sees no holder; the concurrent winner commits before our insert
+        when(productRepository.findByBarcodeIgnoringCase("0012345678905")).thenReturn(Optional.empty(), Optional.of(holder()));
+        when(productRepository.save(any(Product.class))).thenThrow(uniqueViolation("uq_products_barcode_lower"));
+
+        Throwable thrown = assertThrows(RuntimeException.class, () -> productService.createProduct(request));
+
+        assertBarcodeInUse(thrown, "Barcode already used by \"Cola 50cl\" (SKU COL-123-EA)");
+        verify(productRepository, times(1)).save(any(Product.class));
+    }
+
+    @Test
+    void createProduct_Variant_aRaceLostOnTheBarcodeIndexIs409_evenWhenTheWinnerIsGoneAgain() {
+        ProductRequest request = withBarcode(buildRequest(false, 5L, "BOX", 6, null, false), "AB-12");
+        when(cloudinaryFileUploadUtil.uploadProductImage(productImage)).thenReturn("http://image.com/new.jpg");
+        when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
+        when(productFamilyRepository.findById(5L)).thenReturn(Optional.of(family));
+        when(unitOfMeasureRepository.findByCode("BOX")).thenReturn(Optional.of(boxUom));
+        when(productRepository.save(any(Product.class))).thenThrow(uniqueViolation("uq_products_barcode_lower"));
+
+        Throwable thrown = assertThrows(RuntimeException.class, () -> productService.createProduct(request));
+
+        assertBarcodeInUse(thrown, "Barcode already used by another product");
+    }
+
+    @Test
+    void updateProduct_absentBarcodeKeeps_blankClears_sameCodeInAnotherSpellingIsNoChange() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(baseProduct));
+        lenient().when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
+        lenient().when(unitOfMeasureRepository.findByCode("BOX")).thenReturn(Optional.of(boxUom));
+        lenient().when(productRepository.save(any(Product.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        lenient().when(productRepository.saveAndFlush(any(Product.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        ProductRequest base = buildRequest(false, 5L, "BOX", 12, new BigDecimal("80.00"), true);
+
+        baseProduct.setBarcode("0012345678905");
+        productService.updateProduct(1L, base);
+        assertEquals("0012345678905", baseProduct.getBarcode());
+
+        productService.updateProduct(1L, withBarcode(base, "012345678905")); // UPC-A spelling of the stored EAN-13
+        assertEquals("0012345678905", baseProduct.getBarcode());
+        verify(productRepository, never()).findByBarcodeIgnoringCase(any());
+
+        productService.updateProduct(1L, withBarcode(base, "  "));
+        assertNull(baseProduct.getBarcode());
+        verify(productRepository).saveAndFlush(baseProduct);
+    }
+
+    @Test
+    void updateProduct_ownBarcodeFoundByTheCheckIsNotAConflict_textCaseChangeIsStored() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(baseProduct));
+        lenient().when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
+        lenient().when(unitOfMeasureRepository.findByCode("BOX")).thenReturn(Optional.of(boxUom));
+        when(productRepository.saveAndFlush(any(Product.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        baseProduct.setBarcode("ab-12");
+        when(productRepository.findByBarcodeIgnoringCase("AB-12")).thenReturn(Optional.of(baseProduct));
+
+        ProductDetails result = productService.updateProduct(1L,
+                withBarcode(buildRequest(false, 5L, "BOX", 12, new BigDecimal("80.00"), true), "AB-12"));
+
+        assertEquals("AB-12", result.barcode());
+    }
+
+    @Test
+    void updateProduct_aBarcodeAnotherProductHasIs409_andNothingIsSaved() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(baseProduct));
+        when(productRepository.findByBarcodeIgnoringCase("0012345678905")).thenReturn(Optional.of(holder()));
+
+        Throwable thrown = assertThrows(RuntimeException.class, () -> productService.updateProduct(1L,
+                withBarcode(buildRequest(false, 5L, "BOX", 12, new BigDecimal("80.00"), true), "012345678905")));
+
+        assertBarcodeInUse(thrown, "Barcode already used by \"Cola 50cl\" (SKU COL-123-EA)");
+        assertNull(baseProduct.getBarcode());
+        verify(productRepository, never()).save(any(Product.class));
+        verify(productRepository, never()).saveAndFlush(any(Product.class));
+    }
+
+    @Test
+    void updateProduct_aRaceLostOnTheBarcodeIndexIs409NamingTheWinner() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(baseProduct));
+        lenient().when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
+        lenient().when(unitOfMeasureRepository.findByCode("BOX")).thenReturn(Optional.of(boxUom));
+        when(productRepository.findByBarcodeIgnoringCase("0012345678905")).thenReturn(Optional.empty(), Optional.of(holder()));
+        when(productRepository.saveAndFlush(any(Product.class))).thenThrow(uniqueViolation("uq_products_barcode_lower"));
+
+        Throwable thrown = assertThrows(RuntimeException.class, () -> productService.updateProduct(1L,
+                withBarcode(buildRequest(false, 5L, "BOX", 12, new BigDecimal("80.00"), true), "0012345678905")));
+
+        assertBarcodeInUse(thrown, "Barcode already used by \"Cola 50cl\" (SKU COL-123-EA)");
+    }
+
+    @Test
+    void updateProduct_anotherConstraintViolationOnTheBarcodeFlushKeepsItsGeneric409Path() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(baseProduct));
+        lenient().when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
+        lenient().when(unitOfMeasureRepository.findByCode("BOX")).thenReturn(Optional.of(boxUom));
+        org.springframework.dao.DataIntegrityViolationException other = uniqueViolation("uc_products_slug");
+        when(productRepository.saveAndFlush(any(Product.class))).thenThrow(other);
+
+        Throwable thrown = assertThrows(RuntimeException.class, () -> productService.updateProduct(1L,
+                withBarcode(buildRequest(false, 5L, "BOX", 12, new BigDecimal("80.00"), true), "AB-12")));
+
+        assertSame(other, thrown);
+    }
+
+    @Test
+    void isBarcodeClash_onlyForTheBarcodeIndex() {
+        assertTrue(ProductServiceImpl.isBarcodeClash(uniqueViolation("uq_products_barcode_lower")));
+        assertTrue(ProductServiceImpl.isBarcodeClash(uniqueViolation("tenant_acme.uq_products_barcode_lower")));
+        assertFalse(ProductServiceImpl.isBarcodeClash(uniqueViolation("uc_products_sku")));
+    }
+
+    @Test
+    void lookup_barcodeFirst_thenSkuIgnoringCase_else404() {
+        Product byBarcode = Product.builder().id(2L).name("By barcode").sku("B-EA").barcode("FAM-001-EA")
+                .price(new Money(new BigDecimal("1.00"), CurrencyCode.USD)).stockQuantity(0).build();
+        when(productRepository.findByBarcodeIgnoringCase("fam-001-ea")).thenReturn(Optional.of(byBarcode));
+        assertEquals(2L, productService.lookupAdminProductByCode(" fam-001-ea ").productId());
+        verify(productRepository, never()).findFirstBySkuIgnoreCaseOrderByIdAsc(any());
+
+        when(productRepository.findByBarcodeIgnoringCase("fam-002-ea")).thenReturn(Optional.empty());
+        when(productRepository.findFirstBySkuIgnoreCaseOrderByIdAsc("fam-002-ea")).thenReturn(Optional.of(baseProduct));
+        assertEquals(1L, productService.lookupAdminProductByCode("fam-002-ea").productId());
+
+        // a wrong GS1 check digit cannot be a stored barcode: only the SKU is tried, and none matches -> 404
+        when(productRepository.findFirstBySkuIgnoreCaseOrderByIdAsc("4006381333932")).thenReturn(Optional.empty());
+        com.app.exception.ApiCodeException e = assertThrows(com.app.exception.ApiCodeException.class,
+                () -> productService.lookupAdminProductByCode("4006381333932"));
+        assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, e.getStatus());
+        assertEquals("PRODUCT_CODE_NOT_FOUND", e.getCode());
+        verify(productRepository, never()).findByBarcodeIgnoringCase("4006381333932");
+    }
 }

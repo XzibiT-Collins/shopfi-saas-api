@@ -64,6 +64,18 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
 
     boolean existsBySku(String sku);
 
+    /**
+     * BARCODE-01: the product whose barcode equals {@code barcode} ignoring case (the canonical form, ProductBarcode); at
+     * most one per store (unique index uq_products_barcode_lower). Category and unit of measure fetched for the admin row.
+     */
+    @EntityGraph(attributePaths = {CATEGORY, UOM})
+    @org.springframework.data.jpa.repository.Query("select p from Product p where lower(p.barcode) = lower(:barcode)")
+    Optional<Product> findByBarcodeIgnoringCase(@org.springframework.data.repository.query.Param("barcode") String barcode);
+
+    /** BARCODE-01: the exact-code lookup's second step, the SKU ignoring case (lowest id first if two differ only in case). */
+    @EntityGraph(attributePaths = {CATEGORY, UOM})
+    Optional<Product> findFirstBySkuIgnoreCaseOrderByIdAsc(String sku);
+
     /** API-03: the other members of a family (delete of its base unit). */
     long countByFamilyAndIdNot(ProductFamily family, Long id);
     /** CAT-02: the family's members with their unit of measure in the same query (available-uoms maps the code). */

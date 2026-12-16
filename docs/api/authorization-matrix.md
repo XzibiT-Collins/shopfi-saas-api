@@ -172,6 +172,7 @@ Pushes use `convertAndSendToUser("<tenant>:<email>", "/queue/notifications", ...
 | ProductController | GET | `/api/v1/product/admin/listing` | ADMIN, FRONT_DESK (GET) | `hasAnyRole('ADMIN','FRONT_DESK')` | reads tenant data; FRONT_DESK also needs `PRODUCT_VIEW_ADMIN_CATALOG` (checked in the service, PERM-BE; ADMIN passes by role) |
 | ProductController | GET | `/api/v1/product/search` | permitAll (GET) | - | reads tenant data (public storefront data) |
 | ProductController | GET | `/api/v1/product/admin/search` | ADMIN, FRONT_DESK (GET) | `hasAnyRole('ADMIN','FRONT_DESK')` | reads tenant data |
+| ProductController | GET | `/api/v1/product/admin/lookup` | ADMIN, FRONT_DESK (GET) | `hasAnyRole('ADMIN','FRONT_DESK')` | reads tenant data (BARCODE-01 exact barcode / SKU lookup for the walk-in scanner, same access as the admin search, [catalog.md](catalog.md#exact-code-lookup-barcode-01)) |
 | ProductController | GET | `/api/v1/product/by-ids` | permitAll (GET) | - | reads tenant data (public storefront data; CAT-07, [contract](catalog-public-lookup-and-views.md)) |
 | ProductController | GET | `/api/v1/product/{slug}` | permitAll (GET) | - | reads tenant data (public storefront data; read only since VIEW-01) |
 | ProductController | POST | `/api/v1/product/{slug}/view` | permitAll (POST, exactly this path) | - | mutates (a view counter; VIEW-01: per client rate limit, 30 min dedupe, tenant scoped, no body, always 204, [contract](catalog-public-lookup-and-views.md)) |

@@ -1,5 +1,6 @@
 package com.app.service;
 
+import com.app.catalog.ProductBarcode;
 import com.app.platform.plan.PlanFeature;
 import com.app.entitlement.EntitlementService;
 import com.app.enums.FrontDeskPermission;
@@ -98,6 +99,9 @@ public class ProductServiceImpl implements ProductService {
         }
         entitlementService.precheckLimitSlot(PlanFeature.MAX_PRODUCTS);
         checkIfImageIsPresentForEcommerceProduct(request);
+        // BARCODE-01: format (400) and duplicate (409) before the upload; the unique index decides a race (below)
+        String barcode = ProductBarcode.normalise(request.barcode());
+        requireBarcodeFree(barcode, null);
 
         String uploadedImageUrl = uploadToCloudIfImageIsPresent(request.productImage());
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
@@ -105,6 +109,9 @@ public class ProductServiceImpl implements ProductService {
             try {
                 return tx.execute(status -> createProductRows(request, uploadedImageUrl));
             } catch (DataIntegrityViolationException e) {
+                if (isBarcodeClash(e)) {
+                    throw barcodeInUse(barcode); // BARCODE-01: a concurrent save took the same barcode
+                }
                 // ORD-02d: two identical concurrent variant adds both pass the existsBySku check; the loser's insert
                 // hits uc_products_sku and gets the documented answer, not the generic 409 constraint text
                 if (isSkuClash(e)) {
@@ -117,6 +124,9 @@ public class ProductServiceImpl implements ProductService {
             try {
                 return tx.execute(status -> createProductRows(request, uploadedImageUrl));
             } catch (DataIntegrityViolationException e) {
+                if (isBarcodeClash(e)) {
+                    throw barcodeInUse(barcode); // BARCODE-01: a concurrent save took the same barcode (never retried)
+                }
                 if (!isFamilyCodeClash(e)) {
                     throw e;
                 }
@@ -148,6 +158,7 @@ public class ProductServiceImpl implements ProductService {
         newProduct.setImageAlt(com.app.seo.SeoText.clean(request.imageAlt()));
         newProduct.setSeoTitle(com.app.seo.SeoText.clean(request.seoTitle()));
         newProduct.setSeoDescription(com.app.seo.SeoText.clean(request.seoDescription()));
+        newProduct.setBarcode(ProductBarcode.normalise(request.barcode()));
         newProduct.setPrice(new Money(request.sellingPrice(), request.currency()));
         newProduct.setStockQuantity(0);
         newProduct.setLowStockThreshold(request.lowStockThreshold() != null ? request.lowStockThreshold() : 5);
@@ -178,6 +189,49 @@ public class ProductServiceImpl implements ProductService {
 
     static String variantExistsMessage(String uomCode) {
         return "Variant with UOM " + uomCode + " already exists for this family.";
+    }
+
+    /** BARCODE-01: the partial unique index of tenant V53 on lower(products.barcode). */
+    static final String BARCODE_INDEX = "uq_products_barcode_lower";
+
+    /** BARCODE-01: a unique violation (SQLState 23505) on the barcode index: a concurrent save took the same barcode. */
+    static boolean isBarcodeClash(DataIntegrityViolationException e) {
+        DbErrorDetails details = DbErrorDetails.of(e);
+        String constraint = details.constraint();
+        return "23505".equals(details.sqlState()) && constraint != null
+                && BARCODE_INDEX.equals(constraint.substring(constraint.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT));
+    }
+
+    /** BARCODE-01: 409 BARCODE_IN_USE when another product (not {@code selfId}) has {@code barcode} (canonical; null = none). */
+    private void requireBarcodeFree(String barcode, Long selfId) {
+        if (barcode == null) {
+            return;
+        }
+        productRepository.findByBarcodeIgnoringCase(barcode)
+                .filter(holder -> !Objects.equals(holder.getId(), selfId))
+                .ifPresent(holder -> {
+                    throw ProductBarcode.inUse(holder.getName(), holder.getSku());
+                });
+    }
+
+    /**
+     * BARCODE-01: the 409 after the unique index refused a save. The failed transaction cannot run queries any more, so
+     * the product holding the barcode is read in a NEW read-only transaction (same tenant: the tenant comes from the
+     * request's TenantContext, not from the transaction).
+     */
+    private ApiCodeException barcodeInUse(String barcode) {
+        log.info("Barcode taken by a concurrent save: answering {}", ProductBarcode.BARCODE_IN_USE);
+        try {
+            TransactionTemplate readTx = new TransactionTemplate(transactionManager);
+            readTx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            readTx.setReadOnly(true);
+            ApiCodeException answer = readTx.execute(status -> productRepository.findByBarcodeIgnoringCase(barcode)
+                    .map(holder -> ProductBarcode.inUse(holder.getName(), holder.getSku()))
+                    .orElseGet(ProductBarcode::inUseByUnknown));
+            return answer != null ? answer : ProductBarcode.inUseByUnknown();
+        } catch (RuntimeException readFailed) {
+            return ProductBarcode.inUseByUnknown();
+        }
     }
 
     /** A unique violation (SQLState 23505) on products.sku: a concurrent create took the same SKU. */
@@ -444,6 +498,18 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public ProductListing lookupAdminProductByCode(String rawCode) {
+        // BARCODE-01: the code itself is never logged
+        String code = ProductBarcode.lookupCode(rawCode);
+        String barcode = ProductBarcode.barcodeKeyForLookup(code);
+        Optional<Product> byBarcode = barcode != null ? productRepository.findByBarcodeIgnoringCase(barcode) : Optional.empty();
+        Product product = byBarcode.or(() -> productRepository.findFirstBySkuIgnoreCaseOrderByIdAsc(code))
+                .orElseThrow(ProductBarcode::notFound);
+        return listingMapper().apply(product);
+    }
+
+    @Override
     public ProductDetails getProductDetails(Long productId) {
         frontDeskAccessService.requireAccess(FrontDeskPermission.PRODUCT_VIEW_ADMIN_CATALOG);
         log.info("Product details requested");
@@ -586,6 +652,9 @@ public class ProductServiceImpl implements ProductService {
 
     private Product checkAndUpdateProductFields(Product productToUpdate, ProductRequest request) {
         boolean changed = false;
+        // BARCODE-01 first: its duplicate check queries products before any other field of this entity is dirty
+        boolean barcodeChanged = updateBarcode(productToUpdate, request);
+        changed |= barcodeChanged;
         changed |= updateNameAndSlug(productToUpdate, request);
         changed |= updateDescriptions(productToUpdate, request);
         changed |= updateSeoFields(productToUpdate, request);
@@ -606,7 +675,35 @@ public class ProductServiceImpl implements ProductService {
         changed |= updateFlags(productToUpdate, request);
         changed |= updateImage(productToUpdate, request);
 
-        return changed ? productRepository.save(productToUpdate) : productToUpdate;
+        if (!changed) {
+            return productToUpdate;
+        }
+        if (!barcodeChanged) {
+            return productRepository.save(productToUpdate);
+        }
+        try {
+            // BARCODE-01: flushed here so a concurrent save of the same barcode (unique index) is the documented 409
+            return productRepository.saveAndFlush(productToUpdate);
+        } catch (DataIntegrityViolationException e) {
+            if (isBarcodeClash(e)) {
+                throw barcodeInUse(productToUpdate.getBarcode());
+            }
+            throw e;
+        }
+    }
+
+    /** BARCODE-01: an absent field keeps the stored barcode; a blank one clears it; anything else is normalised and checked. */
+    private boolean updateBarcode(Product product, ProductRequest request) {
+        if (request.barcode() == null) {
+            return false;
+        }
+        String barcode = ProductBarcode.normalise(request.barcode());
+        if (Objects.equals(barcode, product.getBarcode())) {
+            return false;
+        }
+        requireBarcodeFree(barcode, product.getId());
+        product.setBarcode(barcode);
+        return true;
     }
 
     /**

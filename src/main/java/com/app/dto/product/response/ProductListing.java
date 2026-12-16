@@ -27,7 +27,9 @@ public record ProductListing(
         Long familyId,
         Boolean isBaseUnit,
         Integer conversionFactor,
-        String uomCode
+        String uomCode,
+        // BARCODE-01 (admin only): canonical barcode, null when the product has none
+        String barcode
 ) implements Serializable {
     private static final long serialVersionUID = 1L;
 }

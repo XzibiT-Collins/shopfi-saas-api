@@ -82,6 +82,16 @@ public class ProductController {
         return ResponseEntity.ok().body(CustomApiResponse.success(productService.searchAdminProducts(categoryId, searchTerm, pageable)));
     }
 
+    /**
+     * BARCODE-01: exact code lookup for the walk-in register's scanner (docs/api/catalog.md, "Exact code lookup"): the
+     * barcode first, then the SKU ignoring case. Same access as {@link #searchAdminProducts}.
+     */
+    @PreAuthorize("hasAnyRole('ADMIN','FRONT_DESK')")
+    @GetMapping("/admin/lookup")
+    public ResponseEntity<CustomApiResponse<ProductListing>> lookupAdminProductByCode(@RequestParam String code){
+        return ResponseEntity.ok().body(CustomApiResponse.success(productService.lookupAdminProductByCode(code)));
+    }
+
     /** CAT-07: public lookup by ids (docs/api/catalog-public-lookup-and-views.md). No view is counted. */
     // INTEG-01: the ids are read from the raw request (repeated or comma separated), so springdoc cannot see them:
     // declared here so the OpenAPI document (and the frontend's contract drift check) lists the parameter.
