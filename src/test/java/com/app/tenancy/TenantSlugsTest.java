@@ -84,4 +84,28 @@ class TenantSlugsTest {
     void ddlGuardAcceptsGeneratedNames() {
         assertThat(TenantSchemaMigrator.requireTenantSchema(TenantSlugs.schemaNameFor("acme-co"))).isEqualTo("tenant_acme_co");
     }
+
+    // ---- SLUG-01: the syntax rule on its own, so the availability check can tell RESERVED from INVALID ----
+
+    @Test
+    void normalizeSyntax_normalisesLikeNormalize_butLeavesTheReservedCheckToTheCaller() {
+        assertThat(TenantSlugs.normalizeSyntax("  AcMe-Co1 ")).isEqualTo("acme-co1");
+        assertThat(TenantSlugs.normalizeSyntax(" ADMIN ")).isEqualTo("admin");
+        assertThat(TenantSlugs.isReserved(TenantSlugs.normalizeSyntax("Tenant-X"))).isTrue();
+        assertThatThrownBy(() -> TenantSlugs.normalize("admin")).isInstanceOf(InvalidProvisioningRequestException.class);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "ab", "-abc", "abc-", "a--b", "a_b", "a.b", "has space", "\u212Aelvin", "caf\u00e9"})
+    void normalizeSyntax_rejectsWhatNormalizeRejectsForSyntax(String raw) {
+        assertThatThrownBy(() -> TenantSlugs.normalizeSyntax(raw)).isInstanceOf(InvalidProvisioningRequestException.class);
+        assertThatThrownBy(() -> TenantSlugs.normalize(raw)).isInstanceOf(InvalidProvisioningRequestException.class);
+    }
+
+    @Test
+    void normalizeSyntax_rejectsOverLength() {
+        assertThat(TenantSlugs.normalizeSyntax("a".repeat(40))).hasSize(40);
+        assertThatThrownBy(() -> TenantSlugs.normalizeSyntax("a".repeat(41))).isInstanceOf(InvalidProvisioningRequestException.class);
+    }
 }

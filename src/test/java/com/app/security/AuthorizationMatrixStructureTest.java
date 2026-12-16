@@ -158,6 +158,7 @@ class AuthorizationMatrixStructureTest {
         expect(PUBLIC, "PlatformAuthController", "login", "refresh", "logout");
         expect(PUBLIC, "TenantOnboardingController", "signup", "verify", "resend", "status", "findStore", // API-RD-04
                 "plans", // PLAN-01: public plan list (GET/HEAD, exact path)
+                "slugAvailability", // SLUG-01: is a store address free (GET/HEAD, exact path, per-IP limited)
                 "resume", "abandon"); // SIGNUP-RESUME-01: proof-gated in the service (code, signup or card token)
         expect(PUBLIC, "OnboardingCardController", "initialize", "callbackVerify"); // BILL-02: setup-token header, exact paths
         expect(PUBLIC, "CategoryController", "getCategories");
@@ -193,7 +194,7 @@ class AuthorizationMatrixStructureTest {
             "CategoryController#getCategories", "ProductController#getFeaturedProducts",
             "ProductController#getProductListings", "ProductController#searchProducts",
             "ProductController#getProductDetailsPage", "ProductController#getProductsByIds", "StoreThemeController#getTheme",
-            "TenantOnboardingController#status", "TenantOnboardingController#plans", "DevBillingController#clock",
+            "TenantOnboardingController#status", "TenantOnboardingController#plans", "TenantOnboardingController#slugAvailability", "DevBillingController#clock",
             "OnboardingCardController#callbackVerify");
 
     // ---------------------------------------------------------------- handler model

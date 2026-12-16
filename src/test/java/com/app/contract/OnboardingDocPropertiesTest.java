@@ -46,6 +46,7 @@ class OnboardingDocPropertiesTest {
         expected.put("find-store-ip", props.getFindStoreIp());
         expected.put("find-store-slug", props.getFindStoreSlug());
         expected.put("plans-ip", props.getPlansIp()); // PLAN-01 public plan list
+        expected.put("slug-availability-ip", props.getSlugAvailabilityIp()); // SLUG-01
 
         Matcher m = Pattern.compile("(?m)^\\| `([a-z-]+)` \\|[^|]*\\| (\\d+) \\| (\\d+) s \\|$").matcher(DOC);
         Map<String, long[]> documented = new LinkedHashMap<>();

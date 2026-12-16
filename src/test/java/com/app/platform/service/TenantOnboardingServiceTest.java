@@ -449,4 +449,73 @@ class TenantOnboardingServiceTest {
         props.setAdminLoginPath("/staff/in");
         assertThat(service.status("acme").adminLoginUrl()).isEqualTo("http://acme.shop.other-domain.test/staff/in");
     }
+
+    // ---- SLUG-01 slug availability ---------------------------------------------------------------------------------
+
+    private void holder(boolean held) {
+        when(tenants.existsSlugHolder(anyString(), anyString(), any(LocalDateTime.class), any(LocalDateTime.class))).thenReturn(held);
+    }
+
+    @Test
+    void slugAvailability_free_normalisesCaseAndWhitespace_andAsksTheRepositoryForTheSlugAndItsSchemaName() {
+        holder(false);
+        var r = service.slugAvailability("  Acme-Shop ");
+        assertThat(r.slug()).isEqualTo("acme-shop");
+        assertThat(r.available()).isTrue();
+        assertThat(r.reason()).isNull();
+        ArgumentCaptor<LocalDateTime> unverified = ArgumentCaptor.forClass(LocalDateTime.class);
+        ArgumentCaptor<LocalDateTime> verified = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(tenants).existsSlugHolder(eq("acme-shop"), eq("tenant_acme_shop"), unverified.capture(), verified.capture());
+        // the same purge cut-offs signup uses (stale PENDING rows do not hold a slug)
+        LocalDateTime now = LocalDateTime.now();
+        assertThat(unverified.getValue()).isBetween(now.minusMinutes(props.getUnverifiedPendingTtlMinutes()).minusSeconds(5),
+                now.minusMinutes(props.getUnverifiedPendingTtlMinutes()));
+        assertThat(verified.getValue()).isBetween(now.minusHours(props.getPendingTtlHours()).minusSeconds(5),
+                now.minusHours(props.getPendingTtlHours()));
+    }
+
+    @Test
+    void slugAvailability_heldByATenantOrItsSchemaName_isTaken() {
+        holder(true);
+        var r = service.slugAvailability("ACME");
+        assertThat(r.slug()).isEqualTo("acme");
+        assertThat(r.available()).isFalse();
+        assertThat(r.reason()).isEqualTo(com.app.platform.dto.SlugAvailabilityResponse.Reason.TAKEN);
+    }
+
+    @Test
+    void slugAvailability_reserved_isReported_withoutTouchingTheRepository() {
+        for (String raw : new String[]{"admin", " WWW ", "tenant-x", "pg-stats", "information-schema"}) {
+            var r = service.slugAvailability(raw);
+            assertThat(r.available()).as(raw).isFalse();
+            assertThat(r.reason()).as(raw).isEqualTo(com.app.platform.dto.SlugAvailabilityResponse.Reason.RESERVED);
+            assertThat(r.slug()).as(raw).isEqualTo(raw.strip().toLowerCase(java.util.Locale.ROOT));
+        }
+        verifyNoInteractions(tenants);
+    }
+
+    @Test
+    void slugAvailability_invalid_hasNoSlug_andNeverTouchesTheRepository() {
+        String[] bad = {null, "", "   ", "ab", "-abc", "a--b", "a_b", "x;drop", "../etc", "<script>", "\u212Aelvin", "a".repeat(41),
+                // the signup DTO's @Size(max = 40) applies to the RAW value, so padding past 40 is refused there too
+                " " + "a".repeat(40)};
+        for (String raw : bad) {
+            var r = service.slugAvailability(raw);
+            assertThat(r.available()).as(String.valueOf(raw)).isFalse();
+            assertThat(r.reason()).as(String.valueOf(raw)).isEqualTo(com.app.platform.dto.SlugAvailabilityResponse.Reason.INVALID);
+            assertThat(r.slug()).as(String.valueOf(raw)).isNull();
+        }
+        verifyNoInteractions(tenants);
+    }
+
+    @Test
+    void signup_slugWhoseSchemaNameIsHeld_is409SlugTaken_likeTheAvailabilityCheckSays() {
+        // SLUG-01: a tenant whose schema_name is tenant_legacy_shop holds "legacy-shop" even under another slug
+        when(tenants.existsBySchemaName("tenant_legacy_shop")).thenReturn(true);
+        assertThatThrownBy(() -> service.signup(signupReq("legacy-shop", "longenough1")))
+                .isInstanceOfSatisfying(com.app.exception.ApiCodeException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("SIGNUP_SLUG_TAKEN"));
+        verify(tenants, never()).saveAndFlush(any());
+        verifyNoInteractions(events);
+    }
 }

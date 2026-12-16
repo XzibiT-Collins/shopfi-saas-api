@@ -19,6 +19,7 @@ public class OnboardingRateLimiter {
     private final TokenBucketRateLimiter findStoreIp;
     private final TokenBucketRateLimiter findStoreSlug;
     private final TokenBucketRateLimiter plansIp;
+    private final TokenBucketRateLimiter slugAvailabilityIp;
     private final TokenBucketRateLimiter cardInitIp;
     private final TokenBucketRateLimiter cardInitToken;
     private final TokenBucketRateLimiter cardVerifyIp;
@@ -35,6 +36,7 @@ public class OnboardingRateLimiter {
         this.findStoreIp = build(p.getFindStoreIp(), max);
         this.findStoreSlug = build(p.getFindStoreSlug(), max);
         this.plansIp = build(p.getPlansIp(), max);
+        this.slugAvailabilityIp = build(p.getSlugAvailabilityIp(), max);
         this.cardInitIp = build(p.getCardInitIp(), max);
         this.cardInitToken = build(p.getCardInitToken(), max);
         this.cardVerifyIp = build(p.getCardVerifyIp(), max);
@@ -94,6 +96,11 @@ public class OnboardingRateLimiter {
     /** PLAN-01: the public plan list, 60 per 60 s per client IP by default. */
     public void checkPlansIp(String ip) {
         check(plansIp, ip);
+    }
+
+    /** SLUG-01: on the request input only, before any lookup, so a 429 says nothing about the slug. 10 per 60 s by default. */
+    public void checkSlugAvailabilityIp(String ip) {
+        check(slugAvailabilityIp, ip);
     }
 
     public void checkStatusIp(String ip) {
