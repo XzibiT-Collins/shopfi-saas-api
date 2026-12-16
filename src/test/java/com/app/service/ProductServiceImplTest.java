@@ -86,6 +86,11 @@ class ProductServiceImplTest {
     @Mock
     private com.app.entitlement.EntitlementService entitlementService; // PLAN-02 gates (no-op mock)
 
+    @Mock
+    private com.app.repository.ProductImageRepository productImageRepository; // MEDIA-01
+    @Mock
+    private com.app.catalog.media.CatalogImages catalogImages; // MEDIA-01
+
     @InjectMocks
     private ProductServiceImpl productService;
 
@@ -796,6 +801,31 @@ class ProductServiceImplTest {
         productService.deleteProduct(2L);
         verify(productRepository).delete(variant);
         verify(productFamilyRepository, never()).delete(any(ProductFamily.class));
+    }
+
+    @Test
+    void deleteProduct_deletesTheGalleryFilesAfterCommit() { // MEDIA-01
+        Product variant = Product.builder().id(2L).family(family).build();
+        family.setBaseUnit(baseProduct);
+        when(productRepository.findById(2L)).thenReturn(Optional.of(variant));
+        when(productImageRepository.findByProductIdOrderByPositionAsc(2L)).thenReturn(List.of(
+                com.app.model.ProductImage.builder().id(1L).productId(2L).url("u1").publicId("images/a").position(1).build(),
+                com.app.model.ProductImage.builder().id(2L).productId(2L).url("u2").publicId("images/b").position(2).build()));
+        productService.deleteProduct(2L);
+        verify(catalogImages).deleteAfterCommit("images/a");
+        verify(catalogImages).deleteAfterCommit("images/b");
+        verify(productRepository).delete(variant);
+    }
+
+    @Test
+    void getProductDetails_carriesTheGalleryInPositionOrder() { // MEDIA-01
+        when(productRepository.findWithCategoryById(1L)).thenReturn(Optional.of(baseProduct));
+        when(productImageRepository.findByProductIdOrderByPositionAsc(1L)).thenReturn(List.of(
+                com.app.model.ProductImage.builder().id(5L).productId(1L).url("https://img/1").alt("side").position(1).build(),
+                com.app.model.ProductImage.builder().id(3L).productId(1L).url("https://img/2").position(2).build()));
+        ProductDetails d = productService.getProductDetails(1L);
+        assertEquals(List.of(new com.app.dto.product.response.ProductImageResponse(5L, "https://img/1", "side", 1),
+                new com.app.dto.product.response.ProductImageResponse(3L, "https://img/2", null, 2)), d.images());
     }
 
     @Test

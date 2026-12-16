@@ -80,6 +80,7 @@ walk-in action.` on the walk-in routes, `You do not have permission to perform t
 | `STOCK_CONVERSION` | `POST /admin/stock-conversions/forward`, `POST /admin/stock-conversions/reverse`, `GET /admin/stock-conversions/reverse/{id}/variants` | |
 | `PRODUCT_VIEW_ADMIN_CATALOG` | `GET /product/admin/listing`, `GET /product/main/{id}` | enforced since PERM-BE (product decision 2026-11-23); before that these two were `ADMIN` only. `GET /product/admin/search` stays open to `FRONT_DESK` by role alone (not gated by this permission) |
 | `PRODUCT_VIEW_STOCK_SUMMARY` | `GET /admin/inventory/products/{id}/summary` | enforced since PERM-BE; before that `ADMIN` only. `GET /admin/inventory/products/{id}/stock-by-location` and `GET /admin/inventory/locations[/{id}]` stay role-gated only (not gated by this permission) |
+| `ONLINE_ORDER_RECEIPT_VIEW` | `GET /order/{orderNumber}/receipt` | MEDIA-01 (2026-12-16): the printable receipt of any online order of the store ([orders.md](orders.md#online-order-receipt-media-01)). The route is open to `FRONT_DESK` by role (`hasAnyRole('CUSTOMER','ADMIN','FRONT_DESK')`); the service checks this permission first, so a front-desk account without it gets `403` before any order is looked up. Not granted by default (the template is never seeded) |
 
 Role-only routes (no permission needed): `GET /admin/notifications` and the other three notification routes
 ([notifications.md](notifications.md)), `GET /product/admin/search`, `GET /product/admin/lookup` (BARCODE-01), `GET /admin/inventory/locations`, `GET

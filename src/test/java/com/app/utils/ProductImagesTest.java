@@ -5,6 +5,7 @@ import com.app.exception.InvalidFileException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** API-03: the product image check decides by magic bytes and size, nothing the client declares. */
@@ -45,5 +46,21 @@ class ProductImagesTest {
     void theSizeCapIsInclusiveAtFiveMegabytes() {
         assertDoesNotThrow(() -> ProductImages.requireValid(pad(PNG, (int) ProductImages.MAX_BYTES)));
         assertThrows(InvalidFileException.class, () -> ProductImages.requireValid(pad(PNG, (int) ProductImages.MAX_BYTES + 1)));
+    }
+
+    /** MEDIA-01: the same checks for a category image, with messages naming it; the product messages are unchanged. */
+    @Test
+    void theSubjectOverloadNamesTheImageInEveryMessage() {
+        assertDoesNotThrow(() -> ProductImages.requireValid(pad(WEBP, 64), "Category image"));
+        assertEquals("Category image must be a PNG, JPEG or WebP image",
+                assertThrows(BadRequestException.class, () -> ProductImages.requireValid("plain".getBytes(), "Category image")).getMessage());
+        assertEquals("Category image must be at most 5 MB",
+                assertThrows(InvalidFileException.class, () -> ProductImages.requireValid(pad(PNG, (int) ProductImages.MAX_BYTES + 1), "Category image")).getMessage());
+        assertEquals("Category image is required",
+                assertThrows(BadRequestException.class, () -> ProductImages.requireValid(new byte[0], "Category image")).getMessage());
+        assertEquals(ProductImages.UNSUPPORTED_TYPE,
+                assertThrows(BadRequestException.class, () -> ProductImages.requireValid("plain".getBytes())).getMessage());
+        assertEquals(ProductImages.TOO_LARGE,
+                assertThrows(InvalidFileException.class, () -> ProductImages.requireValid(pad(PNG, (int) ProductImages.MAX_BYTES + 1))).getMessage());
     }
 }

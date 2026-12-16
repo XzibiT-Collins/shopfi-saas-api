@@ -144,7 +144,7 @@ class CatalogCacheAndVisibilityIntegrationTest extends AbstractCheckoutIntegrati
                 .content(json.writeValueAsString(Map.of("categoryName", "Musk-" + tag, "description", "cat02"))));
 
         assertThat(r.getResponse().getStatus()).as(r.getResponse().getContentAsString()).isEqualTo(200);
-        assertThat(body(r).get("data").get("categoryName").asText()).isEqualTo("MUSK-" + tag.toUpperCase());
+        assertThat(body(r).get("data").get("categoryName").asText()).isEqualTo("Musk-" + tag); // MEDIA-01: stored as entered
         assertSentinelsEvicted();
     }
 

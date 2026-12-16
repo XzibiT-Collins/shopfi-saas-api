@@ -24,7 +24,7 @@ Verified against reflection and `SecurityConfig` (SEC-03b). `AuthorizationMatrix
 
 | Method + path | Why public |
 |---|---|
-| `GET /api/v1/category/all`, `GET /api/v1/product/{featured,listing,search}`, `GET /api/v1/product/{slug}`, `GET /api/v1/theme`, `GET /api/v1/storefront/{seo,sitemap/products,sitemap/categories}` | storefront reads (tenant from Origin) |
+| `GET /api/v1/category/all`, `GET /api/v1/product/{featured,listing,search}`, `GET /api/v1/product/{slug}`, `GET /api/v1/theme`, `GET /api/v1/storefront/{seo,sitemap/products,sitemap/categories,shop-discount}` | storefront reads (tenant from Origin) |
 | `POST /api/v1/auth/{register,verify-otp,verify-login-otp,resend-otp,resend-login-otp,login,logout,refresh,forgot-password,reset-password}` | sign-in flow; `GET /auth/me`, `PATCH /auth/me` and `POST /auth/change-password` (API-RD-08) are authenticated; any other `/auth/**` is authenticated |
 | `POST /api/v1/webhook/{token}` | Paystack; per-tenant token + HMAC signature (TENANT-05). Other methods: 401 |
 | `POST /api/v1/platform/auth/{login,refresh,logout}`, `POST /api/v1/platform/onboarding/{signup,verify,resend,find-store,resume,abandon}`, `GET /api/v1/platform/onboarding/status`, `GET /api/v1/platform/onboarding/plans` (PLAN-01, exact path), `GET /api/v1/platform/onboarding/slug-availability` (SLUG-01, exact path), `POST /api/v1/platform/onboarding/card/initialize`, `GET /api/v1/platform/onboarding/card/callback-verify` (BILL-02, exact paths, setup-token header) | platform sign-in and public onboarding (`find-store` is the non-enumerating "Find your store" lookup, API-RD-04); every other `/platform/**` is `SUPER_ADMIN` (including `POST /platform/auth/change-password`, API-RD-07) |
@@ -103,9 +103,9 @@ Pushes use `convertAndSendToUser("<tenant>:<email>", "/queue/notifications", ...
 | CartItemController | POST | `/api/v1/cart/items/add-item` | authenticated (anyRequest) | `hasRole('CUSTOMER')` | mutates |
 | CartItemController | PUT | `/api/v1/cart/items/update/{cartItemId}` | authenticated (anyRequest) | `hasRole('CUSTOMER')` | mutates |
 | CartItemController | DELETE | `/api/v1/cart/items/remove/{cartItemId}` | authenticated (anyRequest) | `hasRole('CUSTOMER')` | mutates |
-| CategoryController | POST | `/api/v1/category/add-category` | ADMIN | `hasRole('ADMIN')` | mutates |
-| CategoryController | PUT | `/api/v1/category/update/{categoryId}` | ADMIN | `hasRole('ADMIN')` | mutates |
-| CategoryController | GET | `/api/v1/category/all` | permitAll (GET) | - | reads tenant data (public storefront data) |
+| CategoryController | POST | `/api/v1/category/add-category` | ADMIN | `hasRole('ADMIN')` | mutates (MEDIA-01: JSON, or multipart with an optional `image` part; two handlers, same rule, [catalog.md](catalog.md#categories-media-01)) |
+| CategoryController | PUT | `/api/v1/category/update/{categoryId}` | ADMIN | `hasRole('ADMIN')` | mutates (MEDIA-01: JSON, or multipart with an optional `image` part; two handlers, same rule) |
+| CategoryController | GET | `/api/v1/category/all` | permitAll (GET) | - | reads tenant data (public storefront data; MEDIA-01: also `imageUrl` / `imageAlt`) |
 | CategoryController | GET | `/api/v1/category/{categoryId}` | ADMIN | `hasRole('ADMIN')` | reads tenant data |
 | CategoryController | DELETE | `/api/v1/category/delete/{categoryId}` | ADMIN | `hasRole('ADMIN')` | mutates; **was anonymous, fixed** |
 | CouponController | POST | `/api/v1/coupon/add-coupon` | authenticated (anyRequest) | `hasRole('ADMIN')` | mutates |
@@ -156,6 +156,7 @@ Pushes use `convertAndSendToUser("<tenant>:<email>", "/queue/notifications", ...
 | OrderController | POST | `/api/v1/order/{orderNumber}/refund-acknowledgement` | authenticated (anyRequest) | `hasRole('ADMIN')` | mutates (ORD-01: clears refundRequired, audit row; see [orders.md](orders.md)) |
 | OrderController | POST | `/api/v1/order/{orderNumber}/return-received` | authenticated (anyRequest) | `hasRole('ADMIN')` | mutates (ORD-02: restocks a paid order cancelled while out for delivery, audit row; see [orders.md](orders.md)) |
 | OrderController | POST | `/api/v1/order/{orderNumber}/return` | authenticated (anyRequest) | `hasRole('ADMIN')` | mutates (ORD-07: returns a whole DELIVERED order: restock, sale reversed, refund required, coupon released, audit row; see [orders.md](orders.md)) |
+| OrderController | GET | `/api/v1/order/{orderNumber}/receipt` | authenticated (anyRequest) | `hasAnyRole('CUSTOMER','ADMIN','FRONT_DESK')` | reads tenant data (MEDIA-01: the printable receipt of an online order; CUSTOMER own orders only, else 404; FRONT_DESK also needs `ONLINE_ORDER_RECEIPT_VIEW` (service check); [orders.md](orders.md#online-order-receipt-media-01)) |
 | OrderController | GET | `/api/v1/order/{orderNumber}/audit-events` | authenticated (anyRequest) | `hasRole('ADMIN')` | reads tenant data (ORD-02: the order's audit trail, paged) |
 | PaymentController | GET | `/api/v1/payment/verify` | authenticated (anyRequest) | `hasRole('CUSTOMER')` | reads tenant data |
 | PaymentSettingsController | GET | `/api/v1/payment-settings` | authenticated (anyRequest) | `hasRole('ADMIN')` | reads tenant data |
@@ -180,6 +181,10 @@ Pushes use `convertAndSendToUser("<tenant>:<email>", "/queue/notifications", ...
 | ProductController | PUT | `/api/v1/product/admin/{productId}/discount` | ADMIN | `hasRole('ADMIN')` | mutates |
 | ProductController | DELETE | `/api/v1/product/admin/{productId}/discount` | ADMIN | `hasRole('ADMIN')` | mutates |
 | ProductController | DELETE | `/api/v1/product/delete/{productId}` | ADMIN | `hasRole('ADMIN')` | mutates |
+| ProductController | POST | `/api/v1/product/admin/{productId}/images` | ADMIN | `hasRole('ADMIN')` | mutates (MEDIA-01: adds one additional image, at most 4, multipart; [catalog.md](catalog.md#product-gallery-media-01)) |
+| ProductController | PUT | `/api/v1/product/admin/{productId}/images/{imageId}` | ADMIN | `hasRole('ADMIN')` | mutates (MEDIA-01: replaces the file and / or alt text of one additional image, multipart) |
+| ProductController | PUT | `/api/v1/product/admin/{productId}/images/order` | ADMIN | `hasRole('ADMIN')` | mutates (MEDIA-01: reorders the additional images, JSON) |
+| ProductController | DELETE | `/api/v1/product/admin/{productId}/images/{imageId}` | ADMIN | `hasRole('ADMIN')` | mutates (MEDIA-01: removes one additional image) |
 | ProductFamilyController | GET | `/api/v1/admin/product-families` | authenticated (anyRequest) | `hasRole('ADMIN')` | reads tenant data |
 | ProductFamilyController | GET | `/api/v1/admin/product-families/{id}/available-uoms` | authenticated (anyRequest) | `hasRole('ADMIN')` | reads tenant data |
 | SalesReportController | GET | `/api/v1/admin/inventory/sales/items-sold` | authenticated (anyRequest) | `hasRole('ADMIN')` | reads tenant data |
@@ -205,6 +210,7 @@ Pushes use `convertAndSendToUser("<tenant>:<email>", "/queue/notifications", ...
 | StorefrontSeoController | GET | `/api/v1/storefront/seo` | permitAll (GET) | - | reads tenant data (SEO-01: store name, canonical origin, SEO text, listed-product count; see storefront-seo.md) |
 | StorefrontSeoController | GET | `/api/v1/storefront/sitemap/products` | permitAll (GET) | - | reads tenant data (SEO-01: slug + updatedAt of active, listed products only) |
 | StorefrontSeoController | GET | `/api/v1/storefront/sitemap/categories` | permitAll (GET) | - | reads tenant data (SEO-01: slug + updatedAt of categories showing a listed product) |
+| StorefrontShopDiscountController | GET | `/api/v1/storefront/shop-discount` | permitAll (GET) | - | reads tenant data (MEDIA-01: the shop-wide discount in force now, label / percentage / window only, `data: null` when none; [storefront-shop-discount.md](storefront-shop-discount.md)) |
 | SubscriptionController | GET | `/api/v1/admin/subscription` | authenticated (anyRequest) | `hasAnyRole('ADMIN','FRONT_DESK')` | reads the caller's own tenant plan, status and usage counts; tenant from `TenantContext` only; never plan-gated (PLAN-02) |
 | TaxController | GET | `/api/v1/tax` | authenticated (anyRequest) | - | reads tax rates (any signed-in user) |
 | TaxController | POST | `/api/v1/tax/add-tax` | authenticated (anyRequest) | `hasRole('ADMIN')` | mutates |
