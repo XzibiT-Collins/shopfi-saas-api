@@ -168,7 +168,7 @@ class AuthMeDocContractTest {
         }
         assertThat(inv).contains("getProductInventorySummary(Long productId) {\n        frontDeskAccessService.requireAccess(FrontDeskPermission.PRODUCT_VIEW_STOCK_SUMMARY);");
         // nothing else was widened: the front-desk role gate appears exactly on the routes the doc lists (+ the older role-only ones)
-        assertThat(product.split("hasAnyRole\\('ADMIN','FRONT_DESK'\\)", -1)).as("ProductController front-desk routes").hasSize(1 + 3);
+        assertThat(product.split("hasAnyRole\\('ADMIN','FRONT_DESK'\\)", -1)).as("ProductController front-desk routes").hasSize(1 + 4); // + BARCODE-01 lookup (role-only, like admin/search)
         assertThat(inventory.split("hasAnyRole\\('ADMIN','FRONT_DESK'\\)", -1)).as("InventoryManagementController front-desk routes").hasSize(1 + 2);
     }
 

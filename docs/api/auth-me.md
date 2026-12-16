@@ -82,7 +82,7 @@ walk-in action.` on the walk-in routes, `You do not have permission to perform t
 | `PRODUCT_VIEW_STOCK_SUMMARY` | `GET /admin/inventory/products/{id}/summary` | enforced since PERM-BE; before that `ADMIN` only. `GET /admin/inventory/products/{id}/stock-by-location` and `GET /admin/inventory/locations[/{id}]` stay role-gated only (not gated by this permission) |
 
 Role-only routes (no permission needed): `GET /admin/notifications` and the other three notification routes
-([notifications.md](notifications.md)), `GET /product/admin/search`, `GET /admin/inventory/locations`, `GET
+([notifications.md](notifications.md)), `GET /product/admin/search`, `GET /product/admin/lookup` (BARCODE-01), `GET /admin/inventory/locations`, `GET
 /admin/inventory/locations/{id}`, `GET /admin/inventory/products/{id}/stock-by-location`. Everything else under `/admin/**`
 (orders, metrics, accounting, tax, coupons, team, settings, product writes) is `ADMIN` only and answers
 `403` to `FRONT_DESK`.

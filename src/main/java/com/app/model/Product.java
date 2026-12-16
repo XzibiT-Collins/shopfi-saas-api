@@ -54,6 +54,13 @@ public class Product {
     @Column(unique = true, nullable = false)
     private String sku;
 
+    /**
+     * BARCODE-01 (tenant V53): optional barcode in the canonical form of {@link com.app.catalog.ProductBarcode}; unique
+     * per store among non-null values, case-insensitively (index uq_products_barcode_lower). Admin responses only.
+     */
+    @Column(name = "barcode", length = 64)
+    private String barcode;
+
     @Column(nullable = false)
     @Embedded
     @AttributeOverride(name = "amount", column = @Column(name = "price_amount"))

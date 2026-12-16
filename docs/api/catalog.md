@@ -14,6 +14,7 @@ part, from "Family codes and SKUs", documents product create and family codes (O
 | `GET /main/{productId}` | ADMIN | `ProductDetails` |
 | `PUT` / `DELETE /admin/{productId}/discount` | ADMIN | product discount |
 | `GET /admin/listing`, `GET /admin/search` | ADMIN / ADMIN + FRONT_DESK | admin rows |
+| `GET /admin/lookup?code=` | ADMIN + FRONT_DESK (exactly as `/admin/search`) | one admin row by exact barcode, then SKU (BARCODE-01) |
 | `GET /featured`, `/listing`, `/search`, `/by-ids`, `/{slug}` | none | storefront, public rows |
 
 ### Request: `ProductRequest` (create and update, multipart form fields)
@@ -27,6 +28,7 @@ part, from "Family codes and SKUs", documents product create and family codes (O
 | `conversionFactor` | optional integer, **`>= 1`** |
 | `categoryId`, `familyId`, `uomCode`, `brand`, `size`, descriptions, `isNewProduct`, `isActive`, `isEnlisted`, `isFeatured` | optional, as before |
 | `productImage` | optional file, see below |
+| `barcode` | optional text, see "Barcodes (BARCODE-01)": on update **absent keeps** the stored barcode, an **empty / blank value clears** it |
 
 A violated rule answers `400` with `description: "Validation failed"` and `data` = `{ "<field>": "<message>" }` for every
 violated field. Prices are stored with 2 decimals (half-even rounding), as before.
@@ -101,6 +103,68 @@ Example, base unit and a BOX of 6 of the same family (listing / detail rows, oth
 ```
 
 Variants of base unit 12: `[{ "variantId": 13, "variantSku": "ORD-123-BOX", "variantName": "Oil Box", "conversionFactor": 6, "stockQuantity": 7, "uomCode": "BOX" }]`
+
+### Barcodes (BARCODE-01)
+
+Each product row (each unit SKU: the EA and the BOX of a family are separate rows) may have **one optional barcode**,
+unique within the store (tenant migration `V53__product_barcode`: nullable `products.barcode VARCHAR(64)` and the partial
+unique index `uq_products_barcode_lower` on `lower(barcode)` where it is not null). Two stores may use the same barcode.
+
+**Canonical form.** The server normalises on write and on lookup (`ProductBarcode`), so the client sends what the scanner
+typed and never needs to normalise:
+
+* surrounding whitespace is removed; nothing left means "no barcode" (`null`);
+* all ASCII digits with **8, 12, 13 or 14** of them (EAN-8, UPC-A, EAN-13, GTIN-14): the GS1 mod-10 check digit must be
+  right, else `400 BARCODE_INVALID`. A 12-digit **UPC-A is stored as the 13-digit EAN-13 with a leading 0**, so
+  `012345678905` and `0012345678905` are the same code (both store and find `0012345678905`);
+* anything else (Code 128 / Code 39 style, or digits of another length): **1..64 printable ASCII characters** (space to
+  `~`; inner spaces allowed), stored as typed (case kept) and compared **case-insensitively** (`ab-12` = `AB-12`).
+
+**Create / update** (`POST /add-product`, `PUT /update/{productId}`, multipart field `barcode`): create stores the canonical
+value (absent or blank = none). Update: the field **absent keeps** the stored barcode, **present and blank clears** it,
+anything else replaces it (re-sending the product's own barcode, in any spelling, is not a conflict). Checked before the
+image upload and before anything is written:
+
+| Status | `data.code` | `description` (examples) | When |
+|---|---|---|---|
+| 400 | `BARCODE_INVALID` | `Check digit is wrong - re-scan or retype the barcode`; `Barcode must be at most 64 characters`; `Barcode may only contain letters, digits, spaces and standard symbols (printable ASCII)` | the value breaks a rule above |
+| 409 | `BARCODE_IN_USE` | `Barcode already used by "Cola 50cl" (SKU COL-123-EA)` | another product of this store has the barcode (case-insensitive). Two saves racing for the same barcode: the unique index refuses the second one and it gets the same 409 (if the holder vanished meanwhile: `Barcode already used by another product`). Nothing is saved |
+
+Both bodies are the `ApiCodeException` envelope: `{"description": "<message>", "data": {"code": "<CODE>"}}` (no other `data`
+keys). The 409 names the product (name and SKU) because only staff who can edit products reach these routes.
+
+**Where it is shown.** `barcode` (string or `null`, always present) is in the admin rows only: `ProductListing`
+(`GET /admin/listing`, `GET /admin/search`, `GET /admin/lookup`) and `ProductDetails` (`GET /main/{productId}` and the
+answers of `add-product`, `update/{id}` and the discount routes). The public responses (`PublicProductListing`,
+`ProductDetailsPageResponse`: `/listing`, `/search`, `/featured`, `/by-ids`, `/{slug}`) never carry it.
+
+### Exact code lookup (BARCODE-01)
+
+`GET /api/v1/product/admin/lookup?code=<string>` for the walk-in register's scanner and for "Enter" in its search box.
+Access is exactly that of `GET /admin/search`: `ADMIN` or `FRONT_DESK` by role (no front-desk permission needed); anonymous
+`401`, `CUSTOMER` `403`, a token of another store is anonymous (`401`). Tenant scoped like every product query: a store
+never finds another store's barcode or SKU. Not exempt from the first-payment lock (like `/admin/search`).
+
+* `code` is trimmed and must then be 1..64 printable ASCII characters, else `400 BARCODE_INVALID`
+  (`Enter a barcode or SKU of at most 64 characters`, or the printable-ASCII message above). Without the `code`
+  parameter at all: the standard `400 "Missing required parameter: code."` (no `data.code`).
+* Match order, first match wins: **(1)** a product whose barcode equals the normalised code (UPC-A finds the stored EAN-13,
+  text codes ignore case); **(2)** a product whose SKU equals the code ignoring case. A code of 8/12/13/14 digits with a
+  wrong check digit is **not** a 400 here: it cannot be a stored barcode, so only step (2) can match it.
+* Inactive, unlisted and out-of-stock products are returned exactly as the admin search returns them; the register applies
+  its own rules (`isActive`, `isOutOfStock`, `stockQuantity`).
+* `200`: `data` is ONE product with exactly the shape of one `content` item of `GET /admin/search` (`ProductListing`,
+  `barcode` included). Real response from `ProductBarcodeIntegrationTest` (line breaks added):
+
+```json
+{"description":null,"data":{"productId":8,"productName":"Qbc Cola","productShortDescription":null,"productImageUrl":null,
+ "categoryName":"","price":"GHS 7.50","originalPrice":"GHS 7.50","onSale":false,"discountPercentage":0.00,
+ "discountEndsAt":null,"isOutOfStock":true,"isActive":false,"isEnlisted":false,"slug":"qbc-colafd799071",
+ "stockQuantity":0,"familyId":8,"isBaseUnit":true,"conversionFactor":1,"uomCode":"EA","barcode":"0012345678905"}}
+```
+
+* `404`: `{"description": "No product has this barcode or SKU", "data": {"code": "PRODUCT_CODE_NOT_FOUND"}}`. Nothing else
+  is revealed. The code is never logged by this route.
 
 ### Deleting a product
 
