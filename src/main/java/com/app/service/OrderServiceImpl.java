@@ -71,14 +71,9 @@ public class OrderServiceImpl implements OrderService {
     private final org.springframework.transaction.PlatformTransactionManager transactionManager;
     private final TransientRetry transientRetry;
     private final com.app.repository.OrderAuditEventRepository auditEventRepository;
-    /**
-     * Orders are sortable only by these (a free-form sort path would be a column/oracle probe: user.password...).
-     * MEDIA-01 (owner item 7): the order id / order number are no longer client sorts ({@code id} and
-     * {@code orderNumber} are 400 INVALID_SORT); the id is still appended as the final tie-break by
-     * {@link #withIdTieBreak}, so paging stays stable.
-     */
+    /** Orders are sortable only by these (a free-form sort path would be a column/oracle probe: user.password...). */
     public static final java.util.Set<String> ORDER_SORT_PROPERTIES =
-            java.util.Set.of("createdAt", "status", "deliveryStatus");
+            java.util.Set.of("createdAt", "orderNumber", "status", "deliveryStatus", "id");
 
     @Value("${inventory.reservation.expiry-hours:1}")
     private long expiryHours;

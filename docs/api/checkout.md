@@ -234,7 +234,7 @@ returns 404 with `data.code` `ORDER_NOT_FOUND` for unknown, other customers' and
 `OrderResponse` (detail and cancel) also has `authorizationUrl` (PAY-03 rework): the owner's Paystack URL while the
 order is open, else `null` (see "Continue to payment"); list rows do not have it.
 `orderDate` is a zone-less server-local timestamp (legacy field); use `expiresAt` for anything time-critical.
-`my-orders` and `/all` sorts only by `createdAt`, `status`, `deliveryStatus` (MEDIA-01 removed `orderNumber` and `id`)
+`my-orders` and `/all` sorts only by `createdAt`, `orderNumber`, `status`, `deliveryStatus`, `id`
 (`?sort=createdAt,desc`); any other sort property is 400 `INVALID_SORT`.
 
 ## Webhook behaviour (`POST /api/v1/webhook/{token}`, unchanged routing)
