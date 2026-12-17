@@ -66,7 +66,7 @@ class TeamTaxAccountingDocContractTest {
         assertThat(p.effectivePermissions()).hasSize(3);
         List<FrontDeskUserSummaryResponse> list = STRICT.readValue(data(ex.get("staff-list")).toString(), new TypeReference<>() {});
         assertThat(list.get(0).permissionSummary().isCustom()).isTrue();
-        assertThat(list.get(0).permissionSummary().totalCount()).isEqualTo(8);
+        assertThat(list.get(0).permissionSummary().totalCount()).isEqualTo(9);
     }
 
     @Test

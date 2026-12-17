@@ -103,7 +103,7 @@ without one call per user. The list costs three queries (the staff, the template
 | Field | Meaning |
 |---|---|
 | `effectiveCount` | permissions the user can use now |
-| `totalCount` | all front-desk permissions that exist (8 today) |
+| `totalCount` | all front-desk permissions that exist (9 today: MEDIA-01 added `ONLINE_ORDER_RECEIPT_VIEW`) |
 | `allowedOverrideCount` | permissions granted by an override that the template does not grant |
 | `deniedOverrideCount` | permissions the template grants that an override removes |
 | `isCustom` | `true` when the effective set differs from the default template |
@@ -117,7 +117,7 @@ so a user is "Default" until their effective set really differs. Only front-desk
   "data": [
     {
       "id": 5, "fullName": "Ama Desk", "email": "ama@shop.example", "isActive": true, "role": "FRONT_DESK",
-      "permissionSummary": { "effectiveCount": 6, "totalCount": 8, "allowedOverrideCount": 3, "deniedOverrideCount": 0, "isCustom": true }
+      "permissionSummary": { "effectiveCount": 6, "totalCount": 9, "allowedOverrideCount": 3, "deniedOverrideCount": 0, "isCustom": true }
     }
   ]
 }

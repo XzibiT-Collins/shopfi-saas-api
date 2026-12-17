@@ -233,8 +233,8 @@ class AdminFrontDeskManagementServiceImplTest {
         List<FrontDeskUserSummaryResponse> list = service.getFrontDeskUsers();
 
         assertEquals("Another", list.get(0).fullName());
-        assertEquals(new FrontDeskUserSummaryResponse.PermissionSummary(2, 8, 0, 0, false), list.get(0).permissionSummary());
-        assertEquals(new FrontDeskUserSummaryResponse.PermissionSummary(2, 8, 1, 1, true), list.get(1).permissionSummary());
+        assertEquals(new FrontDeskUserSummaryResponse.PermissionSummary(2, 9, 0, 0, false), list.get(0).permissionSummary());
+        assertEquals(new FrontDeskUserSummaryResponse.PermissionSummary(2, 9, 1, 1, true), list.get(1).permissionSummary());
         verify(overrideRepository, never()).findAllByUser(any(User.class));
     }
 
