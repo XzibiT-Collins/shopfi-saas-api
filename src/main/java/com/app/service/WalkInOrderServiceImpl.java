@@ -53,7 +53,7 @@ import com.app.service.interfaces.WalkInOrderService;
 import com.app.service.interfaces.InventoryManagementService;
 import com.app.utils.AuthUserUtil;
 import com.app.utils.PaginationUtil;
-import com.app.utils.WalkInOrderNumberGenerator;
+import com.app.utils.OrderNumberGenerator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -84,7 +84,7 @@ public class WalkInOrderServiceImpl implements WalkInOrderService {
     private final ProductRepository productRepository;
     private final TaxService taxService;
     private final AuthUserUtil authUserUtil;
-    private final WalkInOrderNumberGenerator walkInOrderNumberGenerator;
+    private final OrderNumberGenerator orderNumberGenerator; // ORDNUM-01: shared with online orders
     private final BookkeepingService bookkeepingService;
     private final InventoryManagementService inventoryManagementService;
     private final FrontDeskAccessService frontDeskAccessService;
@@ -119,7 +119,7 @@ public class WalkInOrderServiceImpl implements WalkInOrderService {
         BigDecimal changeGiven = calculateChange(request.paymentMethod(), paymentValidation.amountPaid(), totalAmount);
 
         WalkInOrder order = WalkInOrder.builder()
-                .orderNumber(walkInOrderNumberGenerator.generateOrderNumber())
+                .orderNumber(orderNumberGenerator.generateOrderNumber())
                 .registeredUser(customerResolution.registeredUser())
                 .walkInCustomer(customerResolution.walkInCustomer())
                 .processedBy(currentUser)
@@ -322,7 +322,7 @@ public class WalkInOrderServiceImpl implements WalkInOrderService {
         String reason = request.reason().strip();
         String fingerprint = WalkInReversalFingerprint.of(type.name(), reason);
 
-        WalkInOrder order = walkInOrderRepository.lockByOrderNumber(orderNumber.trim().toUpperCase(java.util.Locale.ROOT))
+        WalkInOrder order = walkInOrderRepository.lockByOrderNumber(com.app.utils.OrderNumbers.normalizeLookup(orderNumber))
                 .orElseThrow(() -> new ResourceNotFoundException(WALK_IN_ORDER_NOT_FOUND));
 
         Optional<WalkInOrderAuditEvent> prior = walkInOrderAuditEventRepository
@@ -573,7 +573,7 @@ public class WalkInOrderServiceImpl implements WalkInOrderService {
     }
 
     private WalkInOrder getWalkInOrderEntity(String orderNumber) {
-        return walkInOrderRepository.findByOrderNumber(orderNumber.trim().toUpperCase(java.util.Locale.ROOT))
+        return walkInOrderRepository.findByOrderNumber(com.app.utils.OrderNumbers.normalizeLookup(orderNumber))
                 .orElseThrow(() -> new ResourceNotFoundException(WALK_IN_ORDER_NOT_FOUND));
     }
 

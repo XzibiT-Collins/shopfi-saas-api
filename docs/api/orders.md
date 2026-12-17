@@ -15,7 +15,7 @@ tenant is a 404 `ORDER_NOT_FOUND` exactly like a non-existent one (see [authoriz
   "description": null,
   "data": {
     "orderId": 42,
-    "orderNumber": "PB-20260101-7KQ3M8XW2D",
+    "orderNumber": "260101-7KQ3",
     "reference": "T123456789012",
     "authorizationUrl": null,
     "subtotal": "GHS 200.00",
@@ -82,7 +82,7 @@ tenant is a 404 `ORDER_NOT_FOUND` exactly like a non-existent one (see [authoriz
 |---|---|
 | `paymentStatus`, `orderStatus` | exact filters (`orderStatus` is the delivery status), as before; both together are ANDed, e.g. `?orderStatus=PENDING&paymentStatus=COMPLETED` = paid orders awaiting delivery (the dashboard's `totalPendingOrders`, [metrics.md](metrics.md), MEDIA-01) |
 | `from`, `to` | order time range. Each is an ISO-8601 date (`2026-11-01`, a UTC day) or a date-time with offset (`2026-11-01T10:00:00Z`; encode `+` as `%2B`). `from` is inclusive; `to` as a **date includes that whole day**, as a **date-time is exclusive**. Unparseable: 400 `INVALID_DATE_FILTER`; `from` not before `to`: 400 `INVALID_DATE_RANGE` |
-| `q` | text search, case-insensitive *contains* over the **order number, the delivery recipient name, the delivery phone number and the account e-mail**. `%`, `_` and `\` match literally. Blank = no search; more than 100 characters or any control character: 400 `INVALID_SEARCH` (never truncated) |
+| `q` | text search, case-insensitive *contains* over the **order number, the delivery recipient name, the delivery phone number and the account e-mail**. `%`, `_` and `\` match literally. A term shaped like a new order number typed without its dash (6 digits + 4 letters/digits, e.g. `2612174k7q`) also matches `261217-4K7Q` (ORDNUM-01; the term itself is still searched too, so 10-digit phone numbers keep working). Blank = no search; more than 100 characters or any control character: 400 `INVALID_SEARCH` (never truncated) |
 | `sort` | `createdAt` (default, descending), `orderNumber`, `status`, `deliveryStatus`, `id`, as `?sort=createdAt,desc`. The unique `id` is always the final tie-break, so pages never reorder (also on `GET /order/my-orders`, ORD-05b). Any other property: 400 `INVALID_SORT`. **Before ORD-01 the sort was silently ignored.** `status` is the **payment** status column (not the delivery status; sort by `deliveryStatus` for that). Both are stored as text, so an enum sorts by NAME, not by declaration order: `status` ascending is `CANCELLED`, `COMPLETED`, `FAILED`, `INITIATED`, `PENDING`; `deliveryStatus` ascending is `CANCELLED`, `DELIVERED`, `OUT_FOR_DELIVERY`, `PACKING`, `PENDING`, `RETURNED`. |
 | `page`, `size` | `size` is capped at **50** (larger values are clamped; ORD-02, was 100: the prod profile already clamped to 50). A page may start at most at row 10,000: `page * size` (after the clamp) >= 10,000, or `page` > 1,000,000: 400 `INVALID_PAGE` (`data.maxOffset`, `data.size` on the offset error). Deep offsets scan and discard every earlier row; narrow the list with `from`/`to`, `q` or a status filter instead. |
 
@@ -286,7 +286,7 @@ No body. Call it once the shop has refunded the customer by hand. Sets `refundRe
 * The books show less in Cash and Bank than the refund (the `REFUND` entry would take it below zero): **409
   `INSUFFICIENT_CASH`**, nothing written (`refundRequired` stays `true`, no audit row, no journal entry). `data`:
   `orderNumber`, `currentBalance` (Cash and Bank before the refund) and `attemptedAmount` (the refund), both decimal
-  strings, e.g. `{"code": "INSUFFICIENT_CASH", "orderNumber": "PB-...", "currentBalance": "19.00", "attemptedAmount": "20.00"}`.
+  strings, e.g. `{"code": "INSUFFICIENT_CASH", "orderNumber": "261216-TKJ3", "currentBalance": "19.00", "attemptedAmount": "20.00"}`.
   Record the missing cash (e.g. a manual journal entry) and retry.
 * Unknown / other tenant's order: 404 `ORDER_NOT_FOUND`.
 
@@ -373,7 +373,7 @@ Example (from `OrderReceiptIntegrationTest`, address shortened):
 {
   "description": null,
   "data": {
-    "storeName": "acme", "orderNumber": "PB-20261216-TKJ3EPGZ3H", "channel": "ONLINE",
+    "storeName": "acme", "orderNumber": "261216-TKJ3", "channel": "ONLINE",
     "orderedAt": "2026-12-16T23:04:11.569974Z", "paidAt": "2026-12-16T10:15:00Z",
     "paymentStatus": "COMPLETED", "paymentMethod": "mobile_money", "paymentReference": "T81934ef6ba92",
     "deliveryStatus": "PENDING", "customerName": "Cust", "customerEmail": "rcpt1@acme.test",
@@ -429,10 +429,18 @@ capped at 50, as everywhere under the prod pageable limit; `page` > 1,000,000: 4
 
 ## Order numbers
 
-New numbers are `PB-yyyyMMdd-` plus **10** characters from a 30-symbol alphabet (`2-9`, `A-Z` without `I L O U`) drawn from a
-`SecureRandom` (about 49 bits; the old suffix was 5 hex characters, 20 bits). Existing numbers keep working unchanged;
-treat an order number as an opaque string of up to 64 characters. Numbers are claimed atomically (unique index plus
-`ON CONFLICT DO NOTHING`, up to 5 attempts), so two concurrent checkouts cannot get the same one.
+New numbers (ORDNUM-01, online **and** walk-in orders) are `YYMMDD-XXXX`, e.g. `261217-4K7Q`: the order's date in
+Africa/Accra, a dash, and **4** characters from a 30-symbol alphabet (`2-9`, `A-Z` without `I L O U`) drawn from a
+`SecureRandom`. There is no prefix. A number is unique within a store across online and walk-in orders: both kinds are
+claimed atomically in the store's one claims table (unique index plus `ON CONFLICT DO NOTHING`, up to 10 attempts), so
+two concurrent checkouts or sales cannot get the same one.
+
+Existing numbers keep working unchanged (`PB-yyyyMMdd-` + 10 characters, or the older 5-hex-character suffix, online;
+`WLK-yyyyMMddHHmmss-` + 8 hex characters walk-in); treat an order number as an opaque string of up to 64 characters.
+
+Every `{orderNumber}` path parameter (order detail, cancel, admin status routes, audit, receipt, walk-in routes) accepts
+any case, and a new-format number may be typed without its dash: `2612174k7q` finds `261217-4K7Q`. Old-format numbers
+are matched as typed, uppercased.
 
 Order numbers are not a way to look orders up: `GET /order/{orderNumber}` needs a signed-in CUSTOMER (own orders only) or ADMIN,
 the cancel route is owner-only, and there is no anonymous or per-reference public lookup. Unknown, other customers' and other

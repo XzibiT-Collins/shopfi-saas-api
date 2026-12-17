@@ -715,7 +715,7 @@ class AdminOrderIntegrationTest extends AbstractCheckoutIntegrationTest {
     void textSearchMatchesOrderNumberRecipientPhoneAndEmailAndEscapesWildcards() throws Exception {
         List<Placed> os = three();
         String n0 = os.get(0).orderNumber();
-        assertThat(listQ(n0.substring(5, 16).toLowerCase())).containsExactly(n0);
+        assertThat(listQ(n0.substring(2).toLowerCase())).containsExactly(n0);
         assertThat(listQ("l2@ACME")).containsExactly(os.get(1).orderNumber());
         jdbc.update("UPDATE tenant_acme.delivery_details SET recipient_name = 'Kwame Asante', phone_number = '0244123456' WHERE user_id = ?", os.get(2).c().id());
         assertThat(listQ("asante")).containsExactly(os.get(2).orderNumber());
@@ -838,9 +838,9 @@ class AdminOrderIntegrationTest extends AbstractCheckoutIntegrationTest {
     }
 
     @Test
-    void newOrderNumbersAreLongRandomAndOldNumbersStillResolveOnlyForTheirOwnerOrAdmin() throws Exception {
+    void newOrderNumbersAreShortRandomAndOldNumbersStillResolveOnlyForTheirOwnerOrAdmin() throws Exception {
         Placed o = place("s3@acme.test", 1);
-        assertThat(o.orderNumber()).matches("PB-\\d{8}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{10}");
+        assertThat(o.orderNumber()).matches("\\d{6}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}"); // ORDNUM-01
         assertThat(jdbc.queryForObject("SELECT count(*) FROM tenant_acme.order_number_claims WHERE order_number = ?", Integer.class, o.orderNumber())).isEqualTo(1);
         Placed p = place("s3b@acme.test", 1);
         assertThat(p.orderNumber()).isNotEqualTo(o.orderNumber());

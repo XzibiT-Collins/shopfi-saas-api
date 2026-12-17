@@ -30,7 +30,7 @@ import com.app.service.EffectivePriceService;
 import com.app.service.BookkeepingService;
 import com.app.service.interfaces.InventoryManagementService;
 import com.app.service.interfaces.TaxService;
-import com.app.utils.WalkInOrderNumberGenerator;
+import com.app.utils.OrderNumberGenerator;
 import com.app.service.WalkInOrderServiceImpl;
 import com.app.service.interfaces.FrontDeskAccessService;
 import com.app.utils.AuthUserUtil;
@@ -229,7 +229,7 @@ class DiscountStackingDocContractTest {
                                                  EffectivePriceService eff, FrontDeskAccessService access) {
         return new WalkInOrderServiceImpl(mock(com.app.entitlement.EntitlementService.class), mock(WalkInOrderRepository.class), mock(WalkInOrderAuditEventRepository.class),
                 mock(WalkInCustomerRepository.class), mock(UserRepository.class), productRepo, tax, auth,
-                mock(WalkInOrderNumberGenerator.class), mock(BookkeepingService.class), mock(InventoryManagementService.class),
+                mock(OrderNumberGenerator.class), mock(BookkeepingService.class), mock(InventoryManagementService.class),
                 access, eff);
     }
 

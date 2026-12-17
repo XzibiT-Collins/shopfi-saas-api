@@ -62,7 +62,7 @@ public class OrderLifecycleService {
      */
     @Transactional
     public Order cancelByOwner(String orderNumber, User owner) {
-        String clean = orderNumber == null ? "" : orderNumber.trim().toUpperCase();
+        String clean = com.app.utils.OrderNumbers.normalizeLookup(orderNumber);
         Long id = orderRepository.findIdByOrderNumberAndUser(clean, owner)
                 .orElseThrow(() -> new ApiCodeException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", ORDER_NOT_FOUND));
         Order order = orderRepository.lockById(id)
@@ -416,7 +416,7 @@ public class OrderLifecycleService {
     }
 
     private Order lockByNumber(String orderNumber) {
-        String clean = orderNumber == null ? "" : orderNumber.trim().toUpperCase();
+        String clean = com.app.utils.OrderNumbers.normalizeLookup(orderNumber);
         Long id = orderRepository.findIdByOrderNumber(clean)
                 .orElseThrow(() -> new ApiCodeException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", ORDER_NOT_FOUND));
         return orderRepository.lockById(id)

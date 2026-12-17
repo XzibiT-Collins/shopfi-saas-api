@@ -106,7 +106,7 @@ Records the sale. Request body as today:
 {
   "description": null,
   "data": {
-    "orderNumber": "WI-20260101-0001",
+    "orderNumber": "260101-7KQ3",
     "customerName": "Kofi Mensah",
     "customerPhone": "0240000000",
     "processedBy": "Ama Front Desk",
@@ -187,7 +187,9 @@ header, and is kept only until the register moves to POST. New code must not use
 ## Cancel and refund (API-RD-03 AC3)
 
 `POST /api/v1/admin/walk-in/orders/{orderNumber}/cancel` and `.../refund`. `{orderNumber}` is the order number of the
-other `/orders/{orderNumber}` endpoints (not a numeric id). Both take the same request, run the same transaction and
+other `/orders/{orderNumber}` endpoints (not a numeric id). Walk-in sales get the same `YYMMDD-XXXX` numbers as online
+orders, unique across both in a store, and every `{orderNumber}` accepts any case and a missing dash (see
+[orders.md](orders.md#order-numbers), ORDNUM-01). Both take the same request, run the same transaction and
 return the order.
 
 ```json reversal-request
@@ -198,7 +200,7 @@ return the order.
 {
   "description": null,
   "data": {
-    "orderNumber": "WI-20260101-0001",
+    "orderNumber": "260101-7KQ3",
     "customerName": "Kofi Mensah",
     "customerPhone": "0240000000",
     "processedBy": "Ama Front Desk",
