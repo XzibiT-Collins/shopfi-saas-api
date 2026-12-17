@@ -88,6 +88,7 @@ class AuthorizationMatrixStructureTest {
                 "getTopProducts", "getSiteMetric", "getDashboardMetric", "getLowStockProducts", "getTopCustomers", "getSalesAnalytics", "getProductMetrics");
         expect(ADMIN, "BookkeepingController", "recordManualEntry");
         expect(ADMIN, "CategoryController", "addCategory", "updateCategory", "getCategoryById", "deleteCategory");
+        expect(ADMIN, "CategoryController", "addCategoryWithImage", "updateCategoryWithImage"); // MEDIA-01: multipart variants
         expect(ADMIN, "CouponController", "createCoupon", "getCouponById", "getAll",
                 "updateCoupon", "deactivateCoupon", "deleteCoupon");
         expect(ADMIN, "FeatureFlagController", "getAllFlags", "getFlag", "updateFlag");
@@ -103,6 +104,8 @@ class AuthorizationMatrixStructureTest {
                 "removeCustomDomain"); // DOMAIN-02
         expect(ADMIN, "ProductController", "createProduct", "updateProduct",
                 "setProductDiscount", "clearProductDiscount", "deleteProduct");
+        expect(ADMIN, "ProductController", "addProductImage", "updateProductImage", "reorderProductImages",
+                "deleteProductImage"); // MEDIA-01: the product gallery
         expect(ADMIN, "ProductFamilyController", "getAllFamilies", "getAvailableUoms");
         expect(ADMIN, "SalesReportController", "getItemsSold", "getProductSales");
         expect(ADMIN, "ShopWideDiscountController", "setShopWideDiscount", "listNotEnded", "getCurrent", "deactivate");
@@ -168,6 +171,7 @@ class AuthorizationMatrixStructureTest {
                 "getProductsByIds", "recordView"); // CAT-07 by-ids read; VIEW-01 view beacon (public mutation, a counter)
         expect(PUBLIC, "StoreThemeController", "getTheme");
         expect(PUBLIC, "StorefrontSeoController", "seo", "products", "categories"); // SEO-01: storefront SEO reads (GET/HEAD)
+        expect(PUBLIC, "StorefrontShopDiscountController", "currentShopDiscount"); // MEDIA-01: storefront banner (GET/HEAD)
 
         // --- any signed-in tenant user, no role. /tax and /tax/all: decided to stay open to signed-in users (SEC-03b F8):
         // the storefront does not call them, the rates are not secret (every checkout total shows them) and removing
@@ -177,6 +181,9 @@ class AuthorizationMatrixStructureTest {
         // API-RD-08: self-service on the caller's OWN record (the target is the principal, never a request value), so any
         // signed-in tenant role (CUSTOMER, ADMIN, FRONT_DESK) may call them; anonymous and platform credentials get 401.
         expect(ANY_TENANT_ROLE, "AuthController", "updateProfile", "changePassword");
+        // MEDIA-01: the online order receipt: CUSTOMER own orders only (404 otherwise), ADMIN any, FRONT_DESK any with
+        // ONLINE_ORDER_RECEIPT_VIEW (service check)
+        expect(ANY_TENANT_ROLE, "OrderController", "getOrderReceipt");
     }
 
     /** Public mutations (kept for CatalogAuthorizationMatrixIntegrationTest's anonymous sweep). */
@@ -198,6 +205,7 @@ class AuthorizationMatrixStructureTest {
             "ProductController#getProductListings", "ProductController#searchProducts",
             "ProductController#getProductDetailsPage", "ProductController#getProductsByIds", "StoreThemeController#getTheme",
             "StorefrontSeoController#seo", "StorefrontSeoController#products", "StorefrontSeoController#categories",
+            "StorefrontShopDiscountController#currentShopDiscount", // MEDIA-01
             "TenantOnboardingController#status", "TenantOnboardingController#plans", "TenantOnboardingController#slugAvailability", "DevBillingController#clock",
             "OnboardingCardController#callbackVerify");
 
@@ -639,7 +647,8 @@ class AuthorizationMatrixStructureTest {
                 "WalkInOrderController#placeWalkInOrder", "WalkInOrderController#quoteWalkInOrder",
                 "WalkInOrderController#searchCustomersByBody", "WalkInOrderController#searchCustomers",
                 "WalkInOrderController#getWalkInOrders", "WalkInOrderController#getWalkInOrder",
-                "WalkInOrderController#markReceiptPrinted");
+                "WalkInOrderController#markReceiptPrinted",
+                "OrderController#getOrderReceipt"); // MEDIA-01: also needs ONLINE_ORDER_RECEIPT_VIEW (service check)
     }
 
     // ---------------------------------------------------------------- the documented matrix

@@ -18,7 +18,7 @@ them to its branded 404 (with `noindex`), an empty `robots.txt` disallow-all, an
 `Cache-Control: public, max-age=300, s-maxage=300` and `Vary: Origin, Referer` when the tenant came from `Origin`;
 `private, no-store` otherwise (as the theme, THEME-04c). Server-side, sitemap rows and the listed-product count live in
 the tenant-prefixed public catalog cache (`publicCustomerProductListings`, keys `sitemap:*`), which every catalog write
-already evicts. The public product page cache is `productDetailsPageV2` (renamed in SEO-01 so entries of the previous
+already evicts. The public product page cache is `productDetailsPageV3` (renamed in SEO-01, and again in MEDIA-01, so entries of the previous
 response shape are never read after a deploy). The owner's SEO text and the canonical origin are read per request.
 
 ## `GET /api/v1/storefront/seo`

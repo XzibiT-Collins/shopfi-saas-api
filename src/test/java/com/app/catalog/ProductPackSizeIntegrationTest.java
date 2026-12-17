@@ -33,7 +33,9 @@ class ProductPackSizeIntegrationTest extends AbstractCheckoutIntegrationTest {
             "productImageUrl", "category", "sellingPrice", "originalPrice", "onSale", "discountPercentage", "discountEndsAt",
             "isOutOfStock", "isFeatured", "slug",
             // SEO-01 structured-data and meta fields (docs/api/storefront-seo.md): no stock count, no SKU
-            "brand", "categorySlug", "priceAmount", "currency", "seoTitle", "seoDescription", "imageAlt");
+            "brand", "categorySlug", "priceAmount", "currency", "seoTitle", "seoDescription", "imageAlt",
+            // MEDIA-01 additional images (docs/api/catalog.md#product-gallery-media-01)
+            "images");
 
     long familyId, baseId, boxId, looseId, bravoFamilyId, bravoBoxId;
     String baseSlug, boxSlug, looseSlug;

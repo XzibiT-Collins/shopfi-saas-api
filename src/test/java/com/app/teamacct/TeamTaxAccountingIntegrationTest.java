@@ -244,9 +244,9 @@ class TeamTaxAccountingIntegrationTest extends AbstractCheckoutIntegrationTest {
         status(r, 200);
         Map<Long, JsonNode> byId = new LinkedHashMap<>();
         body(r).get("data").forEach(u -> byId.put(u.get("id").asLong(), u.get("permissionSummary")));
-        assertThat(byId.get(plain).toString()).isEqualTo("{\"effectiveCount\":3,\"totalCount\":8,\"allowedOverrideCount\":0,\"deniedOverrideCount\":0,\"isCustom\":false}");
-        assertThat(byId.get(custom).toString()).isEqualTo("{\"effectiveCount\":4,\"totalCount\":8,\"allowedOverrideCount\":2,\"deniedOverrideCount\":1,\"isCustom\":true}");
-        assertThat(byId.get(noop).toString()).isEqualTo("{\"effectiveCount\":3,\"totalCount\":8,\"allowedOverrideCount\":0,\"deniedOverrideCount\":0,\"isCustom\":false}");
+        assertThat(byId.get(plain).toString()).isEqualTo("{\"effectiveCount\":3,\"totalCount\":9,\"allowedOverrideCount\":0,\"deniedOverrideCount\":0,\"isCustom\":false}");
+        assertThat(byId.get(custom).toString()).isEqualTo("{\"effectiveCount\":4,\"totalCount\":9,\"allowedOverrideCount\":2,\"deniedOverrideCount\":1,\"isCustom\":true}");
+        assertThat(byId.get(noop).toString()).isEqualTo("{\"effectiveCount\":3,\"totalCount\":9,\"allowedOverrideCount\":0,\"deniedOverrideCount\":0,\"isCustom\":false}");
     }
 
     // ------------------------------------------------------------------------------------------ 11c concurrency

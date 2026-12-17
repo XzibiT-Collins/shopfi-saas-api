@@ -210,6 +210,20 @@ class AdminMetricServiceImplTest {
     }
 
     @Test
+    void getDashboardMetrics_pendingCountsOnlyPaidOrdersAwaitingDelivery() {
+        org.mockito.Mockito.lenient().when(orderRepository.countOrdersByStatus(OrderProcessingStatus.PENDING)).thenReturn(9L);
+        when(orderRepository.countOrdersByStatusAndPaymentStatus(OrderProcessingStatus.PENDING, PaymentStatus.COMPLETED))
+                .thenReturn(3L);
+        when(orderRepository.getTotalRevenue(PaymentStatus.COMPLETED)).thenReturn(BigDecimal.ZERO);
+        when(orderItemRepository.findTopProductsByRevenue(PaymentStatus.COMPLETED)).thenReturn(Collections.emptyList());
+        when(orderRepository.getDailyRevenue(eq(PaymentStatus.COMPLETED), any(), any())).thenReturn(Collections.emptyList());
+
+        DashboardMetrics result = adminMetricService.getDashboardMetrics();
+
+        assertEquals(3L, result.orderCountMetric().totalPendingOrders());
+    }
+
+    @Test
     void getCustomerDetails_Success() {
         Long userId = 1L;
         User user = new User();

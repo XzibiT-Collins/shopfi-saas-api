@@ -110,6 +110,9 @@ public class SecurityConfig {
                                 "/api/v1/storefront/sitemap/categories").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/api/v1/storefront/seo", "/api/v1/storefront/sitemap/products",
                                 "/api/v1/storefront/sitemap/categories").permitAll()
+                        // MEDIA-01: the storefront banner's current shop-wide discount (shopper-safe fields only), exact path
+                        .requestMatchers(HttpMethod.GET, "/api/v1/storefront/shop-discount").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/api/v1/storefront/shop-discount").permitAll()
                         // Catalog: storefront reads are public; every other category/product route is ADMIN
                         // (FRONT_DESK may also search the admin product list; listing and detail need PRODUCT_VIEW_ADMIN_CATALOG, PERM-BE).
                         .requestMatchers(HttpMethod.GET, "/api/v1/category/all").permitAll()

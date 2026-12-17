@@ -82,6 +82,8 @@ public class ProductServiceImpl implements ProductService {
     private final ProductViewRateLimiter viewRateLimiter;
     private final ProductViewDeduper viewDeduper;
     private final FrontDeskAccessService frontDeskAccessService;
+    private final com.app.repository.ProductImageRepository productImageRepository; // MEDIA-01
+    private final com.app.catalog.media.CatalogImages catalogImages;                  // MEDIA-01
 
     /**
      * ORD-02c: not one big transaction any more. The image is uploaded once, then the rows are written in a
@@ -631,7 +633,10 @@ public class ProductServiceImpl implements ProductService {
 
     private ProductDetails toDetails(Product product) {
         EffectivePrice effectivePrice = effectivePriceService.compute(product);
-        return ProductMapper.toProductDetails(product, effectivePrice);
+        // MEDIA-01: the additional images (none for a product that is not saved yet)
+        List<com.app.dto.product.response.ProductImageResponse> images = product.getId() == null ? List.of()
+                : ProductMapper.toImageResponses(productImageRepository.findByProductIdOrderByPositionAsc(product.getId()));
+        return ProductMapper.toProductDetails(product, effectivePrice, images);
     }
 
     private void checkIfImageIsPresentForEcommerceProductUpdate(ProductRequest request, Product productToUpdate) {
@@ -892,6 +897,9 @@ public class ProductServiceImpl implements ProductService {
         if (product == null) {
             return; // idempotent: an unknown id is a no-op (204), as deleteById always was
         }
+        // MEDIA-01: the image rows go with the product (ON DELETE CASCADE); their files are deleted after the commit
+        productImageRepository.findByProductIdOrderByPositionAsc(productId)
+                .forEach(image -> catalogImages.deleteAfterCommit(image.getPublicId()));
         ProductFamily family = product.getFamily();
         boolean isFamilyBase = family != null && family.getBaseUnit() != null && productId.equals(family.getBaseUnit().getId());
         if (!isFamilyBase) {

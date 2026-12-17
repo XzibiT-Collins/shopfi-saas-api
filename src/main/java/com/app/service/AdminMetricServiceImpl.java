@@ -260,7 +260,9 @@ public class AdminMetricServiceImpl implements AdminMetricService {
     private OrderCountMetric getOrderCountMetric() {
         Long totalOrders = orderRepository.count();
         Long totalDeliveredOrders = orderRepository.countOrdersByStatus(OrderProcessingStatus.DELIVERED);
-        Long totalPendingOrders = orderRepository.countOrdersByStatus(OrderProcessingStatus.PENDING);
+        // Paid orders awaiting delivery only: orders are created PENDING before payment (unpaid / failed checkouts).
+        Long totalPendingOrders = orderRepository.countOrdersByStatusAndPaymentStatus(
+                OrderProcessingStatus.PENDING, PaymentStatus.COMPLETED);
         Long totalCancelledOrders = orderRepository.countOrdersByStatus(OrderProcessingStatus.CANCELLED);
         
         return OrderCountMetric.builder()

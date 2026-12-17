@@ -8,5 +8,7 @@ public enum FrontDeskPermission {
     PRODUCT_VIEW_ADMIN_CATALOG,
     PRODUCT_VIEW_STOCK_SUMMARY,
     STOCK_TRANSFER,
-    STOCK_CONVERSION
+    STOCK_CONVERSION,
+    /** MEDIA-01: GET /order/{orderNumber}/receipt (print the receipt of any online order of the store). */
+    ONLINE_ORDER_RECEIPT_VIEW
 }

@@ -27,6 +27,10 @@ The last five are described at the end of this file ("Customer detail, coupons, 
 
 No parameters.
 
+`orderCountMetric.totalPendingOrders` counts **paid** orders (payment `COMPLETED`) in delivery status `PENDING` only
+(MEDIA-01): orders are created `PENDING` before payment, so unpaid and failed checkouts are not counted. The same set is
+`GET /api/v1/order/all?orderStatus=PENDING&paymentStatus=COMPLETED`. `totalOrders` still counts every order.
+
 ```json dashboard-response
 {
   "description": null,

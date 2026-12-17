@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class ProductController {
     private final ProductService productService;
+    private final com.app.catalog.media.ProductGallery productGallery;
 
     @RequiresFeature(value = PlanFeature.MAX_PRODUCTS, mode = RequiresFeature.Mode.LIMIT)
     @RequiresFeature(value = PlanFeature.PRODUCT_FAMILIES, mode = RequiresFeature.Mode.CONTENT)
@@ -138,6 +139,46 @@ public class ProductController {
     @DeleteMapping("/admin/{productId}/discount")
     public ResponseEntity<CustomApiResponse<ProductDetails>> clearProductDiscount(@PathVariable Long productId){
         return ResponseEntity.ok().body(CustomApiResponse.success(productService.clearProductDiscount(productId)));
+    }
+
+    /**
+     * MEDIA-01: the additional images (at most 4, after the main image), one file per request: the multipart cap is
+     * 12 MB and an image may be 5 MB, so a whole gallery would not fit in one create / update request. Each route
+     * answers the product's additional images in position order (docs/api/catalog.md#product-gallery-media-01).
+     */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping(value = "/admin/{productId}/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<CustomApiResponse<List<com.app.dto.product.response.ProductImageResponse>>> addProductImage(
+            @PathVariable Long productId,
+            @RequestParam(value = "image", required = false) org.springframework.web.multipart.MultipartFile image,
+            @RequestParam(value = "imageAlt", required = false) String imageAlt){
+        return ResponseEntity.ok().body(CustomApiResponse.success(productGallery.add(productId, image, imageAlt)));
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @PutMapping(value = "/admin/{productId}/images/{imageId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<CustomApiResponse<List<com.app.dto.product.response.ProductImageResponse>>> updateProductImage(
+            @PathVariable Long productId,
+            @PathVariable Long imageId,
+            @RequestParam(value = "image", required = false) org.springframework.web.multipart.MultipartFile image,
+            @RequestParam(value = "imageAlt", required = false) String imageAlt){
+        return ResponseEntity.ok().body(CustomApiResponse.success(productGallery.update(productId, imageId, image, imageAlt)));
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @PutMapping(value = "/admin/{productId}/images/order", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<CustomApiResponse<List<com.app.dto.product.response.ProductImageResponse>>> reorderProductImages(
+            @PathVariable Long productId,
+            @Valid @RequestBody com.app.dto.product.request.ProductImageOrderRequest request){
+        return ResponseEntity.ok().body(CustomApiResponse.success(productGallery.reorder(productId, request.imageIds())));
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @DeleteMapping("/admin/{productId}/images/{imageId}")
+    public ResponseEntity<CustomApiResponse<List<com.app.dto.product.response.ProductImageResponse>>> deleteProductImage(
+            @PathVariable Long productId,
+            @PathVariable Long imageId){
+        return ResponseEntity.ok().body(CustomApiResponse.success(productGallery.remove(productId, imageId)));
     }
 
     @PreAuthorize("hasRole('ADMIN')")

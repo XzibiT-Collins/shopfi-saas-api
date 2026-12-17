@@ -159,6 +159,18 @@ public interface OrderRepository extends JpaRepository<Order, Long>, org.springf
         """)
     long countOrdersByStatus(@Param("status") OrderProcessingStatus status);
 
+    /**
+     * Orders in one delivery status with one payment status. The dashboard's pending figure uses (PENDING, COMPLETED):
+     * orders are created PENDING before payment, so unpaid and failed checkouts are not work for the store.
+     */
+    @Query("""
+        SELECT COUNT(o.id)
+        FROM Order o
+        WHERE o.deliveryStatus = :status AND o.status = :paymentStatus
+        """)
+    long countOrdersByStatusAndPaymentStatus(@Param("status") OrderProcessingStatus status,
+                                             @Param("paymentStatus") PaymentStatus paymentStatus);
+
     @Query("""
         SELECT u.fullName AS fullName, u.email AS email,
                COUNT(o.id) AS totalOrders,

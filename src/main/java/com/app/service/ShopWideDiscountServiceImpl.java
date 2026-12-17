@@ -65,6 +65,16 @@ public class ShopWideDiscountServiceImpl implements ShopWideDiscountService {
         return toResponse(discount, now);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.Optional<com.app.dto.discount.response.PublicShopDiscountResponse> getPublicCurrent() {
+        // MEDIA-01: the same query EffectivePriceService prices with, so the banner and the prices always agree
+        return shopWideDiscountRepository.findActiveNow(LocalDateTime.now(systemClock))
+                .map(d -> new com.app.dto.discount.response.PublicShopDiscountResponse(
+                        d.getLabel(), d.getDiscountPercentage(),
+                        com.app.mapper.OrderMapper.toUtc(d.getStartAt()), com.app.mapper.OrderMapper.toUtc(d.getEndAt())));
+    }
+
     /** Upper bound on {@link #listNotEnded()}; setting a discount retires the others, so normally there is one row. */
     static final int LIST_LIMIT = 50;
 

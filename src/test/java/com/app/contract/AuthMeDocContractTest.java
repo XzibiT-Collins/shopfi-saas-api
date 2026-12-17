@@ -126,7 +126,7 @@ class AuthMeDocContractTest {
         }
         assertThat(enforced).containsExactlyInAnyOrder("WALK_IN_ORDER_CREATE", "CUSTOMER_SEARCH", "WALK_IN_ORDER_VIEW",
                 "WALK_IN_ORDER_MARK_RECEIPT_PRINTED", "STOCK_TRANSFER", "STOCK_CONVERSION",
-                "PRODUCT_VIEW_ADMIN_CATALOG", "PRODUCT_VIEW_STOCK_SUMMARY");
+                "PRODUCT_VIEW_ADMIN_CATALOG", "PRODUCT_VIEW_STOCK_SUMMARY", "ONLINE_ORDER_RECEIPT_VIEW"); // MEDIA-01
         assertThat(enforced).as("every permission is enforced somewhere").containsExactlyInAnyOrderElementsOf(
                 Arrays.stream(FrontDeskPermission.values()).map(Enum::name).toList());
         // 2. the doc has a row for every permission; none says "nothing today" (the flag is gone since PERM-BE)

@@ -77,7 +77,7 @@ class ScheduledTasksTenantTest extends AbstractTenantIsolationTest {
         new DiscountCacheEvictionTask(cacheManager, tenantRunner).evictProductCaches();
 
         for (String slug : List.of("acme", "bravo")) {
-            for (String name : List.of("publicCustomerProductListings", "publicFeaturedProducts", "productDetailsPageV2")) {
+            for (String name : List.of("publicCustomerProductListings", "publicFeaturedProducts", "productDetailsPageV3")) {
                 assertThat(physical(slug + ":" + name).get("k")).as("%s:%s", slug, name).isNull();
             }
             assertThat(physical(slug + ":unrelatedCache").get("k")).as("non-product cache untouched").isNotNull();
@@ -116,7 +116,7 @@ class ScheduledTasksTenantTest extends AbstractTenantIsolationTest {
 
     private void seedCaches(String... slugs) {
         for (String slug : slugs) {
-            for (String name : List.of("publicCustomerProductListings", "publicFeaturedProducts", "productDetailsPageV2", "unrelatedCache")) {
+            for (String name : List.of("publicCustomerProductListings", "publicFeaturedProducts", "productDetailsPageV3", "unrelatedCache")) {
                 physical(slug + ":" + name).put("k", "v-" + slug);
             }
         }

@@ -32,6 +32,16 @@ public class Category {
     @Column(columnDefinition = "TEXT")
     private String description;
 
+    /** MEDIA-01: the optional category image (storage URL), its storage key (for deletion) and its alt text. */
+    @Column(name = "image_url", length = 512)
+    private String imageUrl;
+
+    @Column(name = "image_public_id")
+    private String imagePublicId;
+
+    @Column(name = "image_alt", length = 150)
+    private String imageAlt;
+
     @CreatedDate
     @Column(name = "created_at", nullable =false, updatable = false)
     private LocalDateTime createdAt;

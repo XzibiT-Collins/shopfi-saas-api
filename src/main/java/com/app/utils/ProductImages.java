@@ -22,11 +22,22 @@ public final class ProductImages {
         if (b == null || b.length == 0) {
             throw new BadRequestException("Product Image is required");
         }
+        requireValid(b, "Product image");
+    }
+
+    /**
+     * MEDIA-01: the same checks for another image (a category image); {@code subject} starts the messages, e.g.
+     * "Category image must be a PNG, JPEG or WebP image". {@code "Product image"} gives exactly the messages above.
+     */
+    public static void requireValid(byte[] b, String subject) {
+        if (b == null || b.length == 0) {
+            throw new BadRequestException(subject + " is required");
+        }
         if (b.length > MAX_BYTES) {
-            throw new InvalidFileException(TOO_LARGE);
+            throw new InvalidFileException(subject + " must be at most 5 MB");
         }
         if (!(isPng(b) || isJpeg(b) || isWebp(b))) {
-            throw new BadRequestException(UNSUPPORTED_TYPE);
+            throw new BadRequestException(subject + " must be a PNG, JPEG or WebP image");
         }
     }
 
