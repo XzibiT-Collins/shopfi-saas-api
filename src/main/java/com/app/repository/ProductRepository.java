@@ -108,7 +108,7 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
 
 
     @Query("""
-        SELECT p.id AS id, p.name AS productName,
+        SELECT p.id AS id, p.name AS productName, p.imageUrl AS imageUrl, p.imageAlt AS imageAlt,
                COALESCE(p.viewCount, 0L) AS viewCount, COALESCE(p.soldCount, 0) AS soldCount,
                COALESCE(p.addToCartCount, 0L) AS addToCartCount
         FROM Product p
@@ -119,7 +119,7 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
 
     /** API-RD-01: the same counters as {@link #findTopSixMostSoldProducts()} for one product (current tenant schema). */
     @Query("""
-        SELECT p.id AS id, p.name AS productName,
+        SELECT p.id AS id, p.name AS productName, p.imageUrl AS imageUrl, p.imageAlt AS imageAlt,
                COALESCE(p.viewCount, 0L) AS viewCount, COALESCE(p.soldCount, 0) AS soldCount,
                COALESCE(p.addToCartCount, 0L) AS addToCartCount
         FROM Product p

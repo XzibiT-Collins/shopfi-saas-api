@@ -79,4 +79,27 @@ class TopProductMapperTest {
         assertEquals(7L, response.viewCount());
         assertEquals(1L, response.soldCount());
     }
+
+    @Test
+    void toMostPurchasedProduct_CarriesTheMainImageAndAlt() {
+        // UI-DASH-02: the dashboard top products card shows the product's main image
+        when(topProduct.getImageUrl()).thenReturn("https://res.cloudinary.com/demo/image/upload/oud.jpg");
+        when(topProduct.getImageAlt()).thenReturn("Oud bottle");
+
+        MostPurchaseProductResponse response = TopProductMapper.toMostPurchasedProduct(topProduct);
+
+        assertEquals("https://res.cloudinary.com/demo/image/upload/oud.jpg", response.imageUrl());
+        assertEquals("Oud bottle", response.imageAlt());
+    }
+
+    @Test
+    void toMostPurchasedProduct_NoImageStaysNull() {
+        when(topProduct.getImageUrl()).thenReturn(null);
+        when(topProduct.getImageAlt()).thenReturn(null);
+
+        MostPurchaseProductResponse response = TopProductMapper.toMostPurchasedProduct(topProduct);
+
+        assertNull(response.imageUrl());
+        assertNull(response.imageAlt());
+    }
 }

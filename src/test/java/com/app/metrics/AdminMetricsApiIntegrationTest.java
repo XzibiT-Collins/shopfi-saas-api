@@ -257,10 +257,16 @@ class AdminMetricsApiIntegrationTest extends AbstractCheckoutIntegrationTest {
     void productMetricsMatchTheTopProductDefinitions() throws Exception {
         productWithCounters(acme, "Earlier Decoy", 1L, 1L, 1);
         long p = productWithCounters(acme, "Engaged", 200L, 8L, 2);
+        jdbc.update("UPDATE " + acme.schemaName() + ".products SET image_url = ?, image_alt = ? WHERE id = ?",
+                "https://res.cloudinary.com/demo/image/upload/engaged.jpg", "Engaged bottle", p);
         // decoys with a lower and a higher id must never leak into the answer
         productWithCounters(acme, "Later Decoy", 7L, 3L, 1);
         JsonNode d = ok(PRODUCT + p);
-        assertThat(d.fieldNames()).toIterable().containsExactlyInAnyOrder("productId", "productName", "viewCount", "addToCartCount", "soldCount", "conversionRate");
+        assertThat(d.fieldNames()).toIterable().containsExactlyInAnyOrder("productId", "productName", "imageUrl", "imageAlt",
+                "viewCount", "addToCartCount", "soldCount", "conversionRate");
+        // UI-DASH-02: the product's main image and its alt text
+        assertThat(d.get("imageUrl").asText()).isEqualTo("https://res.cloudinary.com/demo/image/upload/engaged.jpg");
+        assertThat(d.get("imageAlt").asText()).isEqualTo("Engaged bottle");
         assertThat(d.get("productId").asLong()).isEqualTo(p);
         assertThat(d.get("productName").asText()).isEqualTo("Engaged");
         assertThat(d.get("viewCount").asLong()).isEqualTo(200);
@@ -274,6 +280,40 @@ class AdminMetricsApiIntegrationTest extends AbstractCheckoutIntegrationTest {
         for (JsonNode n : top) if (n.get("productId").asLong() == p) row = n;
         assertThat(row).isNotNull();
         assertThat(row).isEqualTo(d);
+    }
+
+    @Test
+    void productWithoutAnImageAnswersNullImageFieldsOnBothEndpoints() throws Exception {
+        // UI-DASH-02: no image (and no alt) is sent as explicit nulls, the row is still there
+        long p = productWithCounters(acme, "Imageless", 3L, 1L, 2);
+        jdbc.update("UPDATE " + acme.schemaName() + ".products SET image_url = NULL, image_alt = NULL WHERE id = ?", p);
+        JsonNode d = ok(PRODUCT + p);
+        assertThat(d.has("imageUrl")).isTrue();
+        assertThat(d.get("imageUrl").isNull()).isTrue();
+        assertThat(d.get("imageAlt").isNull()).isTrue();
+        JsonNode row = null;
+        for (JsonNode n : ok("/api/v1/admin/metrics/top-products")) if (n.get("productId").asLong() == p) row = n;
+        if (row != null) assertThat(row).isEqualTo(d);
+    }
+
+    @Test
+    void topProductsCarryEachRowsOwnImage() throws Exception {
+        long a = productWithCounters(acme, "Top Img A", 1L, 1L, 2_000_000_001);
+        long b = productWithCounters(acme, "Top Img B", 1L, 1L, 2_000_000_000);
+        jdbc.update("UPDATE " + acme.schemaName() + ".products SET image_url = ?, image_alt = NULL WHERE id = ?",
+                "https://res.cloudinary.com/demo/image/upload/a.jpg", a);
+        jdbc.update("UPDATE " + acme.schemaName() + ".products SET image_url = NULL, image_alt = NULL WHERE id = ?", b);
+        try {
+            JsonNode top = ok("/api/v1/admin/metrics/top-products");
+            assertThat(top.get(0).get("productId").asLong()).isEqualTo(a);
+            assertThat(top.get(0).get("imageUrl").asText()).isEqualTo("https://res.cloudinary.com/demo/image/upload/a.jpg");
+            assertThat(top.get(0).get("imageAlt").isNull()).isTrue();
+            assertThat(top.get(1).get("productId").asLong()).isEqualTo(b);
+            assertThat(top.get(1).get("imageUrl").isNull()).isTrue();
+        } finally {
+            // do not leave two all-time best sellers behind for other tests that read the top six
+            jdbc.update("UPDATE " + acme.schemaName() + ".products SET sold_count = 0 WHERE id IN (?, ?)", a, b);
+        }
     }
 
     @Test

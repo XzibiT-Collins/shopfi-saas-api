@@ -125,9 +125,13 @@ class AdminMetricServiceImplTest {
         when(p.getViewCount()).thenReturn(200L);
         when(p.getAddToCartCount()).thenReturn(8L);
         when(p.getSoldCount()).thenReturn(2L);
+        when(p.getImageUrl()).thenReturn("https://res.cloudinary.com/demo/image/upload/oud.jpg");
         when(productRepository.findEngagementById(7L)).thenReturn(java.util.Optional.of(p));
 
         MostPurchaseProductResponse r = adminMetricService.getProductMetrics(7L, null, null);
+
+        assertEquals("https://res.cloudinary.com/demo/image/upload/oud.jpg", r.imageUrl());
+        assertNull(r.imageAlt());
 
         assertEquals(200L, r.viewCount());
         assertEquals(8L, r.addToCartCount());

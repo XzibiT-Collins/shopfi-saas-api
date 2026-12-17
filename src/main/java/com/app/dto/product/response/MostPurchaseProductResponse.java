@@ -8,6 +8,8 @@ import java.math.BigDecimal;
 public record MostPurchaseProductResponse(
         Long productId,
         String productName,
+        String imageUrl,
+        String imageAlt,
         Long viewCount,
         Long addToCartCount,
         Long soldCount,

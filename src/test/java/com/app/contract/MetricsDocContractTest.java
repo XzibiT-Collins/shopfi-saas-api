@@ -65,6 +65,11 @@ class MetricsDocContractTest {
         assertThat(top).hasSize(1);
         assertThat(one.conversionRate()).isEqualByComparingTo("25.00");
         assertThat(one).isEqualTo(top.get(0)); // /products/{id} is one /top-products row
+        // UI-DASH-02: both carry the main image and its alt text
+        assertThat(data(ex, "top-products-response").get(0).fieldNames()).toIterable()
+                .containsExactlyInAnyOrderElementsOf(componentNames(MostPurchaseProductResponse.class)).contains("imageUrl", "imageAlt");
+        assertThat(one.imageUrl()).startsWith("https://");
+        assertThat(one.imageAlt()).isNotBlank();
 
         assertThat(data(ex, "site-metric-response").fieldNames()).toIterable()
                 .containsExactlyInAnyOrderElementsOf(componentNames(SiteVisitMetric.class));

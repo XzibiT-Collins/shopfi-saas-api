@@ -60,6 +60,8 @@ the shape and definitions shared with `/products/{productId}`:
 | Field | Meaning |
 |---|---|
 | `productId`, `productName` | the product |
+| `imageUrl` | the product's main image (UI-DASH-02), or `null` when it has none; show a placeholder then |
+| `imageAlt` | alt text of that image, or `null`; fall back to `productName` |
 | `viewCount` | product page views counted so far (deduplicated and rate limited when counted); NULL counts as 0 |
 | `addToCartCount` | times the product was added to a cart; NULL counts as 0 |
 | `soldCount` | units sold (online and walk-in) |
@@ -69,7 +71,7 @@ the shape and definitions shared with `/products/{productId}`:
 {
   "description": null,
   "data": [
-    { "productId": 12, "productName": "Oud Noir 50ml", "viewCount": 200, "addToCartCount": 8, "soldCount": 2, "conversionRate": 25.00 }
+    { "productId": 12, "productName": "Oud Noir 50ml", "imageUrl": "https://res.cloudinary.com/demo/image/upload/oud.jpg", "imageAlt": "Oud Noir bottle", "viewCount": 200, "addToCartCount": 8, "soldCount": 2, "conversionRate": 25.00 }
   ]
 }
 ```
@@ -95,7 +97,7 @@ per-day event history exists to slice (documented default, see "Open items" in t
 ```json product-response
 {
   "description": null,
-  "data": { "productId": 12, "productName": "Oud Noir 50ml", "viewCount": 200, "addToCartCount": 8, "soldCount": 2, "conversionRate": 25.00 }
+  "data": { "productId": 12, "productName": "Oud Noir 50ml", "imageUrl": "https://res.cloudinary.com/demo/image/upload/oud.jpg", "imageAlt": "Oud Noir bottle", "viewCount": 200, "addToCartCount": 8, "soldCount": 2, "conversionRate": 25.00 }
 }
 ```
 
