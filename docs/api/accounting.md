@@ -228,10 +228,10 @@ client written against the old shape must read `data.content` and page.
     "content": [
       {
         "entryNumber": "JE-20330331-A1B2C3",
-        "description": "Sale of order PB-20330331-7KQ3M8XW2D",
+        "description": "Sale of order 330331-7KQ3",
         "type": "SALE",
         "referenceType": "ORDER",
-        "referenceId": "PB-20330331-7KQ3M8XW2D",
+        "referenceId": "330331-7KQ3",
         "isManual": false,
         "recordedBy": null,
         "transactionDate": "2033-03-31T12:00:00",

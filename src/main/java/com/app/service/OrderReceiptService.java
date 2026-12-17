@@ -26,7 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * MEDIA-01 (owner item 6): the receipt of an online order. ADMIN: any order of the store; FRONT_DESK: any order of
@@ -52,7 +51,7 @@ public class OrderReceiptService {
         if (caller.getRoles() == UserRole.FRONT_DESK) {
             frontDeskAccessService.requireAccess(FrontDeskPermission.ONLINE_ORDER_RECEIPT_VIEW);
         }
-        String number = orderNumber == null ? "" : orderNumber.trim().toUpperCase(Locale.ROOT);
+        String number = com.app.utils.OrderNumbers.normalizeLookup(orderNumber); // ORDNUM-01: any case, dash optional
         boolean staff = caller.getRoles() == UserRole.ADMIN || caller.getRoles() == UserRole.FRONT_DESK;
         Order order = (staff ? orderRepository.findByOrderNumber(number) : orderRepository.findByOrderNumberAndUser(number, caller))
                 .orElseThrow(() -> new ApiCodeException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Order not found."));

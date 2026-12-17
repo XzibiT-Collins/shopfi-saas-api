@@ -593,11 +593,15 @@ public class OrderServiceImpl implements OrderService {
                 var pattern = cb.lower(cb.literal(likePattern(term)));
                 var delivery = root.join("deliveryDetail", jakarta.persistence.criteria.JoinType.LEFT);
                 var owner = root.join("user", jakarta.persistence.criteria.JoinType.LEFT);
-                all.add(cb.or(
+                List<jakarta.persistence.criteria.Predicate> any = new ArrayList<>(List.of(
                         cb.like(cb.lower(root.get("orderNumber")), pattern, '\\'),
                         cb.like(cb.lower(delivery.get("recipientName")), pattern, '\\'),
                         cb.like(cb.lower(delivery.get("phoneNumber")), pattern, '\\'),
                         cb.like(cb.lower(owner.get("email")), pattern, '\\')));
+                // ORDNUM-01: "2612174k7q" also finds 261217-4K7Q (an extra alternative: a phone number has the same shape)
+                com.app.utils.OrderNumbers.dashedAlternative(term).ifPresent(dashed -> any.add(
+                        cb.like(cb.lower(root.get("orderNumber")), cb.lower(cb.literal(likePattern(dashed))), '\\')));
+                all.add(cb.or(any.toArray(new jakarta.persistence.criteria.Predicate[0])));
             }
             return cb.and(all.toArray(new jakarta.persistence.criteria.Predicate[0]));
         };
@@ -681,7 +685,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional(readOnly = true)
     public PageResponse<com.app.dto.order.OrderAuditEventResponse> getAuditEvents(
             String orderNumber, Pageable pageable) {
-        String clean = orderNumber == null ? "" : orderNumber.trim().toUpperCase();
+        String clean = com.app.utils.OrderNumbers.normalizeLookup(orderNumber);
         Long orderId = orderRepository.findIdByOrderNumber(clean)
                 .orElseThrow(() -> new ApiCodeException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", OrderLifecycleService.ORDER_NOT_FOUND));
         if (pageable.getPageNumber() > MAX_PAGE) {
@@ -725,7 +729,7 @@ public class OrderServiceImpl implements OrderService {
     // HELPER METHODS
     private Order getOrder(String orderNumber){
         User user = authUserUtil.getCurrentUser();
-        String cleanOrderNumber = orderNumber.trim().toUpperCase();
+        String cleanOrderNumber = com.app.utils.OrderNumbers.normalizeLookup(orderNumber); // ORDNUM-01
         Order order;
         if(user.getRoles() == UserRole.ADMIN){
             order = orderRepository.findByOrderNumber(cleanOrderNumber)

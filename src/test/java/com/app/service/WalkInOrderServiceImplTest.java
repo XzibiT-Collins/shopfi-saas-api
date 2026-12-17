@@ -20,7 +20,7 @@ import com.app.service.interfaces.FrontDeskAccessService;
 import com.app.service.interfaces.InventoryManagementService;
 import com.app.service.interfaces.TaxService;
 import com.app.utils.AuthUserUtil;
-import com.app.utils.WalkInOrderNumberGenerator;
+import com.app.utils.OrderNumberGenerator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -58,7 +58,7 @@ class WalkInOrderServiceImplTest {
     @Mock
     private AuthUserUtil authUserUtil;
     @Mock
-    private WalkInOrderNumberGenerator walkInOrderNumberGenerator;
+    private OrderNumberGenerator orderNumberGenerator;
     @Mock
     private BookkeepingService bookkeepingService;
     @Mock
@@ -162,7 +162,7 @@ class WalkInOrderServiceImplTest {
         when(walkInCustomerRepository.save(any(WalkInCustomer.class))).thenReturn(savedCustomer);
         when(productRepository.findById(1L)).thenReturn(Optional.of(product));
         when(taxService.calculateTaxes(new BigDecimal("200.00"))).thenReturn(taxResult);
-        when(walkInOrderNumberGenerator.generateOrderNumber()).thenReturn("WLK-20260328120000-ABCDEFGH");
+        when(orderNumberGenerator.generateOrderNumber()).thenReturn("WLK-20260328120000-ABCDEFGH");
         when(walkInOrderRepository.save(any(WalkInOrder.class))).thenAnswer(invocation -> {
             WalkInOrder order = invocation.getArgument(0);
             order.setId(100L);
@@ -206,7 +206,7 @@ class WalkInOrderServiceImplTest {
         when(userRepository.findById(20L)).thenReturn(Optional.of(registeredCustomer));
         when(productRepository.findById(1L)).thenReturn(Optional.of(product));
         when(taxService.calculateTaxes(new BigDecimal("100.00"))).thenReturn(taxResult);
-        when(walkInOrderNumberGenerator.generateOrderNumber()).thenReturn("WLK-20260328120500-HGFEDCBA");
+        when(orderNumberGenerator.generateOrderNumber()).thenReturn("WLK-20260328120500-HGFEDCBA");
         when(walkInOrderRepository.save(any(WalkInOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         WalkInOrderResponse response = walkInOrderService.placeWalkInOrder(request);
@@ -272,7 +272,7 @@ class WalkInOrderServiceImplTest {
         when(walkInCustomerRepository.save(any(WalkInCustomer.class))).thenReturn(savedCustomer);
         when(productRepository.findById(1L)).thenReturn(Optional.of(product));
         when(taxService.calculateTaxes(new BigDecimal("180.00"))).thenReturn(taxResult);
-        when(walkInOrderNumberGenerator.generateOrderNumber()).thenReturn("WLK-DISCOUNT-001");
+        when(orderNumberGenerator.generateOrderNumber()).thenReturn("WLK-DISCOUNT-001");
         when(walkInOrderRepository.save(any(WalkInOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         WalkInOrderResponse response = walkInOrderService.placeWalkInOrder(request);
@@ -308,7 +308,7 @@ class WalkInOrderServiceImplTest {
         when(walkInCustomerRepository.save(any(WalkInCustomer.class))).thenReturn(savedCustomer);
         when(productRepository.findById(1L)).thenReturn(Optional.of(product));
         when(taxService.calculateTaxes(BigDecimal.ZERO.setScale(2))).thenReturn(taxResult);
-        when(walkInOrderNumberGenerator.generateOrderNumber()).thenReturn("WLK-DISCOUNT-002");
+        when(orderNumberGenerator.generateOrderNumber()).thenReturn("WLK-DISCOUNT-002");
         when(walkInOrderRepository.save(any(WalkInOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         WalkInOrderResponse response = walkInOrderService.placeWalkInOrder(request);
@@ -411,7 +411,7 @@ class WalkInOrderServiceImplTest {
         when(walkInCustomerRepository.save(any(WalkInCustomer.class))).thenReturn(savedCustomer);
         when(productRepository.findById(1L)).thenReturn(Optional.of(product));
         when(taxService.calculateTaxes(new BigDecimal("100.00"))).thenReturn(taxResult);
-        when(walkInOrderNumberGenerator.generateOrderNumber()).thenReturn("WLK-FRONT-001");
+        when(orderNumberGenerator.generateOrderNumber()).thenReturn("WLK-FRONT-001");
         when(walkInOrderRepository.save(any(WalkInOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         WalkInOrderResponse response = walkInOrderService.placeWalkInOrder(request);

@@ -20,7 +20,7 @@ import com.app.service.interfaces.InventoryManagementService;
 import com.app.service.interfaces.TaxService;
 import com.app.utils.AuthUserUtil;
 import com.app.utils.WalkInFingerprint;
-import com.app.utils.WalkInOrderNumberGenerator;
+import com.app.utils.OrderNumberGenerator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -49,7 +49,7 @@ class WalkInQuoteIdempotencyUnitTest {
     @Mock private ProductRepository productRepository;
     @Mock private TaxService taxService;
     @Mock private AuthUserUtil authUserUtil;
-    @Mock private WalkInOrderNumberGenerator walkInOrderNumberGenerator;
+    @Mock private OrderNumberGenerator orderNumberGenerator;
     @Mock private BookkeepingService bookkeepingService;
     @Mock private InventoryManagementService inventoryManagementService;
     @Mock private FrontDeskAccessService frontDeskAccessService;
@@ -110,7 +110,7 @@ class WalkInQuoteIdempotencyUnitTest {
         assertThat(q.totalTaxAmount()).isEqualTo("GHS 20.00");
         assertThat(q.totalAmount()).isEqualTo("GHS 220.00");
         assertThat(q.changeGiven()).isEqualTo("GHS 80.00");
-        verifyNoInteractions(inventoryManagementService, bookkeepingService, walkInOrderNumberGenerator, walkInCustomerRepository);
+        verifyNoInteractions(inventoryManagementService, bookkeepingService, orderNumberGenerator, walkInCustomerRepository);
         verify(walkInOrderRepository, never()).save(any());
         verify(productRepository, never()).incrementSoldCount(any(), anyInt());
     }
@@ -155,7 +155,7 @@ class WalkInQuoteIdempotencyUnitTest {
         WalkInOrderRequest req = request(1, "200.00");
         when(walkInOrderRepository.findByProcessedByAndIdempotencyKey(admin, "key-12345678")).thenReturn(Optional.empty());
         when(walkInCustomerRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(walkInOrderNumberGenerator.generateOrderNumber()).thenReturn("WI-2");
+        when(orderNumberGenerator.generateOrderNumber()).thenReturn("WI-2");
         when(walkInOrderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         WalkInOrderResponse r = service.placeWalkInOrder(req, " key-12345678 ");
         assertThat(r.idempotentReplay()).isFalse();
@@ -169,7 +169,7 @@ class WalkInQuoteIdempotencyUnitTest {
     @Test
     void keylessSaleSkipsTheLockAndTheLookup() {
         when(walkInCustomerRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(walkInOrderNumberGenerator.generateOrderNumber()).thenReturn("WI-3");
+        when(orderNumberGenerator.generateOrderNumber()).thenReturn("WI-3");
         when(walkInOrderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         service.placeWalkInOrder(request(1, "200.00"), null);
         verify(userRepository, never()).lockById(any());
