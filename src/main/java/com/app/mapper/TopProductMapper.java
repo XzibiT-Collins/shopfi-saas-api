@@ -22,6 +22,8 @@ public class TopProductMapper {
         return MostPurchaseProductResponse.builder()
                 .productId(product.getId())
                 .productName(product.getProductName())
+                .imageUrl(product.getImageUrl())
+                .imageAlt(product.getImageAlt())
                 .viewCount(orZero(product.getViewCount()))
                 .addToCartCount(addToCart)
                 .soldCount(sold)
