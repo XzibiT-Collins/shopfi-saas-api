@@ -90,7 +90,7 @@ public class PaymentSettlementService {
             return Outcome.MISMATCH;
         }
 
-        payment.setGatewayResponse(gatewayResponseJson);
+        payment.setGatewayResponse(GatewayResponseRedactor.redact(gatewayResponseJson)); // PAY-02 AC3: whitelist copy only
 
         // deliveryStatus CANCELLED is closed too (ORD-01): before the real admin cancel, an admin "cancel" only set the
         // delivery status and left the order payable.
@@ -216,7 +216,7 @@ public class PaymentSettlementService {
                 || order.getStatus() == PaymentStatus.COMPLETED) {
             return Outcome.UNCHANGED;
         }
-        payment.setGatewayResponse(gatewayResponseJson);
+        payment.setGatewayResponse(GatewayResponseRedactor.redact(gatewayResponseJson)); // PAY-02 AC3: whitelist copy only
         payment.setStatus(PaymentStatus.FAILED);
         payment.setPaymentMethod(channel);
         payment.setFailureReason(message);

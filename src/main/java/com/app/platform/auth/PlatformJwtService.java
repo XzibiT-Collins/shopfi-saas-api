@@ -95,6 +95,52 @@ public class PlatformJwtService {
                 .compact();
     }
 
+    /** LAUNCH-01: marks a browser that signed in to {@code email} before. Never an auth credential (no role claim). */
+    public static final String TYPE_DEVICE = "device";
+    static final String DEVICE_ID_CLAIM = "did";
+    private static final java.util.regex.Pattern DEVICE_ID =
+            java.util.regex.Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+
+    /** A device token for the (normalised) {@code email} and {@code deviceId}, valid for {@code platform.auth.device-ttl}. */
+    public String issueDevice(String email, String deviceId) {
+        Date now = new Date();
+        return Jwts.builder()
+                .subject(email)
+                .claim("tenant", TenantContext.PLATFORM_SLUG)
+                .claim("typ", TYPE_DEVICE)
+                .claim(DEVICE_ID_CLAIM, deviceId)
+                .issuedAt(now)
+                .expiration(new Date(now.getTime() + properties.getDeviceTtl().toMillis()))
+                .signWith(key)
+                .compact();
+    }
+
+    /**
+     * The device id of a well-formed, unexpired device token issued for exactly {@code email} (already normalised); empty
+     * otherwise (absent, forged, expired, another email, an access or refresh token).
+     */
+    public Optional<String> verifyDevice(String token, String email) {
+        if (token == null || token.isBlank() || email == null) {
+            return Optional.empty();
+        }
+        try {
+            Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+            Object did = claims.get(DEVICE_ID_CLAIM);
+            if (!TenantContext.PLATFORM_SLUG.equals(claims.get("tenant", String.class))
+                    || !TYPE_DEVICE.equals(claims.get("typ", String.class))
+                    || claims.get("role") != null
+                    || !email.equals(claims.getSubject())
+                    || claims.getExpiration() == null
+                    || claims.getIssuedAt() == null
+                    || !(did instanceof String id) || !DEVICE_ID.matcher(id).matches()) {
+                return Optional.empty();
+            }
+            return Optional.of(id);
+        } catch (JwtException | IllegalArgumentException | ClassCastException e) {
+            return Optional.empty();
+        }
+    }
+
     /** The verified claims when the token is a well-formed, unexpired platform SUPER_ADMIN token of {@code type}. */
     public Optional<Claims> verify(String token, String type) {
         if (token == null || token.isBlank()) {

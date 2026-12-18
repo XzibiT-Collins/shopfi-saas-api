@@ -46,6 +46,8 @@ class PaystackWebhookReceiverIntegrationTest extends AbstractLedgerIntegrationTe
         assertThat(string("SELECT dedupe_key FROM master.billing_webhook_events"))
                 .isEqualTo(DedupeKey.sha256Hex("charge.success|4099260516|success".getBytes(StandardCharsets.UTF_8)));
         assertThat(string("SELECT body_hash FROM master.billing_webhook_events")).isEqualTo(DedupeKey.sha256Hex(BODY.getBytes(StandardCharsets.UTF_8)));
+        // LAUNCH-01: stored already reduced and marked, so the retention job never has to read it
+        assertThat(string("SELECT payload_minimal::text FROM master.billing_webhook_events")).isEqualTo("true");
     }
 
     @Test

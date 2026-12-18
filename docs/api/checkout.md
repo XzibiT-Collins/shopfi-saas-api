@@ -314,6 +314,20 @@ payment. An attempt that is rolled back and retried (deadlock, `COUPON_BUSY` at 
 attempt fails no receipt goes out for the unrecorded payment; the later settlement (verify poll, a redelivered event)
 sends it once. Duplicate success events for an already settled payment send nothing.
 
+**What is stored of the provider body (PAY-02 AC3, LAUNCH-01).** `payments.gateway_response` never holds the raw webhook or
+verify body. Settlement stores a whitelisted copy: `event`, `id`, `domain`, `reference`, `status`, `amount`,
+`requested_amount`, `currency`, `channel`, `gateway_response` (the provider's short result text), `paid_at`, `created_at`,
+`fees`, and of the card only `card.brand` and `card.last4`, plus the marker `"_redacted": 1`. Every other key is dropped,
+including the customer (e-mail, name, phone, customer code), the IP address, metadata, the authorization (code, bin,
+signature, expiry, bank) and logs; values must be scalars of the expected type and text is clipped to 120 characters. Nothing
+in the application reads the column back (the settled state lives in `status`, `payment_method`, `failure_reason`,
+`paid_at`); it is for support only. **Retention**: a daily job (`payment.gateway-response.retention-cron`, default 03:40)
+rewrites every unmarked value older than `payment.gateway-response.retention-days` (default 30) to the same whitelisted copy
+in every tenant schema registered in `master.tenants` (any status), and re-reduces older unmarked master billing webhook
+events (`master.billing_webhook_events.payload`, see [billing.md](billing.md) section 12); in batches, at most
+`payment.gateway-response.retention-max-rows-per-run` (default 100000) rows a run, idempotent, logging counts only. Rows
+written before this change are cleaned by that job once they pass the retention age.
+
 ## Error codes
 
 | HTTP | `data.code` | Meaning |

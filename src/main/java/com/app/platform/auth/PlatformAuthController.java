@@ -26,7 +26,8 @@ public class PlatformAuthController {
     public ResponseEntity<CustomApiResponse<PlatformAuthResponse>> login(
             @Valid @RequestBody PlatformLoginRequest request, HttpServletRequest http, HttpServletResponse response) {
         return ResponseEntity.ok(CustomApiResponse.success("Login successful",
-                service.login(request, ClientIps.rateLimitKey(http), response)));
+                service.login(request, ClientIps.rateLimitKey(http),
+                        PlatformAuthCookies.read(http, PlatformAuthCookies.DEVICE_COOKIE), response)));
     }
 
     @PostMapping("/refresh")
@@ -35,8 +36,8 @@ public class PlatformAuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<CustomApiResponse<Void>> logout(HttpServletResponse response) {
-        service.logout(response);
+    public ResponseEntity<CustomApiResponse<Void>> logout(HttpServletRequest http, HttpServletResponse response) {
+        service.logout(http, response);
         return ResponseEntity.ok(CustomApiResponse.success("Logged out", null));
     }
 

@@ -37,6 +37,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "platform.auth.login-ip.period-seconds=3600",
         "platform.auth.login-email.capacity=3",
         "platform.auth.login-email.period-seconds=3600",
+        "platform.auth.login-email-ceiling.capacity=6",
+        "platform.auth.login-email-ceiling.period-seconds=3600",
+        "platform.auth.login-device.capacity=3",
+        "platform.auth.login-device.period-seconds=3600",
         "platform.auth.refresh-ip.capacity=3",
         "platform.auth.refresh-ip.period-seconds=3600"
 })
@@ -64,12 +68,15 @@ class PlatformAuthIntegrationTest extends AbstractPostgresIntegrationTest {
                 .fullName("Root").isActive(active).build());
     }
 
-    private MockHttpServletResponse login(String email, String pw, String ip) throws Exception {
-        return mvc.perform(post("/api/v1/platform/auth/login").with(r -> {
+    private MockHttpServletResponse login(String email, String pw, String ip, Cookie... cookies) throws Exception {
+        MockHttpServletRequestBuilder b = post("/api/v1/platform/auth/login").with(r -> {
             r.setRemoteAddr(ip);
             return r;
-        }).contentType("application/json").content("{\"email\":\"" + email + "\",\"password\":\"" + pw + "\"}"))
-                .andReturn().getResponse();
+        }).contentType("application/json").content("{\"email\":\"" + email + "\",\"password\":\"" + pw + "\"}");
+        if (cookies.length > 0) {
+            b.cookie(cookies);
+        }
+        return mvc.perform(b).andReturn().getResponse();
     }
 
     private MockHttpServletResponse loginOk(PlatformAdmin a) throws Exception {
@@ -174,20 +181,120 @@ class PlatformAuthIntegrationTest extends AbstractPostgresIntegrationTest {
 
     // ---- AC4 throttling --------------------------------------------------------------------------------------
 
+    // LAUNCH-01 (PLAT-03 AC2): only FAILED attempts count against an account; per email + IP (3 here), a per-email ceiling over
+    // all addresses (6 here) for browsers without a device cookie, and a per-device budget (3 here) for a browser that signed
+    // in to that email before. Every attempt still costs the per-IP budget (8 here).
+
+    private static final String WRONG = "Wrong-pass-123!";
+
     @Test
-    void perEmailThrottle_blocksFromManyIps_forKnownAndUnknownEmailsAlike() throws Exception {
+    void successesAreFree_onlyFailuresCountPerAccount() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        String ip = nextIp();
+        for (int i = 0; i < 6; i++) { // more successes than the per email+IP (3) and ceiling (6) budgets, fewer than per IP (8)
+            assertThat(login(a.getEmail(), PW, ip).getStatus()).as("success #%d", i).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void perEmailAndIpBudget_blocksThatAddressOnly_theRightPasswordFromAnotherAddressStillWorks() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        String attacker = nextIp();
+        for (int i = 0; i < 3; i++) {
+            assertThat(login(a.getEmail(), WRONG, attacker).getStatus()).isEqualTo(401);
+        }
+        MockHttpServletResponse blocked = login(a.getEmail(), WRONG, attacker);
+        assertThat(blocked.getStatus()).isEqualTo(429);
+        assertThat(blocked.getHeader("Retry-After")).isNotNull();
+        assertThat(login(a.getEmail(), PW, attacker).getStatus()).as("that address is throttled for this account").isEqualTo(429);
+        // the real admin elsewhere, even on a NEW browser (no device cookie): the attacker's address spent nothing of theirs
+        assertThat(login(a.getEmail(), PW, nextIp()).getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void ceiling_boundsGuessingFromManyAddresses_forKnownAndUnknownEmailsAlike() throws Exception {
         PlatformAdmin known = newAdmin(true);
         String unknown = "ghost" + SEQ.incrementAndGet() + "@platform.test";
         for (String email : List.of(known.getEmail(), unknown)) {
-            for (int i = 0; i < 3; i++) {
-                assertThat(login(email, "Wrong-pass-123!", nextIp()).getStatus()).isEqualTo(401);
+            for (int i = 0; i < 6; i++) {
+                assertThat(login(email, WRONG, nextIp()).getStatus()).as("guess %d", i).isEqualTo(401);
             }
-            MockHttpServletResponse blocked = login(email, "Wrong-pass-123!", nextIp());
-            assertThat(blocked.getStatus()).isEqualTo(429);
-            assertThat(blocked.getHeader("Retry-After")).isNotNull();
+            for (int i = 0; i < 5; i++) { // every further guess, from every fresh address, is refused without a compare
+                MockHttpServletResponse blocked = login(email, WRONG, nextIp());
+                assertThat(blocked.getStatus()).isEqualTo(429);
+                assertThat(blocked.getHeader("Retry-After")).isNotNull();
+                assertThat(blocked.getHeaders("Set-Cookie")).isEmpty();
+            }
         }
-        // even the right password is refused while throttled
+        // documented trade-off: a browser that never signed in to this account cannot either while the ceiling is empty
         assertThat(login(known.getEmail(), PW, nextIp()).getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    void attackerLockout_neverBlocksTheRealAdminsBrowser_rightPasswordFromAFreshIpStillWorks() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        Cookie device = asCookie(loginOk(a), PlatformAuthCookies.DEVICE_COOKIE); // the admin signed in on this browser before
+
+        for (int i = 0; i < 12; i++) { // an attacker who knows only the email, from many addresses
+            assertThat(login(a.getEmail(), WRONG, nextIp()).getStatus()).isIn(401, 429);
+        }
+        assertThat(login(a.getEmail(), PW, nextIp()).getStatus()).as("the attacker has locked out NEW browsers").isEqualTo(429);
+
+        MockHttpServletResponse admin = login(a.getEmail(), PW, nextIp(), device);
+        assertThat(admin.getStatus()).as(admin.getContentAsString()).isEqualTo(200);
+        assertThat(admin.getCookie("platformAccessToken")).isNotNull();
+        // the same device id is renewed, so the browser stays recognised
+        assertThat(asCookie(admin, PlatformAuthCookies.DEVICE_COOKIE).getValue()).isNotBlank();
+        assertThat(status(get("/api/v1/platform/auth/me").cookie(asCookie(admin, "platformAccessToken")))).isEqualTo(200);
+    }
+
+    @Test
+    void deviceBudget_boundsGuessingWithADeviceCookie_fromAnyNumberOfAddresses() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        Cookie device = asCookie(loginOk(a), PlatformAuthCookies.DEVICE_COOKIE);
+        for (int i = 0; i < 3; i++) {
+            assertThat(login(a.getEmail(), WRONG, nextIp(), device).getStatus()).isEqualTo(401);
+        }
+        assertThat(login(a.getEmail(), WRONG, nextIp(), device).getStatus()).isEqualTo(429);
+        assertThat(login(a.getEmail(), PW, nextIp(), device).getStatus()).isEqualTo(429);
+        // failures on that device did not spend the account's ceiling: a new browser can still sign in
+        assertThat(login(a.getEmail(), PW, nextIp()).getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void deviceCookieOfAnotherAccount_orForged_isNotTrusted() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        PlatformAdmin b = newAdmin(true);
+        Cookie deviceOfA = asCookie(loginOk(a), PlatformAuthCookies.DEVICE_COOKIE);
+        for (int i = 0; i < 6; i++) {
+            assertThat(login(b.getEmail(), WRONG, nextIp()).getStatus()).isEqualTo(401);
+        }
+        assertThat(login(b.getEmail(), PW, nextIp(), deviceOfA).getStatus()).isEqualTo(429);
+        assertThat(login(b.getEmail(), PW, nextIp(), new Cookie(PlatformAuthCookies.DEVICE_COOKIE, "forged.token.value"))
+                .getStatus()).isEqualTo(429);
+        // an access or refresh token is not a device token either
+        MockHttpServletResponse sessionOfA = loginOk(a);
+        assertThat(login(b.getEmail(), PW, nextIp(), new Cookie(PlatformAuthCookies.DEVICE_COOKIE,
+                sessionOfA.getCookie("platformRefreshToken").getValue())).getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    void deviceCookie_isHttpOnlySecure_scopedToAuth_longLived_andNotAnAccessToken() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        MockHttpServletResponse r = loginOk(a);
+        Cookie device = r.getCookie(PlatformAuthCookies.DEVICE_COOKIE);
+        assertThat(device).isNotNull();
+        assertThat(device.isHttpOnly()).isTrue();
+        assertThat(device.getSecure()).isTrue();
+        assertThat(device.getPath()).isEqualTo("/api/v1/platform/auth");
+        assertThat(device.getMaxAge()).isEqualTo((int) java.time.Duration.ofDays(90).toSeconds());
+        assertThat(status(get("/api/v1/platform/auth/me").cookie(new Cookie("platformAccessToken", device.getValue())))).isEqualTo(401);
+        assertThat(status(post("/api/v1/platform/auth/refresh").with(rq -> {
+            rq.setRemoteAddr(nextIp());
+            return rq;
+        }).cookie(new Cookie("platformRefreshToken", device.getValue())))).isEqualTo(401);
+        // no device cookie on a failed login
+        assertThat(login(a.getEmail(), WRONG, nextIp()).getCookie(PlatformAuthCookies.DEVICE_COOKIE)).isNull();
     }
 
     @Test
@@ -308,6 +415,95 @@ class PlatformAuthIntegrationTest extends AbstractPostgresIntegrationTest {
             r.setRemoteAddr(nextIp());
             return r;
         }).cookie(new Cookie("platformRefreshToken", tenantRefreshToken())))).isEqualTo(401);
+    }
+
+    // LAUNCH-01 (PLAT-03 AC1): logout revokes server side
+
+    private int refreshWith(Cookie refresh) throws Exception {
+        return status(post("/api/v1/platform/auth/refresh").with(r -> {
+            r.setRemoteAddr(nextIp());
+            return r;
+        }).cookie(refresh));
+    }
+
+    private MockHttpServletResponse logout(Cookie... cookies) throws Exception {
+        MockHttpServletRequestBuilder b = post("/api/v1/platform/auth/logout");
+        if (cookies.length > 0) {
+            b.cookie(cookies);
+        }
+        return mvc.perform(b).andReturn().getResponse();
+    }
+
+    @Test
+    void logout_revokesTheRefreshToken_andTheAccessToken_atOnce() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        MockHttpServletResponse session = loginOk(a);
+        Cookie access = asCookie(session, "platformAccessToken");
+        Cookie refresh = asCookie(session, "platformRefreshToken");
+        assertThat(refreshWith(refresh)).isEqualTo(200);
+
+        MockHttpServletResponse out = logout(access, refresh);
+        assertThat(out.getStatus()).isEqualTo(200);
+        assertThat(out.getHeaders("Set-Cookie")).hasSize(2).allMatch(h -> h.contains("Max-Age=0"));
+
+        // a copy of the refresh token kept by anyone can no longer mint access tokens, and the access token is dead too
+        assertThat(refreshWith(refresh)).isEqualTo(401);
+        assertThat(status(get("/api/v1/platform/auth/me").cookie(access))).isEqualTo(401);
+        assertThat(admins.findById(a.getId()).orElseThrow().getTokenVersion()).isEqualTo(a.getTokenVersion() + 1);
+
+        // signing in again works normally
+        MockHttpServletResponse again = loginOk(a);
+        assertThat(refreshWith(asCookie(again, "platformRefreshToken"))).isEqualTo(200);
+        assertThat(status(get("/api/v1/platform/auth/me").cookie(asCookie(again, "platformAccessToken")))).isEqualTo(200);
+    }
+
+    @Test
+    void logout_signsOutEveryBrowserOfThatAdmin_only() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        PlatformAdmin other = newAdmin(true);
+        MockHttpServletResponse laptop = loginOk(a);
+        MockHttpServletResponse phone = loginOk(a);
+        MockHttpServletResponse otherAdmin = loginOk(other);
+
+        assertThat(logout(asCookie(laptop, "platformRefreshToken")).getStatus()).isEqualTo(200);
+        assertThat(refreshWith(asCookie(phone, "platformRefreshToken"))).as("sign out everywhere").isEqualTo(401);
+        assertThat(refreshWith(asCookie(otherAdmin, "platformRefreshToken"))).as("another admin is unaffected").isEqualTo(200);
+    }
+
+    @Test
+    void logout_withOnlyTheAccessCookie_alsoRevokes() throws Exception {
+        MockHttpServletResponse session = loginOk(newAdmin(true));
+        assertThat(logout(asCookie(session, "platformAccessToken")).getStatus()).isEqualTo(200);
+        assertThat(refreshWith(asCookie(session, "platformRefreshToken"))).isEqualTo(401);
+    }
+
+    @Test
+    void logout_withoutAValidPlatformToken_onlyClearsCookies_andRevokesNothing() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        MockHttpServletResponse session = loginOk(a);
+        assertThat(logout().getStatus()).isEqualTo(200);
+        assertThat(logout(new Cookie("platformRefreshToken", "garbage"), new Cookie("platformAccessToken", "garbage")).getStatus())
+                .isEqualTo(200);
+        assertThat(logout(new Cookie("platformRefreshToken", tenantRefreshToken())).getStatus()).isEqualTo(200);
+        assertThat(refreshWith(asCookie(session, "platformRefreshToken"))).isEqualTo(200);
+        assertThat(admins.findById(a.getId()).orElseThrow().getTokenVersion()).isEqualTo(a.getTokenVersion());
+    }
+
+    @Test
+    void replayingAnAlreadyRevokedTokenAtLogout_doesNotEndTheNewSession() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        Cookie oldRefresh = asCookie(loginOk(a), "platformRefreshToken");
+        assertThat(logout(oldRefresh).getStatus()).isEqualTo(200);
+        MockHttpServletResponse fresh = loginOk(a);
+        assertThat(logout(oldRefresh).getStatus()).isEqualTo(200); // stale token: changes nothing
+        assertThat(refreshWith(asCookie(fresh, "platformRefreshToken"))).isEqualTo(200);
+    }
+
+    @Test
+    void logout_keepsTheDeviceCookie() throws Exception {
+        MockHttpServletResponse session = loginOk(newAdmin(true));
+        MockHttpServletResponse out = logout(asCookie(session, "platformRefreshToken"));
+        assertThat(out.getHeaders("Set-Cookie")).noneMatch(h -> h.startsWith(PlatformAuthCookies.DEVICE_COOKIE));
     }
 
     @Test

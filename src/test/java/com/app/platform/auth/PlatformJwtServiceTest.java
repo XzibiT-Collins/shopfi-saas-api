@@ -34,6 +34,26 @@ class PlatformJwtServiceTest {
     }
 
     @Test
+    void deviceToken_verifiesOnlyForItsEmail_andIsNeverASessionToken() {
+        String did = java.util.UUID.randomUUID().toString();
+        String device = svc.issueDevice("root@x.test", did);
+        assertThat(svc.verifyDevice(device, "root@x.test")).contains(did);
+        assertThat(svc.verifyDevice(device, "other@x.test")).isEmpty();
+        assertThat(svc.verifyDevice(device, "ROOT@x.test")).as("compared with the normalised email only").isEmpty();
+        assertThat(svc.verify(device, PlatformJwtService.TYPE_ACCESS)).isEmpty();
+        assertThat(svc.verify(device, PlatformJwtService.TYPE_REFRESH)).isEmpty();
+        // session tokens and forged / foreign-key device tokens are not device tokens
+        assertThat(svc.verifyDevice(svc.issueAccess(7L, "root@x.test", "Root"), "root@x.test")).isEmpty();
+        assertThat(svc.verifyDevice(svc.issueRefresh(7L, "root@x.test", "Root"), "root@x.test")).isEmpty();
+        javax.crypto.SecretKey other = io.jsonwebtoken.security.Keys.hmacShaKeyFor(new byte[32]);
+        String foreign = Jwts.builder().subject("root@x.test").claim("tenant", "__platform__").claim("typ", "device")
+                .claim("did", did).issuedAt(new Date()).expiration(new Date(System.currentTimeMillis() + 60_000)).signWith(other).compact();
+        assertThat(svc.verifyDevice(foreign, "root@x.test")).isEmpty();
+        assertThat(svc.verifyDevice(null, "root@x.test")).isEmpty();
+        assertThat(svc.verifyDevice("garbage", "root@x.test")).isEmpty();
+    }
+
+    @Test
     void tenantTokenSignedWithTenantKey_neverVerifiesAsPlatform_evenWithForgedClaims() {
         JWTUtil tenantUtil = new JWTUtil();
         ReflectionTestUtils.setField(tenantUtil, "jwtSecret", SECRET);
