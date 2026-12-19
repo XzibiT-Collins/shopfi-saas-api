@@ -94,6 +94,24 @@ public class TokenBucketRateLimiter {
         }
     }
 
+    /**
+     * Gives back the token a successful {@link #tryAcquire} of {@code key} took (never above capacity). Charging BEFORE the
+     * work and refunding the outcomes that must be free keeps the check atomic: parallel requests cannot all pass a
+     * {@link #peek} and overshoot the budget. A key that is not tracked was served from the overflow bucket (a bucket that
+     * owes a token is never evicted), so the overflow bucket gets the token back.
+     */
+    public void refund(String key) {
+        long now = nanoClock.getAsLong();
+        synchronized (lock) {
+            Bucket b = buckets.get(key);
+            if (b == null) {
+                b = overflow;
+            }
+            b.tokens = Math.min(capacity, b.tokens + (now - b.lastNanos) * refillPerNano + 1.0);
+            b.lastNanos = now;
+        }
+    }
+
     private long take(Bucket b, long now) {
         b.tokens = Math.min(capacity, b.tokens + (now - b.lastNanos) * refillPerNano);
         b.lastNanos = now;

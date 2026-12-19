@@ -72,7 +72,7 @@ public class BillingWebhookReceiver {
             // and the payload carries the customer e-mail and the authorization data (billing.md 12.1: never log a body)
             List<Long> inserted = jdbc.query(con -> {
                 java.sql.PreparedStatement ps = con.prepareStatement("INSERT INTO master.billing_webhook_events (environment, dedupe_key, "
-                        + "event_type, reference, body_hash, payload, status, processed_at) VALUES (?,?,?,?,?,?,?, CASE WHEN ? THEN NULL ELSE now() END) "
+                        + "event_type, reference, body_hash, payload, payload_minimal, status, processed_at) VALUES (?,?,?,?,?,?,TRUE,?, CASE WHEN ? THEN NULL ELSE now() END) "
                         + "ON CONFLICT (environment, dedupe_key) DO NOTHING RETURNING id");
                 ps.setString(1, env.name());
                 ps.setString(2, dedupe);
@@ -100,7 +100,7 @@ public class BillingWebhookReceiver {
      * (customer e-mail, authorization, amounts: all re-verified with Paystack anyway) is dropped, so the durable table holds no
      * personal or card data and a driver-level log can never print it. The hash of the raw body is kept for forensics.
      */
-    static String subject(String event, JsonNode data) {
+    public static String subject(String event, JsonNode data) {
         com.fasterxml.jackson.databind.node.ObjectNode out = JSON.createObjectNode();
         out.put("event", event);
         com.fasterxml.jackson.databind.node.ObjectNode d = out.putObject("data");

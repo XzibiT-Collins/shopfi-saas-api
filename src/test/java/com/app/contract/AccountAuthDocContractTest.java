@@ -84,6 +84,12 @@ class AccountAuthDocContractTest {
         assertThat(p.getChangePasswordIp().getCapacity()).isEqualTo(10);
         assertThat(p.getChangePasswordAdmin().getCapacity()).isEqualTo(5);
         assertThat(p.getChangePasswordAdminCeiling().getCapacity()).isEqualTo(30);
+        // LAUNCH-01 login budgets (PLAT-03 AC2)
+        for (var l : java.util.List.of(p.getLoginIp(), p.getLoginEmail(), p.getLoginEmailCeiling(), p.getLoginDevice(), p.getLoginDeviceCeiling())) {
+            assertThat(platform).contains("default " + l.getCapacity() + " per " + l.getPeriodSeconds() + " s");
+        }
+        assertThat(platform).contains("default 90 days");
+        assertThat(p.getDeviceTtl()).isEqualTo(java.time.Duration.ofDays(90));
         // tenant side: documented 20 / 5 per 600 s; the properties' defaults live in the @Value annotations
         String auth = read("auth-behaviour.md");
         assertThat(auth).contains("default\n  **20** per 600 s").contains("default **5** per 600 s").contains("default **30** per 600 s");

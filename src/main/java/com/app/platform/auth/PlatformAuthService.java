@@ -46,25 +46,42 @@ public class PlatformAuthService {
     }
 
     public PlatformAuthResponse login(PlatformLoginRequest request, String ipKey, HttpServletResponse response) {
+        return login(request, ipKey, null, response);
+    }
+
+    /**
+     * @param deviceToken the {@code platformDevice} cookie, or null. LAUNCH-01 (PLAT-03 AC2): only FAILED attempts count
+     *                    against an account; a browser that signed in to this email before is counted on its own, so failures
+     *                    from other addresses never lock the real admin out of it (see {@link PlatformLoginRateLimiter}).
+     */
+    public PlatformAuthResponse login(PlatformLoginRequest request, String ipKey, String deviceToken,
+                                      HttpServletResponse response) {
         // Defense in depth behind bean validation: never feed BCrypt more than 72 bytes (silent truncation).
         if (request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > PlatformLoginRequest.MAX_PASSWORD_BYTES) {
             throw new com.app.exception.BadRequestException("Invalid request");
         }
         limiter.checkLoginIp(ipKey);
         String email = request.email().strip().toLowerCase(Locale.ROOT);
-        limiter.checkLoginEmail(email);
 
         Optional<PlatformAdmin> found = admins.findByEmailIgnoreCase(email);
         // Always exactly one BCrypt compare: against the real hash when the admin exists (even if inactive, so an
         // inactive account costs the same and never answers differently), otherwise against the dummy hash.
         String hash = found.map(PlatformAdmin::getPassword).orElse(dummyHash);
+        // A device cookie counts only while it is bound to the CURRENT password hash: a password change makes every
+        // cookie collected before it worthless (review B1). Unknown emails compare with the dummy hash: never a match.
+        Optional<String> deviceId = jwt.verifyDevice(deviceToken, email, jwt.credentialBinding(hash));
+        PlatformLoginRateLimiter.LoginAttempt attempt = limiter.beginLogin(email, ipKey, deviceId.orElse(null));
         boolean passwordOk = passwordEncoder.matches(request.password(), hash);
 
         if (found.isEmpty() || !passwordOk || !found.get().isActive()) {
             throw new BadCredentialsException(GENERIC_FAILURE);
         }
         PlatformAdmin admin = found.get();
+        attempt.succeeded();
         issueSession(admin, response, true);
+        // the same id again when this browser was already known (renewed lifetime), a new one otherwise
+        cookies.setDevice(response, jwt.issueDevice(email, deviceId.orElseGet(() -> UUID.randomUUID().toString()),
+                jwt.credentialBinding(admin.getPassword())));
         return toResponse(admin);
     }
 
@@ -120,10 +137,26 @@ public class PlatformAuthService {
             return admins.saveAndFlush(locked);
         });
         issueSession(admin, response, true);
+        // the old device cookies are now unbound (new hash): this browser gets one bound to the new password
+        cookies.setDevice(response, jwt.issueDevice(admin.getEmail().toLowerCase(Locale.ROOT), UUID.randomUUID().toString(),
+                jwt.credentialBinding(admin.getPassword())));
         return toResponse(admin);
     }
 
-    public void logout(HttpServletResponse response) {
+    /**
+     * LAUNCH-01 (PLAT-03 AC1): server-side sign-out. When the request carries a current platform refresh token (or, failing
+     * that, a current access token), the admin's {@code token_version} is bumped, so that refresh token can no longer mint
+     * access tokens and every access token stops working at once (both are checked against the version on every use). This
+     * signs the admin out on every browser ("sign out everywhere"; the token model has no per-session id). A request
+     * without a valid, current token only clears the cookies. Always answers the same.
+     */
+    public void logout(HttpServletRequest request, HttpServletResponse response) {
+        Optional<Claims> claims = jwt.verify(PlatformAuthCookies.read(request, PlatformAuthCookies.REFRESH_COOKIE),
+                        PlatformJwtService.TYPE_REFRESH)
+                .or(() -> jwt.verify(PlatformAuthCookies.read(request, PlatformAuthCookies.ACCESS_COOKIE),
+                        PlatformJwtService.TYPE_ACCESS));
+        claims.ifPresent(c -> tx.executeWithoutResult(s -> admins.findByEmailIgnoreCase(c.getSubject())
+                .ifPresent(a -> admins.revokeTokens(a.getId(), PlatformJwtService.tokenVersion(c)))));
         cookies.clear(response);
     }
 

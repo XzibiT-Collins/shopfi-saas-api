@@ -27,6 +27,30 @@ class TokenBucketRateLimiterTest {
     }
 
     @Test
+    void refundGivesTheTokenBack_neverAboveCapacity_andOverflowKeysRefundTheOverflowBucket() {
+        AtomicLong now = new AtomicLong();
+        TokenBucketRateLimiter l = new TokenBucketRateLimiter(2, Duration.ofHours(1), 1, now::get);
+        assertThat(l.tryAcquire("a")).isZero();
+        assertThat(l.tryAcquire("a")).isZero();
+        assertThat(l.tryAcquire("a")).isPositive();
+        l.refund("a");
+        assertThat(l.tryAcquire("a")).isZero(); // the refunded token
+        assertThat(l.tryAcquire("a")).isPositive();
+        l.refund("a");
+        l.refund("a");
+        l.refund("a"); // capped at capacity
+        assertThat(l.tryAcquire("a")).isZero();
+        assertThat(l.tryAcquire("a")).isZero();
+        assertThat(l.tryAcquire("a")).isPositive();
+        // maxKeys = 1 and "a" owes tokens: "b" is served from the overflow bucket, and its refund goes back there
+        assertThat(l.tryAcquire("b")).isZero();
+        assertThat(l.tryAcquire("b")).isZero();
+        assertThat(l.tryAcquire("b")).isPositive();
+        l.refund("b");
+        assertThat(l.tryAcquire("c")).isZero();
+    }
+
+    @Test
     void peekNeverConsumes_andReportsTheWaitOnceDrained() {
         AtomicLong now = new AtomicLong();
         TokenBucketRateLimiter l = new TokenBucketRateLimiter(2, Duration.ofSeconds(20), now::get);

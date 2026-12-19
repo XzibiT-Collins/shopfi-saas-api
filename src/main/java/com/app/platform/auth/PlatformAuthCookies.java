@@ -20,6 +20,7 @@ public class PlatformAuthCookies {
 
     public static final String ACCESS_COOKIE = "platformAccessToken";
     public static final String REFRESH_COOKIE = "platformRefreshToken";
+    public static final String DEVICE_COOKIE = "platformDevice";
     public static final String ACCESS_PATH = "/api/v1/platform";
     public static final String REFRESH_PATH = "/api/v1/platform/auth";
 
@@ -41,6 +42,14 @@ public class PlatformAuthCookies {
 
     public void setRefresh(HttpServletResponse response, String token) {
         add(response, REFRESH_COOKIE, token, REFRESH_PATH, properties.getRefreshTtl());
+    }
+
+    /**
+     * LAUNCH-01: the device cookie (path {@value #REFRESH_PATH}, so it only reaches login/refresh/logout). Not a session: it is
+     * not cleared by {@link #clear} (logout), so a browser that signed in before stays recognised for the login budget.
+     */
+    public void setDevice(HttpServletResponse response, String token) {
+        add(response, DEVICE_COOKIE, token, REFRESH_PATH, properties.getDeviceTtl());
     }
 
     public void clear(HttpServletResponse response) {

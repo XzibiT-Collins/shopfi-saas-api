@@ -83,7 +83,12 @@ class PlatformAuthServiceTest {
         when(encoder.matches("right-pass", "REAL-HASH")).thenReturn(true);
         var resp = new MockHttpServletResponse();
         assertThat(svc.login(new PlatformLoginRequest("  ROOT@X.test ", "right-pass"), "1.1.1.2", resp).role()).isEqualTo("SUPER_ADMIN");
-        assertThat(resp.getHeaders("Set-Cookie")).hasSize(2);
+        // access + refresh + the device cookie (LAUNCH-01), the device token bound to the NORMALISED email
+        assertThat(resp.getHeaders("Set-Cookie")).hasSize(3);
+        String device = resp.getCookie(PlatformAuthCookies.DEVICE_COOKIE).getValue();
+        PlatformJwtService j = new PlatformJwtService(PlatformJwtServiceTest.SECRET, props);
+        assertThat(j.verifyDevice(device, "root@x.test", j.credentialBinding("REAL-HASH"))).isPresent();
+        assertThat(j.verifyDevice(device, "root@x.test", j.credentialBinding("NEW-HASH"))).as("unbound by a password change").isEmpty();
     }
 
     @Test
