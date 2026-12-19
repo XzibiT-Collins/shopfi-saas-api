@@ -139,10 +139,20 @@ class StoreLoginRateLimitIntegrationTest extends AbstractTenantWebTest {
         String ip = nextIp();
         String known = email("known");
         newUser(acme, known, UserRole.CUSTOMER);
-        for (int i = 0; i < 30; i++) {
+        // 30 per 300 s refills one token every 10 s: on a slow machine the loop itself may earn one or two more
+        long start = System.nanoTime();
+        int allowed = 0;
+        for (int i = 0; ; i++) {
             boolean ok = i % 5 == 0;
-            assertThat(login(ACME, ok ? known : email("ghost"), ok ? PW : WRONG, ip).getStatus()).isEqualTo(ok ? 200 : 401);
+            MockHttpServletResponse r = login(ACME, ok ? known : email("ghost"), ok ? PW : WRONG, ip);
+            if (r.getStatus() == 429) {
+                break;
+            }
+            assertThat(r.getStatus()).isEqualTo(ok ? 200 : 401);
+            allowed++;
         }
+        long refilled = (System.nanoTime() - start) / 10_000_000_000L + 1;
+        assertThat(allowed).isBetween(30, 30 + (int) refilled);
         assertThrottled(login(ACME, known, PW, ip));
         assertThrottled(login(ACME, email("ghost"), PW, ip));
         assertThat(login(ACME, known, PW, nextIp()).getStatus()).isEqualTo(200);
