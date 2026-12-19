@@ -41,6 +41,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "platform.auth.login-email-ceiling.period-seconds=3600",
         "platform.auth.login-device.capacity=3",
         "platform.auth.login-device.period-seconds=3600",
+        "platform.auth.login-device-ceiling.capacity=4",
+        "platform.auth.login-device-ceiling.period-seconds=3600",
+        "platform.auth.change-password-ip.capacity=1000",
         "platform.auth.refresh-ip.capacity=3",
         "platform.auth.refresh-ip.period-seconds=3600"
 })
@@ -259,6 +262,77 @@ class PlatformAuthIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(login(a.getEmail(), PW, nextIp(), device).getStatus()).isEqualTo(429);
         // failures on that device did not spend the account's ceiling: a new browser can still sign in
         assertThat(login(a.getEmail(), PW, nextIp()).getStatus()).isEqualTo(200);
+    }
+
+    private MockHttpServletResponse changePassword(MockHttpServletResponse session, String current, String next) throws Exception {
+        return mvc.perform(post("/api/v1/platform/auth/change-password").with(r -> {
+            r.setRemoteAddr(nextIp());
+            return r;
+        }).cookie(asCookie(session, "platformAccessToken")).contentType("application/json")
+                .content("{\"currentPassword\":\"" + current + "\",\"newPassword\":\"" + next + "\"}")).andReturn().getResponse();
+    }
+
+    // Review B1: someone who briefly knew the password signs in N times and keeps N device cookies; the admin then changes
+    // the password. The kept cookies must not buy extra guesses at the NEW password.
+    @Test
+    void keptDeviceCookies_areWorthlessAfterAPasswordChange_guessesStayInTheCeiling() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        List<Cookie> kept = new java.util.ArrayList<>();
+        MockHttpServletResponse last = null;
+        for (int i = 0; i < 4; i++) {
+            last = loginOk(a);
+            kept.add(asCookie(last, PlatformAuthCookies.DEVICE_COOKIE));
+        }
+        String newPw = "N3w-Admin-pass!";
+        MockHttpServletResponse changed = changePassword(last, PW, newPw);
+        assertThat(changed.getStatus()).as(changed.getContentAsString()).isEqualTo(200);
+        Cookie adminBrowser = asCookie(changed, PlatformAuthCookies.DEVICE_COOKIE); // re-bound to the new password
+
+        int reachedTheCompare = 0;
+        for (int i = 0; i < 12; i++) {
+            int st = login(a.getEmail(), WRONG, nextIp(), kept.get(i % kept.size())).getStatus();
+            assertThat(st).isIn(401, 429);
+            if (st == 401) {
+                reachedTheCompare++;
+            }
+        }
+        assertThat(reachedTheCompare).as("kept cookies count as no cookie: the ceiling (6) applies").isEqualTo(6);
+        assertThat(login(a.getEmail(), newPw, nextIp(), kept.get(0)).getStatus()).isEqualTo(429);
+        // the admin's own browser was re-bound by the change and is still let in
+        assertThat(login(a.getEmail(), newPw, nextIp(), adminBrowser).getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void manyValidDeviceCookies_areBoundedByThePerEmailDeviceCeiling() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        List<Cookie> cookies = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            cookies.add(asCookie(loginOk(a), PlatformAuthCookies.DEVICE_COOKIE));
+        }
+        int reachedTheCompare = 0;
+        for (int i = 0; i < 12; i++) { // each cookie has 3 of its own; the device ceiling over all of them is 4
+            int st = login(a.getEmail(), WRONG, nextIp(), cookies.get(i % cookies.size())).getStatus();
+            assertThat(st).isIn(401, 429);
+            if (st == 401) {
+                reachedTheCompare++;
+            }
+        }
+        assertThat(reachedTheCompare).isEqualTo(4);
+        // failures through device cookies do not spend the budget of browsers without one, and vice versa
+        assertThat(login(a.getEmail(), PW, nextIp()).getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void logoutDoesNotUntrustTheBrowser() throws Exception {
+        PlatformAdmin a = newAdmin(true);
+        MockHttpServletResponse session = loginOk(a);
+        Cookie device = asCookie(session, PlatformAuthCookies.DEVICE_COOKIE);
+        mvc.perform(post("/api/v1/platform/auth/logout").cookie(asCookie(session, "platformRefreshToken")));
+        for (int i = 0; i < 6; i++) {
+            login(a.getEmail(), WRONG, nextIp());
+        }
+        assertThat(login(a.getEmail(), PW, nextIp()).getStatus()).isEqualTo(429);
+        assertThat(login(a.getEmail(), PW, nextIp(), device).getStatus()).isEqualTo(200);
     }
 
     @Test

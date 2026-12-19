@@ -62,13 +62,15 @@ public class PlatformAuthService {
         }
         limiter.checkLoginIp(ipKey);
         String email = request.email().strip().toLowerCase(Locale.ROOT);
-        Optional<String> deviceId = jwt.verifyDevice(deviceToken, email);
-        PlatformLoginRateLimiter.LoginAttempt attempt = limiter.beginLogin(email, ipKey, deviceId.orElse(null));
 
         Optional<PlatformAdmin> found = admins.findByEmailIgnoreCase(email);
         // Always exactly one BCrypt compare: against the real hash when the admin exists (even if inactive, so an
         // inactive account costs the same and never answers differently), otherwise against the dummy hash.
         String hash = found.map(PlatformAdmin::getPassword).orElse(dummyHash);
+        // A device cookie counts only while it is bound to the CURRENT password hash: a password change makes every
+        // cookie collected before it worthless (review B1). Unknown emails compare with the dummy hash: never a match.
+        Optional<String> deviceId = jwt.verifyDevice(deviceToken, email, jwt.credentialBinding(hash));
+        PlatformLoginRateLimiter.LoginAttempt attempt = limiter.beginLogin(email, ipKey, deviceId.orElse(null));
         boolean passwordOk = passwordEncoder.matches(request.password(), hash);
 
         if (found.isEmpty() || !passwordOk || !found.get().isActive()) {
@@ -78,7 +80,8 @@ public class PlatformAuthService {
         attempt.succeeded();
         issueSession(admin, response, true);
         // the same id again when this browser was already known (renewed lifetime), a new one otherwise
-        cookies.setDevice(response, jwt.issueDevice(email, deviceId.orElseGet(() -> UUID.randomUUID().toString())));
+        cookies.setDevice(response, jwt.issueDevice(email, deviceId.orElseGet(() -> UUID.randomUUID().toString()),
+                jwt.credentialBinding(admin.getPassword())));
         return toResponse(admin);
     }
 
@@ -134,6 +137,9 @@ public class PlatformAuthService {
             return admins.saveAndFlush(locked);
         });
         issueSession(admin, response, true);
+        // the old device cookies are now unbound (new hash): this browser gets one bound to the new password
+        cookies.setDevice(response, jwt.issueDevice(admin.getEmail().toLowerCase(Locale.ROOT), UUID.randomUUID().toString(),
+                jwt.credentialBinding(admin.getPassword())));
         return toResponse(admin);
     }
 

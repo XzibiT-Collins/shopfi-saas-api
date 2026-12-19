@@ -31,8 +31,16 @@ public class PlatformAuthProperties {
      * account from many addresses. A browser holding a device cookie of that email does not use (or feel) this budget.
      */
     private Limit loginEmailCeiling = new Limit(10, 900);
-    /** FAILED logins only, per device cookie (a browser that signed in to this email before). */
+    /**
+     * FAILED logins only, per device cookie (a browser that signed in to this email with its CURRENT password; a password
+     * change unbinds every older cookie).
+     */
     private Limit loginDevice = new Limit(5, 900);
+    /**
+     * FAILED logins only, per email, summed over ALL its device cookies (review B1): however many valid cookies someone holds,
+     * guesses through them stay bounded. Only holders of a cookie bound to the current password can spend it.
+     */
+    private Limit loginDeviceCeiling = new Limit(10, 900);
     /** Lifetime of the device cookie; renewed by every successful login. */
     private Duration deviceTtl = Duration.ofDays(90);
     private Limit refreshIp = new Limit(30, 300);

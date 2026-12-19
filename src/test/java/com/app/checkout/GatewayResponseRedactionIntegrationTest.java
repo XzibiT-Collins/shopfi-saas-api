@@ -207,4 +207,29 @@ class GatewayResponseRedactionIntegrationTest extends AbstractCheckoutIntegratio
         assertThat(webhookPayload(oldEvent)).isEqualTo(ev);
         assertThat(stored(acme, recentAcme)).isEqualTo(recentRaw);
     }
+
+    @Test
+    void retention_walksSmallBatches_andStopsAtTheRowBudget_theRestFollowsNextRun() throws Exception {
+        java.util.List<String> refs = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            refs.add(seedRawPayment(acme, 60));
+        }
+        java.time.Clock clock = java.time.Clock.systemDefaultZone();
+        // batch size 1, at most 2 rows a run: one run reduces exactly 2 rows (possibly older leftovers first), a later one the rest
+        GatewayResponseRetentionJob small = new GatewayResponseRetentionJob(jdbc, clock, true, 30, 1, 2);
+        GatewayResponseRetentionJob.Result r = small.run();
+        assertThat(r.paymentRows() + r.webhookRows()).isEqualTo(2);
+        for (int i = 0; i < 5; i++) {
+            small.run();
+        }
+        for (String ref : refs) {
+            assertNoPii(stored(acme, ref));
+        }
+        // a disabled job does nothing when scheduled
+        String raw = seedRawPayment(acme, 60);
+        new GatewayResponseRetentionJob(jdbc, clock, false, 30, 500, 1000).scheduled();
+        assertThat(stored(acme, raw)).contains(EMAIL);
+        retention.run();
+        assertNoPii(stored(acme, raw));
+    }
 }

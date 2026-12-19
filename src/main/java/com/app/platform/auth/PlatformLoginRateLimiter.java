@@ -20,8 +20,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * anyone who knew the super-admin's email could keep them out. Now:
  * <ul>
  *   <li>per client IP: every attempt costs a token (unchanged);</li>
- *   <li>a browser with a valid device cookie for this email (issued by an earlier successful login there) is counted ONLY in
- *       its own per-device bucket: failures from anywhere else never refuse it;</li>
+ *   <li>a browser with a valid device cookie for this email (issued by an earlier successful login there, bound to the
+ *       CURRENT password hash) is counted in its own per-device bucket and in a per-email device ceiling: failures from
+ *       browsers without such a cookie never refuse it, and many collected cookies cannot multiply the bound;</li>
  *   <li>any other browser is counted per email + IP and in a per-email ceiling over all addresses (the bound on guessing
  *       from many addresses).</li>
  * </ul>
@@ -38,6 +39,7 @@ public class PlatformLoginRateLimiter {
     private final TokenBucketRateLimiter loginEmail;
     private final TokenBucketRateLimiter loginEmailCeiling;
     private final TokenBucketRateLimiter loginDevice;
+    private final TokenBucketRateLimiter loginDeviceCeiling;
     private final AtomicLong lastCeilingWarnNanos = new AtomicLong(System.nanoTime() - 120_000_000_000L);
     private final TokenBucketRateLimiter refreshIp;
     private final TokenBucketRateLimiter changePasswordIp;
@@ -49,6 +51,7 @@ public class PlatformLoginRateLimiter {
         this.loginEmail = build(p.getLoginEmail(), p.getMaxTrackedKeys());
         this.loginEmailCeiling = build(p.getLoginEmailCeiling(), p.getMaxTrackedKeys());
         this.loginDevice = build(p.getLoginDevice(), p.getMaxTrackedKeys());
+        this.loginDeviceCeiling = build(p.getLoginDeviceCeiling(), p.getMaxTrackedKeys());
         this.refreshIp = build(p.getRefreshIp(), p.getMaxTrackedKeys());
         this.changePasswordIp = build(p.getChangePasswordIp(), p.getMaxTrackedKeys());
         this.changePasswordAdmin = build(p.getChangePasswordAdmin(), p.getMaxTrackedKeys());
@@ -90,13 +93,19 @@ public class PlatformLoginRateLimiter {
      */
     public LoginAttempt beginLogin(String email, String ipKey, String deviceId) {
         LoginAttempt attempt = new LoginAttempt();
+        String e = email == null ? "" : email.strip().toLowerCase(Locale.ROOT);
         if (deviceId != null) {
             String key = "device:" + deviceId;
             check(loginDevice, key);
+            long retry = loginDeviceCeiling.tryAcquire(e);
+            if (retry > 0) {
+                loginDevice.refund(key);
+                throw new RateLimitExceededException(MESSAGE, retry);
+            }
             attempt.add(loginDevice, key);
+            attempt.add(loginDeviceCeiling, e);
             return attempt;
         }
-        String e = email == null ? "" : email.strip().toLowerCase(Locale.ROOT);
         String ipEmail = (ipKey == null ? "unknown" : ipKey) + "|" + e;
         check(loginEmail, ipEmail);
         long retry = loginEmailCeiling.tryAcquire(e);

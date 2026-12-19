@@ -26,20 +26,26 @@ the password can therefore never keep the admin out of a browser the admin signe
 | per client IP (`platform.auth.login-ip`) | every attempt, any email | default 10 per 300 s |
 | per email + client IP (`platform.auth.login-email`) | failures from a browser WITHOUT a device cookie for that email | default 5 per 900 s |
 | per email, all addresses (`platform.auth.login-email-ceiling`) | the same failures, summed over every address | default 10 per 900 s |
-| per device cookie (`platform.auth.login-device`) | failures from a browser WITH a device cookie for that email | default 5 per 900 s |
+| per device cookie (`platform.auth.login-device`) | failures from a browser WITH a valid device cookie for that email | default 5 per 900 s |
+| per email, all device cookies (`platform.auth.login-device-ceiling`) | the same failures, summed over every device cookie of that email | default 10 per 900 s |
 
 * **Device cookie** `platformDevice` (HttpOnly, `Secure`, path `/api/v1/platform/auth`, lifetime `platform.auth.device-ttl`,
-  default 90 days, renewed by every successful login): a signed token naming the email and a random device id. It is issued only
-  by a successful login, is never an access or refresh token, and is **not** cleared by `POST /logout` (it marks the browser,
-  not the session). A browser presenting one for the email it signs in to is counted in its own per-device budget only:
-  failures from other addresses never refuse it, from whatever IP it now comes. A cookie for another email, expired or forged,
-  counts as none.
-* **Bound on guessing**: without a device cookie, guesses at one account are limited to the ceiling (10 per 900 s, about 960 a
-  day) **however many addresses** the attacker uses, plus 5 per 900 s per address. With a device cookie (only obtainable by
-  signing in with the password on that browser) a further 5 per 900 s per cookie. Every attempt also costs the per-IP budget.
+  default 90 days, renewed by every successful login): a signed token naming the email, a random device id and a keyed digest of
+  the admin's **current password hash** (HMAC under a key derived from the server signing key). It is issued only by a successful
+  login (and re-issued to the browser that changes the password), is never an access or refresh token, and is **not** cleared by
+  `POST /logout` (it marks the browser, not the session; logout does not untrust it). It counts only while that digest matches
+  the stored hash: **a password change makes every device cookie issued before it count as none**. A cookie for another email,
+  expired, forged or unbound counts as none. A browser with a valid cookie is counted in its own budget and the per-email device
+  ceiling only: failures from browsers without a valid cookie never refuse it, from whatever IP it now comes.
+* **Bound on guessing** (per account, however many addresses are used): someone who does not know the current password can only
+  reach the password check through the ceiling for browsers without a valid device cookie, **10 per 900 s (960 a day)**: a valid
+  cookie can only be obtained, or kept across a password change, with the current password. The absolute bound, counting holders
+  of valid cookies however many they collected, is that plus the device ceiling: **20 per 900 s (1,920 a day)**. Every attempt
+  also costs the per-IP budget, and each address has at most 5 failures per 900 s per account.
 * **Trade-off**: while an attacker keeps the ceiling empty, a browser that has **never** signed in to that account (or whose
-  cookie expired or was deleted) gets `429` for that account until the ceiling refills; the admin signs in from a browser used
-  before. The event is logged at WARN at most once a minute, without the email or address. Budgets are per application instance
+  cookie expired, was deleted or predates a password change) gets `429` for that account until the ceiling refills; the admin
+  signs in from a browser used before. The device ceiling can only be spent through valid cookies, so only someone who knows the
+  current password could block the admin's known browsers. The event is logged at WARN at most once a minute, without the email or address. Budgets are per application instance
   and reset on restart.
 
 ## `POST /api/v1/platform/auth/logout`: server-side sign-out (PLAT-03 AC1, LAUNCH-01)

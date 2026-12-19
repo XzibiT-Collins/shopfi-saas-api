@@ -36,12 +36,24 @@ public class PlatformJwtService {
     static final String KEY_LABEL = "app-platform-jwt-v1";
 
     private final SecretKey key;
+    private final byte[] credentialKey;
     private final PlatformAuthProperties properties;
 
     public PlatformJwtService(@Value("${application.security.jwt.secret-key}") String jwtSecret,
                               PlatformAuthProperties properties) {
         this.key = deriveKey(jwtSecret);
+        this.credentialKey = deriveBytes(jwtSecret, CREDENTIAL_LABEL);
         this.properties = properties;
+    }
+
+    private static byte[] deriveBytes(String jwtSecret, String label) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(Decoders.BASE64.decode(jwtSecret), "HmacSHA256"));
+            return mac.doFinal(label.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Cannot derive platform key", e);
+        }
     }
 
     static SecretKey deriveKey(String jwtSecret) {
@@ -101,14 +113,38 @@ public class PlatformJwtService {
     private static final java.util.regex.Pattern DEVICE_ID =
             java.util.regex.Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
 
-    /** A device token for the (normalised) {@code email} and {@code deviceId}, valid for {@code platform.auth.device-ttl}. */
-    public String issueDevice(String email, String deviceId) {
+    static final String CREDENTIAL_CLAIM = "cb";
+    static final String CREDENTIAL_LABEL = "app-platform-device-credential-v1";
+
+    /**
+     * Review B1: a short keyed digest of the admin's stored password HASH (HMAC-SHA256 under a key derived from the platform
+     * signing key, first 16 bytes, hex). A device token carries it and is trusted only while it equals the digest of the
+     * current hash, so a password change invalidates every device cookie issued before. Reveals nothing about the hash
+     * without the server key. Deliberately not the token_version (logout bumps that, and must not untrust the browser).
+     */
+    public String credentialBinding(String passwordHash) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(credentialKey, "HmacSHA256"));
+            byte[] d = mac.doFinal((passwordHash == null ? "" : passwordHash).getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(d, 0, 16);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Cannot compute device credential binding", e);
+        }
+    }
+
+    /**
+     * A device token for the (normalised) {@code email}, {@code deviceId} and {@code credentialBinding} (of the current
+     * password hash), valid for {@code platform.auth.device-ttl}.
+     */
+    public String issueDevice(String email, String deviceId, String credentialBinding) {
         Date now = new Date();
         return Jwts.builder()
                 .subject(email)
                 .claim("tenant", TenantContext.PLATFORM_SLUG)
                 .claim("typ", TYPE_DEVICE)
                 .claim(DEVICE_ID_CLAIM, deviceId)
+                .claim(CREDENTIAL_CLAIM, credentialBinding)
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + properties.getDeviceTtl().toMillis()))
                 .signWith(key)
@@ -116,11 +152,12 @@ public class PlatformJwtService {
     }
 
     /**
-     * The device id of a well-formed, unexpired device token issued for exactly {@code email} (already normalised); empty
-     * otherwise (absent, forged, expired, another email, an access or refresh token).
+     * The device id of a well-formed, unexpired device token issued for exactly {@code email} (already normalised) AND bound
+     * to {@code credentialBinding} (the current password hash); empty otherwise (absent, forged, expired, another email,
+     * issued before a password change, an access or refresh token).
      */
-    public Optional<String> verifyDevice(String token, String email) {
-        if (token == null || token.isBlank() || email == null) {
+    public Optional<String> verifyDevice(String token, String email, String credentialBinding) {
+        if (token == null || token.isBlank() || email == null || credentialBinding == null) {
             return Optional.empty();
         }
         try {
@@ -132,6 +169,9 @@ public class PlatformJwtService {
                     || !email.equals(claims.getSubject())
                     || claims.getExpiration() == null
                     || claims.getIssuedAt() == null
+                    || !(claims.get(CREDENTIAL_CLAIM) instanceof String cb)
+                    || !java.security.MessageDigest.isEqual(cb.getBytes(StandardCharsets.UTF_8),
+                            credentialBinding.getBytes(StandardCharsets.UTF_8))
                     || !(did instanceof String id) || !DEVICE_ID.matcher(id).matches()) {
                 return Optional.empty();
             }

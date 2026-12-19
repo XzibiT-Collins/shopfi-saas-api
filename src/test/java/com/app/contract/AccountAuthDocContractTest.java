@@ -85,7 +85,7 @@ class AccountAuthDocContractTest {
         assertThat(p.getChangePasswordAdmin().getCapacity()).isEqualTo(5);
         assertThat(p.getChangePasswordAdminCeiling().getCapacity()).isEqualTo(30);
         // LAUNCH-01 login budgets (PLAT-03 AC2)
-        for (var l : java.util.List.of(p.getLoginIp(), p.getLoginEmail(), p.getLoginEmailCeiling(), p.getLoginDevice())) {
+        for (var l : java.util.List.of(p.getLoginIp(), p.getLoginEmail(), p.getLoginEmailCeiling(), p.getLoginDevice(), p.getLoginDeviceCeiling())) {
             assertThat(platform).contains("default " + l.getCapacity() + " per " + l.getPeriodSeconds() + " s");
         }
         assertThat(platform).contains("default 90 days");

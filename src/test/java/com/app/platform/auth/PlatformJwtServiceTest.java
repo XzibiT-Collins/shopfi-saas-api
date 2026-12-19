@@ -34,23 +34,41 @@ class PlatformJwtServiceTest {
     }
 
     @Test
-    void deviceToken_verifiesOnlyForItsEmail_andIsNeverASessionToken() {
+    void deviceToken_verifiesOnlyForItsEmailAndCurrentCredential_andIsNeverASessionToken() {
         String did = java.util.UUID.randomUUID().toString();
-        String device = svc.issueDevice("root@x.test", did);
-        assertThat(svc.verifyDevice(device, "root@x.test")).contains(did);
-        assertThat(svc.verifyDevice(device, "other@x.test")).isEmpty();
-        assertThat(svc.verifyDevice(device, "ROOT@x.test")).as("compared with the normalised email only").isEmpty();
+        String cb = svc.credentialBinding("$2a$10$currentHash");
+        String device = svc.issueDevice("root@x.test", did, cb);
+        assertThat(svc.verifyDevice(device, "root@x.test", cb)).contains(did);
+        assertThat(svc.verifyDevice(device, "root@x.test", svc.credentialBinding("$2a$10$newHashAfterChange")))
+                .as("a password change unbinds the cookie").isEmpty();
+        assertThat(svc.verifyDevice(device, "other@x.test", cb)).isEmpty();
+        assertThat(svc.verifyDevice(device, "ROOT@x.test", cb)).as("compared with the normalised email only").isEmpty();
         assertThat(svc.verify(device, PlatformJwtService.TYPE_ACCESS)).isEmpty();
         assertThat(svc.verify(device, PlatformJwtService.TYPE_REFRESH)).isEmpty();
-        // session tokens and forged / foreign-key device tokens are not device tokens
-        assertThat(svc.verifyDevice(svc.issueAccess(7L, "root@x.test", "Root"), "root@x.test")).isEmpty();
-        assertThat(svc.verifyDevice(svc.issueRefresh(7L, "root@x.test", "Root"), "root@x.test")).isEmpty();
+        // session tokens, unbound and forged / foreign-key device tokens are not device tokens
+        assertThat(svc.verifyDevice(svc.issueAccess(7L, "root@x.test", "Root"), "root@x.test", cb)).isEmpty();
+        assertThat(svc.verifyDevice(svc.issueRefresh(7L, "root@x.test", "Root"), "root@x.test", cb)).isEmpty();
+        String unbound = Jwts.builder().subject("root@x.test").claim("tenant", "__platform__").claim("typ", "device")
+                .claim("did", did).issuedAt(new Date()).expiration(new Date(System.currentTimeMillis() + 60_000))
+                .signWith(PlatformJwtService.deriveKey(SECRET)).compact();
+        assertThat(svc.verifyDevice(unbound, "root@x.test", cb)).as("no credential claim").isEmpty();
         javax.crypto.SecretKey other = io.jsonwebtoken.security.Keys.hmacShaKeyFor(new byte[32]);
         String foreign = Jwts.builder().subject("root@x.test").claim("tenant", "__platform__").claim("typ", "device")
-                .claim("did", did).issuedAt(new Date()).expiration(new Date(System.currentTimeMillis() + 60_000)).signWith(other).compact();
-        assertThat(svc.verifyDevice(foreign, "root@x.test")).isEmpty();
-        assertThat(svc.verifyDevice(null, "root@x.test")).isEmpty();
-        assertThat(svc.verifyDevice("garbage", "root@x.test")).isEmpty();
+                .claim("did", did).claim("cb", cb).issuedAt(new Date()).expiration(new Date(System.currentTimeMillis() + 60_000))
+                .signWith(other).compact();
+        assertThat(svc.verifyDevice(foreign, "root@x.test", cb)).isEmpty();
+        assertThat(svc.verifyDevice(null, "root@x.test", cb)).isEmpty();
+        assertThat(svc.verifyDevice("garbage", "root@x.test", cb)).isEmpty();
+    }
+
+    @Test
+    void credentialBinding_isKeyed_stable_andDiffersPerHash() {
+        String a = svc.credentialBinding("$2a$10$hashA");
+        assertThat(a).matches("^[0-9a-f]{32}$").isEqualTo(svc.credentialBinding("$2a$10$hashA"));
+        assertThat(svc.credentialBinding("$2a$10$hashB")).isNotEqualTo(a);
+        PlatformJwtService otherKey = new PlatformJwtService(
+                "614E645267556B58703273357638792F423F4528482B4D6251655468576D5A71", new PlatformAuthProperties());
+        assertThat(otherKey.credentialBinding("$2a$10$hashA")).as("keyed by the server secret").isNotEqualTo(a);
     }
 
     @Test
