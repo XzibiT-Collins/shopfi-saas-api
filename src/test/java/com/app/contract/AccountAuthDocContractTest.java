@@ -99,6 +99,17 @@ class AccountAuthDocContractTest {
                 .filter(java.util.Objects::nonNull).map(v -> v.value()).reduce("", (a, b) -> a + "\n" + b);
         assertThat(defaults).contains("change-password-ip.capacity:20").contains("change-password-user.capacity:5").contains("change-password-user-ceiling.capacity:30")
                 .contains("resend-otp-ip.period-seconds:600");
+        // LOGIN-RL-01 store login budgets
+        com.app.security.StoreLoginProperties s = new com.app.security.StoreLoginProperties();
+        for (var l : java.util.List.of(s.getIp(), s.getAccount(), s.getAccountCeiling(), s.getDevice(), s.getDeviceCeiling())) {
+            assertThat(auth).contains("default " + l.getCapacity() + " per " + l.getPeriodSeconds() + " s");
+        }
+        assertThat(s.getDeviceTtl()).isEqualTo(java.time.Duration.ofDays(90));
+        assertThat(auth).contains("default 90 days").contains("default 50000 keys").contains("application.auth.login.account-ceiling")
+                .contains("Too many attempts. Please try again later.").contains("Email address has not been verified.")
+                .contains("`401 {\"description\": \"Bad credentials\"}`").contains(com.app.security.StoreDeviceTokens.COOKIE_PREFIX)
+                .contains("path `" + com.app.security.StoreDeviceTokens.PATH + "`");
+        assertThat(s.getMaxTrackedKeys()).isEqualTo(50000);
         OnboardingProperties o = new OnboardingProperties();
         assertThat(o.getFindStoreSlug().getCapacity()).isEqualTo(3);
         assertThat(o.getFindStoreSlug().getPeriodSeconds()).isEqualTo(3600);

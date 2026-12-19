@@ -181,6 +181,70 @@ name from the database.
 Frontend (account page): replace the "send me a reset link" button by a form (current, new, confirm) calling this endpoint, show
 "your other devices were signed out", and a name field calling `PATCH /auth/me`.
 
+## 9. `POST /api/v1/auth/login`: throttling (LOGIN-RL-01)
+
+The one tenant password login (every role: `ADMIN`, `FRONT_DESK`, `CUSTOMER`; see [staff-login.md](staff-login.md)) is
+throttled with the design of the platform console login ([platform-auth.md](platform-auth.md), LAUNCH-01). An **account** is
+one store + one normalised (stripped, lower-case) email: the same address registered in two stores is two accounts, and
+failures in one store never affect the other.
+
+Only **failed** attempts count against an account; a right password gives its token back. Someone who knows an email but not
+the password can therefore never keep its owner out of a browser that signed in to that store before:
+
+| Budget | Counts | Default |
+|---|---|---|
+| per client IP (`application.auth.login.ip`) | every attempt, any store, any email | default 30 per 300 s |
+| per account + client IP (`application.auth.login.account`) | failures from a browser WITHOUT a device cookie for that account | default 5 per 900 s |
+| per account, all addresses (`application.auth.login.account-ceiling`) | the same failures, summed over every address | default 10 per 900 s |
+| per device cookie (`application.auth.login.device`) | failures from a browser WITH a valid device cookie for that account | default 5 per 900 s |
+| per account, all device cookies (`application.auth.login.device-ceiling`) | the same failures, summed over every device cookie of that account | default 10 per 900 s |
+
+Each budget is `capacity` + `period-seconds` (for example `application.auth.login.account-ceiling.capacity`);
+`application.auth.login.device-ttl` (default 90 days) and `application.auth.login.max-tracked-keys` (default 50000 keys per
+budget) complete the set. Budgets are per application instance and reset on restart.
+
+* **Over a limit:** `429` with `Retry-After` (seconds) and `{"description": "Too many attempts. Please try again later.",
+  "data": null}`, the same body as the platform login. It is decided from the request alone (IP, store, email, device cookie)
+  BEFORE the password is compared, so it is identical for known and unknown emails, and the right password is refused too while
+  limited. No cookie is set.
+* **No enumeration:** exactly one BCrypt compare on every path that reaches it (against a dummy hash of the same cost for an
+  unknown email, an account without a local password, or a password over 72 bytes). A wrong password, an unknown email, an
+  account of another store and a **deactivated** account all answer the same `401 {"description": "Bad credentials"}`. (Before
+  LOGIN-RL-01 a deactivated or not yet verified account answered `401 User is disabled` without any password check.) Only the
+  right password learns more: an account whose e-mail is not verified yet answers `401 Email address has not been verified.`
+  (that attempt is not counted as a failure).
+* **Device cookie** `storeDevice_<16 hex>` (one per store per browser: the hex is a digest of the store slug, so signing in to
+  store B never replaces store A's cookie and no store name appears in the cookie list; HttpOnly, `Secure`, `SameSite` as the
+  auth cookies, path `/api/v1/auth`, lifetime `application.auth.login.device-ttl`, renewed by every completed sign-in): a token
+  signed with its own derived key, naming the store, the email, a random device id and a keyed digest of the account's
+  **current password hash**. It is issued only when a sign-in completes (`POST /auth/login` without a code step, or
+  `POST /auth/verify-login-otp` after it), re-issued to the browser that changes its password (`POST /auth/change-password`),
+  is never an access or refresh token, and is **not** cleared by `POST /auth/logout` (it marks the browser, not the session). It
+  counts only while the digest matches the stored hash: **any password change (change-password, reset, an admin setting a
+  staff password) makes every device cookie issued before it count as none**. A cookie of another store or email, expired,
+  forged or unbound counts as none.
+* **Bound on guessing** (per account, however many addresses are used): someone who does not know the current password can only
+  reach the password check through the ceiling for browsers without a valid device cookie, **10 per 900 s (960 a day)**. The
+  absolute bound, counting holders of valid cookies however many they collected, is that plus the device ceiling:
+  **20 per 900 s (1,920 a day)**. Every attempt also costs the per-IP budget (30 per 300 s, 8,640 a day per address over all
+  stores), and each address has at most 5 failures per 900 s per account.
+* **Trade-off:** while an attacker keeps the ceiling empty, a browser that has **never** signed in to that account in that store
+  (or whose cookie expired, was deleted or predates a password change) gets `429` for that account until it refills (at most
+  15 minutes after the attack stops); the owner signs in from a browser used before. (A password reset does not refill the
+  ceiling.) The device ceiling can only be spent through valid cookies, so only someone who knows the current password
+  could block the owner's known browsers. The event is logged at WARN at most once a minute, without the email, store or address.
+  Many customers of one store behind one address (carrier NAT) share the per-IP budget only; failures of one shopper never
+  throttle another shopper.
+
+Other password and code checks of store users (LOGIN-RL-01 inventory): `POST /auth/change-password` is throttled since API-RD-08
+(section 8); `POST /auth/reset-password` needs a single-use e-mailed token (its only compare is the "same as current" check);
+registration and login e-mail codes are capped at 5 wrong guesses per issued code (section 5), and requesting codes is
+throttled (`resend-otp`, `resend-login-otp`). There is no staff PIN and no step-up re-authentication. Google sign-in checks no
+password here.
+
+Frontend: the admin and storefront sign-in forms already map `429` to "Too many attempts. Please wait ... and try again." They do
+not show the `Retry-After` wait; the API sets the device cookie itself (`credentials: 'include'`), nothing to do client side.
+
 ## SEC-03: deny by default, 401 vs 403
 
 `SecurityConfig` now permits anonymous access only through an explicit, method-specific allow-list (see

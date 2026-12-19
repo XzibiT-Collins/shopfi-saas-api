@@ -22,7 +22,10 @@ Details a shell needs ([auth-me.md](auth-me.md) has the field contract):
   session. The admin shell must read `role` and show "not an admin account" for `CUSTOMER` itself.
 * The account must be active and e-mail verified. Staff created in Settings -> Team are created verified. A deactivated
   account cannot sign in and its live session stops on the very next request.
-* A wrong password, an unknown e-mail and an account of another shop all answer the same `401`.
+* A wrong password, an unknown e-mail, an account of another shop and a deactivated account all answer the same `401`.
+* Sign-in is throttled per client IP and, failed attempts only, per shop + e-mail, with a "known browser" cookie that keeps
+  the owner's own browsers usable during an attack (LOGIN-RL-01, [auth-behaviour.md](auth-behaviour.md) section 9). Over a
+  limit: `429` + `Retry-After`.
 * The reset link is e-mailed on the shop's own origin, built from `TENANT_BASE_DOMAIN` (or the verified custom domain),
   and a reset signs every older session out.
 * No role can be chosen or changed through these endpoints. `PATCH /auth/me` edits the full name only; roles, the

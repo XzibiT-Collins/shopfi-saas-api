@@ -38,9 +38,10 @@ public class AuthController {
 
     @PostMapping("/verify-login-otp")
     public ResponseEntity<CustomApiResponse<AuthResponse>> verifyLoginOtp(@Valid @RequestBody LoginOtpVerificationRequest otpRequest,
+                                                                          HttpServletRequest httpRequest,
                                                                           HttpServletResponse response) {
         return ResponseEntity.ok(CustomApiResponse.success("Login OTP verified successfully",
-                authService.verifyLoginOtp(otpRequest, response)));
+                authService.verifyLoginOtp(otpRequest, httpRequest, response)));
     }
 
     @PostMapping("/resend-otp")
@@ -59,11 +60,13 @@ public class AuthController {
         return ResponseEntity.ok(CustomApiResponse.success("Login OTP resent successfully"));
     }
 
+    /** LOGIN-RL-01: throttled per client IP and, failures only, per store + email (429 + Retry-After). */
     @PostMapping("/login")
-    public ResponseEntity<CustomApiResponse<LoginResponse>> login(@Valid @RequestBody LoginRequest request, HttpServletResponse response){
+    public ResponseEntity<CustomApiResponse<LoginResponse>> login(@Valid @RequestBody LoginRequest request,
+                                                                  HttpServletRequest httpRequest, HttpServletResponse response){
         return ResponseEntity.ok().body(
                 CustomApiResponse.success(
-                        authService.login(request,response)
+                        authService.login(request, httpRequest, response)
                 )
         );
     }
