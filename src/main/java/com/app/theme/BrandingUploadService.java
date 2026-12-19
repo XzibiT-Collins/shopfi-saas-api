@@ -21,6 +21,12 @@ public class BrandingUploadService {
     public static final long LOGO_MAX_BYTES = 2L * 1024 * 1024;
     public static final long BACKGROUND_MAX_BYTES = 5L * 1024 * 1024;
     public static final long SECTION_IMAGE_MAX_BYTES = 5L * 1024 * 1024;
+    /** FAVICON-01: the store's own tab / home-screen icon. */
+    public static final long FAVICON_MAX_BYTES = 1L * 1024 * 1024;
+    /** FAVICON-01: smallest side of a favicon; the storefront asks for 16..180 px square crops of it. */
+    public static final int FAVICON_MIN_PX = 48;
+    /** FAVICON-01: a favicon must be square, or nearly: the longer side may be at most 10% longer than the shorter. */
+    public static final double FAVICON_MAX_ASPECT = 1.10;
 
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$");
     private static final Pattern SECTION_ID = Pattern.compile("^[a-z0-9][a-z0-9-]{0,39}$");
@@ -28,7 +34,8 @@ public class BrandingUploadService {
     public enum Kind {
         LOGO(LOGO_MAX_BYTES),
         BACKGROUND(BACKGROUND_MAX_BYTES),
-        SECTION_IMAGE(SECTION_IMAGE_MAX_BYTES);
+        SECTION_IMAGE(SECTION_IMAGE_MAX_BYTES),
+        FAVICON(FAVICON_MAX_BYTES);
 
         final long maxBytes;
 
@@ -77,6 +84,7 @@ public class BrandingUploadService {
         return switch (kind) {
             case LOGO -> "logo";
             case BACKGROUND -> "background";
+            case FAVICON -> "favicon";
             case SECTION_IMAGE -> {
                 if (sectionId == null || !SECTION_ID.matcher(sectionId).matches()) {
                     throw new IllegalArgumentException("Invalid section id");
@@ -113,6 +121,16 @@ public class BrandingUploadService {
         if (info.width() > MAX_DIMENSION_PX || info.height() > MAX_DIMENSION_PX) {
             throw bad(path, "OUT_OF_RANGE", "image must be at most " + MAX_DIMENSION_PX + "x" + MAX_DIMENSION_PX + " pixels");
         }
+        if (kind == Kind.FAVICON) {
+            int small = Math.min(info.width(), info.height());
+            int large = Math.max(info.width(), info.height());
+            if (small < FAVICON_MIN_PX) {
+                throw bad(path, "OUT_OF_RANGE", "favicon must be at least " + FAVICON_MIN_PX + "x" + FAVICON_MIN_PX + " pixels");
+            }
+            if (large > small * FAVICON_MAX_ASPECT) {
+                throw bad(path, "OUT_OF_RANGE", "favicon must be square (width and height within 10% of each other)");
+            }
+        }
     }
 
     /** A stored asset: its delivery URL and the public id (relative to the branding folder) it was stored under. */
@@ -120,7 +138,8 @@ public class BrandingUploadService {
     }
 
     /**
-     * Validates then uploads under a NEW unique public id ({@code logo-<16 hex>}, {@code section-<id>-<16 hex>}),
+     * Validates then uploads under a NEW unique public id ({@code logo-<16 hex>}, {@code favicon-<16 hex>},
+     * {@code section-<id>-<16 hex>}),
      * returning the secure URL. Never overwrites an existing asset: a stale, conflicting or failed update therefore
      * cannot change what the live theme points at, and the caller may always delete what it just created.
      */
@@ -128,6 +147,7 @@ public class BrandingUploadService {
         String path = switch (kind) {
             case LOGO -> "logo";
             case BACKGROUND -> "background";
+            case FAVICON -> "favicon";
             case SECTION_IMAGE -> "image." + sectionId;
         };
         String folder = brandingFolder();

@@ -61,12 +61,13 @@ Violation: `400`, `code: "CONTRAST_TOO_LOW"`, `path` of the foreground key (for 
 - `radius` enum to px: `none` 0, `sm` 4, `md` 8, `lg` 16, `full` 9999 (pill; cards cap at 24px).
 - `spacing` enum density: `compact`, `comfortable`, `spacious`. Base scale (px, 4-pt grid): `4, 8, 12, 16, 24, 32, 48, 64`; multiplier `compact` 0.875, `comfortable` 1, `spacious` 1.25 applied to section padding and grid gaps.
 
-### 2.4 Logo and background (`assets`)
+### 2.4 Logo, background and favicon (`assets`)
 
-Both keys are required and nullable.
+`logo` and `background` are required and nullable; `favicon` (FAVICON-01) is optional and nullable (a document without it means `null`; GET always returns it).
 
 - `assets.logo`: `null` or `{ url, alt }`. `alt` is 1..80 plain-text chars. `url` is a Cloudinary URL (section 7.2).
 - `assets.background`: `null` or `{ url, overlayOpacity? }`. Page background image; `overlayOpacity` 0..0.8 (default 0) draws a `background`-coloured veil for legibility. `tokens.colors.background` is always the fallback colour.
+- `assets.favicon` (FAVICON-01): `null` or `{ url }`. The store's own browser-tab and home-screen icon: a square PNG, JPEG or WebP (section 7.2), no alt text (browsers show it in their own UI, never in the page). The storefront links, in this order: the favicon, else the logo, else an icon it draws itself (the store name's first letter on `tokens.colors.primary`). The platform's own icons are never used for a store.
 
 ### 2.5 Theme catalog and `themeId` (SF-BE-01)
 
@@ -100,7 +101,7 @@ Theme {
   updatedAt:     date-time          // server-managed, readOnly, ignored on PUT
   tokens:        { colors, typography, radius, spacing }   // server-written from the catalog theme
   social:        { instagram?, facebook?, x?, tiktok?, youtube?, whatsapp?, linkedin?, pinterest? }   // optional, section 3.3
-  assets:        { logo, background }
+  assets:        { logo, background, favicon? }
   pages:         { home: Section[], product: Section[], footer: Section[] }
 }
 Section { id: string, type: string, props: object, visible: boolean, order: integer }
@@ -132,6 +133,7 @@ Section { id: string, type: string, props: object, visible: boolean, order: inte
 | `social` | object, section 3.3 (always present, `{}` when none) | replaced when sent (a `null` entry means none and is dropped); when the key is absent from the PUT the stored value is kept (an old client cannot wipe it) |
 | `assets.background` | `null` | dropped; a `background` upload part is ignored (nothing is uploaded) |
 | `assets.logo` | as sent (validated as before) | unchanged rules |
+| `assets.favicon` | as sent (`null` or `{ url }`, validated like the logo URL); always present in the stored document | replaced when sent (`null` removes it); when the key is absent from the PUT the stored value is kept (an old client cannot wipe it) |
 | `tokens` | the selected theme's tokens | ignored (section 2.5) |
 
 Forbidden fields are **dropped, not rejected**, so an old client keeps getting `200`; the response shows what was kept. The `image.<id>` hero upload part may carry the id the client gave its hero; the stored id is always `hero`. Everything that is kept is validated with the usual paths, where an index is the position in the canonical array: `pages.home[0]` is the hero when one is present, then the announcement, then the story (an absent type shifts the later indices up); `pages.footer[0]` is the footer. Idempotent: PUTting the returned document back stores the same document with `revision + 1`. The rules below still describe what a *legacy* stored document may contain (GET does not rewrite it) and what the validator accepts.
@@ -276,7 +278,7 @@ Response headers (200 and 304): `Cache-Control: public, max-age=60, s-maxage=300
 
 ### 5.2 `PUT /api/v1/theme`
 
-ADMIN of the resolved tenant (`@PreAuthorize("hasRole('ADMIN')")`). **Full replacement** of the branding (`themeId`, `assets.logo`, the hero): the client sends the whole document it wants stored. The server canonicalizes it (sections 2.5 and 3.2) and the 200 response is the document as stored. Two accepted forms:
+ADMIN of the resolved tenant (`@PreAuthorize("hasRole('ADMIN')")`). **Full replacement** of the branding (`themeId`, `assets.logo`, `assets.favicon` when sent, the hero): the client sends the whole document it wants stored. The server canonicalizes it (sections 2.5 and 3.2) and the 200 response is the document as stored. Two accepted forms:
 
 1. **JSON only** (tokens/sections, no new files): `Content-Type: application/json`, body = Theme (without server-managed fields; if sent they are ignored).
 2. **Multipart** (any file upload): `Content-Type: multipart/form-data` with parts:
@@ -286,6 +288,7 @@ ADMIN of the resolved tenant (`@PreAuthorize("hasRole('ADMIN')")`). **Full repla
 | `theme` | `application/json` | yes | Theme document |
 | `logo` | `image/png`, `image/jpeg`, `image/webp` | no | replaces `assets.logo.url`; `assets.logo.alt` must be in `theme` |
 | `background` | same | no | **retired (SF-BE-01): accepted and ignored**, nothing is uploaded |
+| `favicon` | same | no | FAVICON-01: replaces `assets.favicon.url` (the `theme` part may send `assets.favicon` as `null`, `{}` or the old value). Square: width and height within 10% of each other, at least 48x48 px |
 | `image.<sectionId>` | same | no | replaces `props.imageUrl` of that `hero` section (`<sectionId>` must exist in `theme`) |
 
 Optional request header `If-Match: "<etag>"` (value from the last GET): a stale value returns `412` so concurrent admins do not silently overwrite each other. Omitted means last write wins, with one guard (THEME-06 AC2): if a concurrent write removed an image the submitted document still references (the document was validated while that image was stored, and the other writer's cleanup may already have deleted the asset), the save is refused with the same `412`-shape conflict instead of storing a dangling URL; unrelated concurrent edits remain last-write-wins.
@@ -322,7 +325,7 @@ Uses the existing envelope with `data` as a list of field errors (this is a deli
 }
 ```
 
-`path` is a dotted path into the submitted theme with `[index]` for array elements, for example `pages.home[2].props.ctaHref` or `tokens.colors.onPrimary`; it is NOT a JSON Pointer (no leading `/`, no `~0`/`~1` escapes). The root document is the empty path `""`. Upload problems use the part names instead of a theme path: `logo`, `background` and `image.<sectionId>` (a file that is empty, the wrong type, too large or too big in pixels), and a section id in an `image.<sectionId>` part that is not a valid id answers the CONSTANT path `image` (the client-supplied part name is never echoed); `image.<sectionId>` with an id that is valid but has no `hero` section in the theme is `UNKNOWN_REFERENCE`. A logo uploaded without `assets.logo.alt` reports `assets.logo.alt` `REQUIRED`. `code` is a stable machine string; `message` is English, for display only. Codes: `REQUIRED`, `WRONG_TYPE`, `INVALID_FORMAT`, `OUT_OF_RANGE`, `TOO_LONG`, `TOO_SHORT`, `NOT_ALLOWED_VALUE` (enum/font), `UNKNOWN_PROPERTY`, `UNKNOWN_SECTION_TYPE`, `SECTION_NOT_ALLOWED_IN_SLOT`, `TOO_MANY_SECTIONS`, `DUPLICATE_SECTION_ID`, `DUPLICATE_ORDER`, `CONTRAST_TOO_LOW`, `UNSAFE_CONTENT` (HTML/script/forbidden Markdown), `RICH_TEXT_TOO_DEEP`, `RICH_TEXT_TOO_MANY_LINES`, `RICH_TEXT_BUDGET_EXCEEDED`, `URL_NOT_ALLOWED`, `ASSET_URL_NOT_OWNED`, `UNKNOWN_REFERENCE`, `UNSUPPORTED_SCHEMA_VERSION`, `FILE_TYPE_NOT_ALLOWED`. SF-BE-01: an unknown or reserved `themeId` is `NOT_ALLOWED_VALUE` at path `themeId` (stable; the only error returned in that case). The first 400 returns all errors found (cap 50), not just the first.
+`path` is a dotted path into the submitted theme with `[index]` for array elements, for example `pages.home[2].props.ctaHref` or `tokens.colors.onPrimary`; it is NOT a JSON Pointer (no leading `/`, no `~0`/`~1` escapes). The root document is the empty path `""`. Upload problems use the part names instead of a theme path: `logo`, `background`, `favicon` and `image.<sectionId>` (a file that is empty, the wrong type, too large or too big in pixels; for `favicon` also too small or not square, `OUT_OF_RANGE`), and a section id in an `image.<sectionId>` part that is not a valid id answers the CONSTANT path `image` (the client-supplied part name is never echoed); `image.<sectionId>` with an id that is valid but has no `hero` section in the theme is `UNKNOWN_REFERENCE`. A logo uploaded without `assets.logo.alt` reports `assets.logo.alt` `REQUIRED`. `code` is a stable machine string; `message` is English, for display only. Codes: `REQUIRED`, `WRONG_TYPE`, `INVALID_FORMAT`, `OUT_OF_RANGE`, `TOO_LONG`, `TOO_SHORT`, `NOT_ALLOWED_VALUE` (enum/font), `UNKNOWN_PROPERTY`, `UNKNOWN_SECTION_TYPE`, `SECTION_NOT_ALLOWED_IN_SLOT`, `TOO_MANY_SECTIONS`, `DUPLICATE_SECTION_ID`, `DUPLICATE_ORDER`, `CONTRAST_TOO_LOW`, `UNSAFE_CONTENT` (HTML/script/forbidden Markdown), `RICH_TEXT_TOO_DEEP`, `RICH_TEXT_TOO_MANY_LINES`, `RICH_TEXT_BUDGET_EXCEEDED`, `URL_NOT_ALLOWED`, `ASSET_URL_NOT_OWNED`, `UNKNOWN_REFERENCE`, `UNSUPPORTED_SCHEMA_VERSION`, `FILE_TYPE_NOT_ALLOWED`. SF-BE-01: an unknown or reserved `themeId` is `NOT_ALLOWED_VALUE` at path `themeId` (stable; the only error returned in that case). The first 400 returns all errors found (cap 50), not just the first.
 
 413, 401, 403, 412, 415 and 502 use the existing envelope with a plain-string `description` and `data: null`.
 
@@ -357,15 +360,15 @@ Uses the existing envelope with `data` as a list of field errors (this is a deli
 ### 7.2 Uploads and Cloudinary
 
 - Allowed types: **PNG, JPEG, WebP** (declared Content-Type AND magic-byte sniffing must agree; filename extension is ignored). **SVG is rejected in v1** (script vector); GIF/AVIF/PDF/others are rejected (`400 FILE_TYPE_NOT_ALLOWED`).
-- Size limits: `logo` <= 2 MB; `background` <= 5 MB; `image.<id>` <= 5 MB; whole multipart request <= 12 MB. Exceeding: `413`. Max pixel dimensions 4096x4096 (`400`). The current global `spring.servlet.multipart.max-file-size=20MB` is looser than this contract; THEME-02 enforces the stricter limits in the service and sets request-size handling for this endpoint.
-- Storage: Cloudinary folder `<folder>/<tenantSlug>/branding/` (`<folder>` = `storage.cloudinary.folder`, env `CLOUDINARY_FOLDER`, default `stores`; lower-case letters, digits and `-`), `resource_type=image`, public ids `logo-<16 hex>`, `background-<16 hex>`, `section-<sectionId>-<16 hex>`: **every upload gets a brand-new random id and nothing is ever overwritten**, so a stale (`412`), conflicting or failed update cannot alter an asset the live theme references; assets this request created are deleted if it fails, and assets no longer referenced are deleted after a successful commit. The `If-Match` version is compared with the stored version before any upload is attempted. The folder is derived from the resolved tenant, never from client input. `CloudinaryFileUploadUtil` currently hard-codes folder `images`; THEME-02 adds a branding-folder method.
-- Stored/returned URL = Cloudinary `secure_url`. Pattern (stored and accepted URLs): `https://res.cloudinary.com/<cloud>/image/upload/[v<digits>/]<folder>/<tenant>/branding/<file>` where `<file>` matches `(logo|background)(-<16 hex>)?\.(png|jpe?g|webp)` or `section-[a-z0-9-]+\.(png|jpe?g|webp)`. **No other path segment is accepted**: transformation segments (`l_fetch`, `l_text`, `fl_attachment`, `w_`, `h_`, `e_`, `f_auto` ...), `.svg`, sub-folders, `%`, `?`, `#` and `..` are rejected (`ASSET_URL_NOT_OWNED` / schema `INVALID_FORMAT`). The server also requires `<cloud>` to equal the configured cloud name and `<tenant>` to be the caller's slug (for any URL not equal to the currently stored one). Frontends must only render URLs matching this pattern; they may add their own delivery transformations when RENDERING (`f_auto,q_auto,w_...` after `/upload/`) but must never accept one from the document, and must allow-list `res.cloudinary.com` in `next/image`.
+- Size limits: `logo` <= 2 MB; `favicon` <= 1 MB (and at least 48x48 px, square within 10%); `background` <= 5 MB; `image.<id>` <= 5 MB; whole multipart request <= 12 MB. Exceeding: `413`. Max pixel dimensions 4096x4096 (`400`). The current global `spring.servlet.multipart.max-file-size=20MB` is looser than this contract; THEME-02 enforces the stricter limits in the service and sets request-size handling for this endpoint.
+- Storage: Cloudinary folder `<folder>/<tenantSlug>/branding/` (`<folder>` = `storage.cloudinary.folder`, env `CLOUDINARY_FOLDER`, default `stores`; lower-case letters, digits and `-`), `resource_type=image`, public ids `logo-<16 hex>`, `favicon-<16 hex>`, `background-<16 hex>`, `section-<sectionId>-<16 hex>`: **every upload gets a brand-new random id and nothing is ever overwritten**, so a stale (`412`), conflicting or failed update cannot alter an asset the live theme references; assets this request created are deleted if it fails, and assets no longer referenced are deleted after a successful commit. The `If-Match` version is compared with the stored version before any upload is attempted. The folder is derived from the resolved tenant, never from client input. `CloudinaryFileUploadUtil` currently hard-codes folder `images`; THEME-02 adds a branding-folder method.
+- Stored/returned URL = Cloudinary `secure_url`. Pattern (stored and accepted URLs): `https://res.cloudinary.com/<cloud>/image/upload/[v<digits>/]<folder>/<tenant>/branding/<file>` where `<file>` matches `(logo|background|favicon)(-<16 hex>)?\.(png|jpe?g|webp)` or `section-[a-z0-9-]+\.(png|jpe?g|webp)`. **No other path segment is accepted**: transformation segments (`l_fetch`, `l_text`, `fl_attachment`, `w_`, `h_`, `e_`, `f_auto` ...), `.svg`, sub-folders, `%`, `?`, `#` and `..` are rejected (`ASSET_URL_NOT_OWNED` / schema `INVALID_FORMAT`). The server also requires `<cloud>` to equal the configured cloud name and `<tenant>` to be the caller's slug (for any URL not equal to the currently stored one). Frontends must only render URLs matching this pattern; they may add their own delivery transformations when RENDERING (`f_auto,q_auto,w_...` after `/upload/`) but must never accept one from the document, and must allow-list `res.cloudinary.com` in `next/image`.
 
 ### 7.3 URL allow-lists
 
 | Context | Allowed |
 |---|---|
-| Images (logo, background, hero) | `https://res.cloudinary.com/<cloud>/image/upload/[v<digits>/]<folder>/<tenant>/branding/<file>` only (see 7.2; no transformation segments, no SVG) |
+| Images (logo, background, favicon, hero) | `https://res.cloudinary.com/<cloud>/image/upload/[v<digits>/]<folder>/<tenant>/branding/<file>` only (see 7.2; no transformation segments, no SVG) |
 | `link` props (cta, banner, footer links) | same-site path starting with a single `/`, or `https://` URL (any host). No `http:`, `//host`, `javascript:`, `data:`, relative `../`. Max 512 chars, no whitespace, `<`, `>`, quotes or backslash |
 | Rich-text link destinations | same as `link` plus `mailto:` and `tel:` |
 | Footer `social[].url` | `https://` and host in `facebook.com, instagram.com, x.com, twitter.com, tiktok.com, youtube.com, linkedin.com, wa.me, whatsapp.com, pinterest.com` (optional `www.`) |
@@ -382,7 +385,7 @@ External links render with `rel="noopener noreferrer nofollow"`.
 
 1. Fetch `GET /theme` server-side in the root layout with the explicit `Origin` header; inject tokens as CSS variables before first paint (no flash).
 2. Validate nothing at runtime beyond a cheap `schemaVersion` check; the server already validated. Treat unknown values defensively (section 6 client rules).
-3. SF-BE-01: the layout is fixed code. Render the designed composition for any document; read from the document only the theme (`themeId` / tokens), `assets.logo`, the hero's `heading`, `subheading`, `ctaLabel`, `imageUrl`, `imageAlt`, the announcement (`type: banner`), the story (`type: story`), the footer `linkGroups` and `social`. Each of announcement, story and link columns renders only when present and `visible`; the layout and the order of blocks are fixed. Any other section of a legacy document is ignored. Category tiles show no product counts. A missing `themeId` (older server) falls back to the stored tokens.
+3. SF-BE-01: the layout is fixed code. Render the designed composition for any document; read from the document only the theme (`themeId` / tokens), `assets.logo`, `assets.favicon`, the hero's `heading`, `subheading`, `ctaLabel`, `imageUrl`, `imageAlt`, the announcement (`type: banner`), the story (`type: story`), the footer `linkGroups` and `social`. Each of announcement, story and link columns renders only when present and `visible`; the layout and the order of blocks are fixed. Any other section of a legacy document is ignored. Category tiles show no product counts. A missing `themeId` (older server) falls back to the stored tokens.
 4. Use the ETag with `fetch` revalidation; Next `revalidate: 60` matches `max-age`.
 
 ## 9. Defaults for a brand-new tenant
@@ -781,7 +784,7 @@ The canonical stored form of a document (a `morrow` tenant with a hero; what GET
     "radius": "md",
     "spacing": "comfortable"
   },
-  "assets": { "logo": null, "background": null },
+  "assets": { "logo": null, "background": null, "favicon": null },
   "social": {
     "instagram": "https://www.instagram.com/ourstore",
     "whatsapp": "https://wa.me/233200000000"
@@ -881,7 +884,18 @@ When a `logo` part is present, `assets.logo.url` in the JSON is ignored and may 
 { "schemaVersion": 1, "tokens": { "colors": { "primary": "#111827", "onPrimary": "#ffffff", "accent": "#b45309", "onAccent": "#ffffff", "background": "#ffffff", "surface": "#f9fafb", "text": "#111827", "mutedText": "#4b5563" }, "typography": { "headingFont": "Inter", "bodyFont": "Inter", "baseSizePx": 16 }, "radius": "md", "spacing": "comfortable" }, "assets": { "logo": null, "background": null }, "pages": { "home": [ { "id": "c1", "type": "carousel", "props": {}, "visible": true, "order": 0 } ], "product": [], "footer": [] } }
 ```
 
+<!-- example: invalid-favicon-with-alt invalid -->
+```json
+{ "schemaVersion": 1, "tokens": { "colors": { "primary": "#111827", "onPrimary": "#ffffff", "accent": "#b45309", "onAccent": "#ffffff", "background": "#ffffff", "surface": "#f9fafb", "text": "#111827", "mutedText": "#4b5563" }, "typography": { "headingFont": "Inter", "bodyFont": "Inter", "baseSizePx": 16 }, "radius": "md", "spacing": "comfortable" }, "assets": { "logo": null, "background": null, "favicon": { "url": "https://res.cloudinary.com/demo-cloud/image/upload/stores/acme/branding/favicon-0123456789abcdef.png", "alt": "Acme" } }, "pages": { "home": [], "product": [], "footer": [] } }
+```
+
+<!-- example: invalid-favicon-svg invalid -->
+```json
+{ "schemaVersion": 1, "tokens": { "colors": { "primary": "#111827", "onPrimary": "#ffffff", "accent": "#b45309", "onAccent": "#ffffff", "background": "#ffffff", "surface": "#f9fafb", "text": "#111827", "mutedText": "#4b5563" }, "typography": { "headingFont": "Inter", "bodyFont": "Inter", "baseSizePx": 16 }, "radius": "md", "spacing": "comfortable" }, "assets": { "logo": null, "background": null, "favicon": { "url": "https://res.cloudinary.com/demo-cloud/image/upload/stores/acme/branding/favicon.svg" } }, "pages": { "home": [], "product": [], "footer": [] } }
+```
+
 ## 11. Changelog
 
 - v1 (THEME-03): initial contract.
 - SF-BE-01 (no schemaVersion bump): optional top-level `themeId`; theme catalog `docs/api/frontend/theme-catalog.json` (section 2.5); PUT ignores client tokens and canonicalizes `pages`/`assets`/`social` to the branding-only form: hero, announcement, story, footer link columns, social links (sections 3.2, 3.3, 4.7); new section type `story`; GET resolves legacy documents in memory (section 5.1); `background` upload part retired; unknown/reserved `themeId` is `400 NOT_ALLOWED_VALUE`; new example `morrow-canonical`.
+- FAVICON-01 (no schemaVersion bump): optional `assets.favicon` (`null` or `{ url }`, section 2.4), uploaded as the multipart part `favicon` (PNG/JPEG/WebP, <= 1 MB, square within 10%, >= 48x48 px; section 7.2) to public id `favicon-<16 hex>`; kept as stored when a PUT omits the key; GET always returns it (`null` for documents stored before); new invalid examples `invalid-favicon-with-alt`, `invalid-favicon-svg`.
