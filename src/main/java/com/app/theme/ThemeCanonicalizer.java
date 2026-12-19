@@ -20,11 +20,14 @@ import java.util.Optional;
  *       named by {@code themeId}, or from the stored document when {@code themeId} is absent). {@code pages.home} keeps
  *       at most one each of: {@code hero} (id {@code hero}), {@code banner} (the announcement strip, id
  *       {@code announcement}) and {@code story} (the "Our story" block, id {@code story}); {@code pages.footer} keeps a
- *       footer with only {@code linkGroups}; {@code pages.product} is empty; {@code assets.background} is null; top-level
- *       {@code social} keeps one URL per platform. Everything else is dropped, not rejected, so old clients keep working.</li>
+ *       footer with only {@code linkGroups}; {@code pages.product} is empty; {@code assets.background} is null;
+ *       {@code assets.favicon} (FAVICON-01) is taken as sent, or kept as stored when the client does not send the key (a
+ *       client older than the favicon never removes it); top-level {@code social} keeps one URL per platform. Everything
+ *       else is dropped, not rejected, so old clients keep working.</li>
  *   <li>{@link #resolveStored}: the GET path. A stored document without {@code themeId} is resolved in memory (never
  *       written): untouched default -> the default theme; tokens equal to a catalog theme -> that theme; anything else
- *       -> the reserved {@link ThemeCatalog#LEGACY_ID}, which keeps the saved tokens.</li>
+ *       -> the reserved {@link ThemeCatalog#LEGACY_ID}, which keeps the saved tokens. Every resolved document has an
+ *       {@code assets.favicon} member ({@code null} when a stored document predates FAVICON-01).</li>
  * </ul>
  */
 @Component
@@ -85,6 +88,11 @@ public class ThemeCanonicalizer {
         JsonNode logo = submitted.path("assets").path("logo");
         assets.set("logo", submitted.path("assets").has("logo") ? logo : mapper.nullNode());
         assets.set("background", mapper.nullNode());
+        // FAVICON-01: replaced when the client sends the key (null removes it); kept as stored when it does not know it
+        JsonNode favicon = submitted.path("assets").has("favicon")
+                ? submitted.path("assets").get("favicon")
+                : currentResolved.path("assets").path("favicon");
+        assets.set("favicon", favicon.isMissingNode() ? mapper.nullNode() : favicon);
 
         ObjectNode pages = out.putObject("pages");
         ArrayNode home = pages.putArray("home");
@@ -217,7 +225,7 @@ public class ThemeCanonicalizer {
                 && !images.containsKey(HERO_ID)) {
             images.put(HERO_ID, images.remove(submittedHeroId));
         }
-        return new ThemeUploads(files.logo(), null, images); // the background upload part is ignored (retired)
+        return new ThemeUploads(files.logo(), null, images, files.favicon()); // the background upload part is ignored (retired)
     }
 
     /** GET path: adds {@code themeId} (and, for an untouched default document, the default theme's tokens) in memory. */
@@ -225,15 +233,24 @@ public class ThemeCanonicalizer {
         ObjectNode doc = stored.deepCopy();
         JsonNode id = doc.get("themeId");
         if (id != null && id.isTextual() && !id.asText().isEmpty()) {
-            return doc;
+            return withFavicon(doc);
         }
         if (sameContent(doc, defaultDocument)) {
             doc.put("themeId", ThemeCatalog.DEFAULT_ID);
             doc.set("tokens", catalog.tokens(ThemeCatalog.DEFAULT_ID));
-            return doc;
+            return withFavicon(doc);
         }
         Optional<String> match = catalog.matching(doc.get("tokens"));
         doc.put("themeId", match.orElse(ThemeCatalog.LEGACY_ID));
+        return withFavicon(doc);
+    }
+
+    /** FAVICON-01: a document stored before the favicon existed reads as {@code assets.favicon: null} (in memory only). */
+    private ObjectNode withFavicon(ObjectNode doc) {
+        JsonNode assets = doc.get("assets");
+        if (assets instanceof ObjectNode a && !a.has("favicon")) {
+            a.set("favicon", mapper.nullNode());
+        }
         return doc;
     }
 

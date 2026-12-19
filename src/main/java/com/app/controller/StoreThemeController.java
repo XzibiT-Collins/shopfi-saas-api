@@ -60,7 +60,7 @@ public class StoreThemeController {
     static final String VARY = "Origin, Referer";
     private static final Pattern SECTION_ID = Pattern.compile("^[a-z0-9][a-z0-9-]{0,39}$");
     private static final String IMAGE_PREFIX = "image.";
-    private static final int MAX_FILE_PARTS = 3 + 12; // theme + logo + background + up to 12 hero images
+    private static final int MAX_FILE_PARTS = 4 + 12; // theme + logo + background + favicon + up to 12 hero images
 
     private static final ObjectMapper STRICT = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
@@ -130,7 +130,7 @@ public class StoreThemeController {
      * <ul>
      *   <li>{@code application/json}: body is the Theme document, read with a hard 64 KB bound.</li>
      *   <li>{@code multipart/form-data}: parts {@code theme}, {@code logo}, {@code background},
-     *       {@code image.<sectionId>}.</li>
+     *       {@code favicon} (FAVICON-01), {@code image.<sectionId>}.</li>
      *   <li>anything else: 415.</li>
      * </ul>
      */
@@ -183,6 +183,7 @@ public class StoreThemeController {
         MultipartFile themePart = null;
         BrandingFile logo = null;
         BrandingFile background = null;
+        BrandingFile favicon = null;
         Map<String, BrandingFile> images = new HashMap<>();
         for (Map.Entry<String, List<MultipartFile>> e : parts.entrySet()) {
             String name = e.getKey();
@@ -194,11 +195,12 @@ public class StoreThemeController {
                 case "theme" -> themePart = f;
                 case "logo" -> logo = image(f, BrandingUploadService.LOGO_MAX_BYTES);
                 case "background" -> background = image(f, BrandingUploadService.BACKGROUND_MAX_BYTES);
+                case "favicon" -> favicon = image(f, BrandingUploadService.FAVICON_MAX_BYTES);
                 default -> {
                     // Unknown parts are rejected (never silently ignored), and the client-chosen name is
                     // not echoed back or used for anything other than the contract-regex check.
                     if (!name.startsWith(IMAGE_PREFIX) || !SECTION_ID.matcher(name.substring(IMAGE_PREFIX.length())).matches()) {
-                        throw bad("parts", "UNKNOWN_PROPERTY", "unknown part; allowed parts: theme, logo, background, image.<sectionId>");
+                        throw bad("parts", "UNKNOWN_PROPERTY", "unknown part; allowed parts: theme, logo, background, favicon, image.<sectionId>");
                     }
                     images.put(name.substring(IMAGE_PREFIX.length()),
                             image(f, BrandingUploadService.SECTION_IMAGE_MAX_BYTES));
@@ -224,7 +226,7 @@ public class StoreThemeController {
             }
         }
         JsonNode theme = parseTheme(themeBytes);
-        return stored(themeService.updateTheme(theme, expected, new ThemeUploads(logo, background, images), auth.getName()));
+        return stored(themeService.updateTheme(theme, expected, new ThemeUploads(logo, background, images, favicon), auth.getName()));
     }
 
     // ------------------------------------------------------------------------------------------------

@@ -87,8 +87,8 @@
     "cloudinaryImageUrl": {
       "type": "string",
       "maxLength": 512,
-      "pattern": "^https://res\\.cloudinary\\.com/[A-Za-z0-9_-]+/image/upload/(?:v[0-9]{1,12}/)?[a-z0-9][a-z0-9-]{0,63}/[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?/branding/(?:(?:logo|background)(?:-[0-9a-f]{16})?|section-[a-z0-9-]+)\\.(?:png|jpe?g|webp)$",
-      "description": "Cloudinary delivery URL of a branding image: an optional v<digits> segment, then <folder>/<tenant>/branding/<logo|background|section-<id>>[-<16 hex>].<png|jpg|jpeg|webp>, where <folder> is the configured Cloudinary folder (lower-case letters, digits and hyphens). No transformation segments and no SVG. The server additionally requires the tenant's own folder (or the stored value)."
+      "pattern": "^https://res\\.cloudinary\\.com/[A-Za-z0-9_-]+/image/upload/(?:v[0-9]{1,12}/)?[a-z0-9][a-z0-9-]{0,63}/[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?/branding/(?:(?:logo|background|favicon)(?:-[0-9a-f]{16})?|section-[a-z0-9-]+)\\.(?:png|jpe?g|webp)$",
+      "description": "Cloudinary delivery URL of a branding image: an optional v<digits> segment, then <folder>/<tenant>/branding/<logo|background|favicon|section-<id>>[-<16 hex>].<png|jpg|jpeg|webp>, where <folder> is the configured Cloudinary folder (lower-case letters, digits and hyphens). No transformation segments and no SVG. The server additionally requires the tenant's own folder (or the stored value)."
     },
     "link": {
       "type": "string",
@@ -252,6 +252,26 @@
                   "minimum": 0,
                   "maximum": 0.8,
                   "default": 0
+                }
+              }
+            }
+          ]
+        },
+        "favicon": {
+          "description": "FAVICON-01: the store's own browser-tab and home-screen icon (a square PNG, JPEG or WebP upload). Optional: a document without it means null.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "url"
+              ],
+              "properties": {
+                "url": {
+                  "$ref": "#/$defs/cloudinaryImageUrl"
                 }
               }
             }

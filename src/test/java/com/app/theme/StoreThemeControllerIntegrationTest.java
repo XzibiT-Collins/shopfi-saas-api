@@ -396,6 +396,87 @@ class StoreThemeControllerIntegrationTest extends AbstractPostgresIntegrationTes
         assertThat(bLogo.at("/url").asText()).doesNotContain("thmctla");
     }
 
+    // ------------------------------------------------------------------------------------------ FAVICON-01
+
+    @Test
+    void favicon_get_isNullForAStoreWithoutOne_andSchemaValid() throws Exception {
+        JsonNode t = data(fetch("https://thmctlf.example.test"));
+        assertThat(t.at("/assets").has("favicon")).isTrue();
+        assertThat(t.at("/assets/favicon").isNull()).isTrue();
+        assertSchemaValid(t);
+    }
+
+    @Test
+    void favicon_multipartUpload_persists_isReturnedOnGet_isKeptByAnOldClient_andNeverLeaksToAnotherTenant() throws Exception {
+        ObjectNode d = doc("#7c2d12");
+        d.with("assets").putNull("favicon");
+        MockMultipartFile icon = new MockMultipartFile("favicon", "f.png", "image/png", FakeBrandingStorage.png(64, 64));
+        MvcResult r = mvc.perform(putMultipart(A, adminA).file(themePart(d)).file(icon)).andReturn();
+        assertThat(r.getResponse().getStatus()).as(r.getResponse().getContentAsString()).isEqualTo(200);
+        String url = data(r).at("/assets/favicon/url").asText();
+        assertThat(url).matches("https://res\\.cloudinary\\.com/test/image/upload/v1/stores/thmctla/branding/favicon-[0-9a-f]{16}\\.png");
+        assertThat(storage.uploads).singleElement().asString().matches("stores/thmctla/branding/favicon-[0-9a-f]{16}");
+        assertSchemaValid(data(r));
+        assertThat(data(fetch(A)).at("/assets/favicon/url").asText()).isEqualTo(url);
+        assertThat(data(fetch(B)).at("/assets/favicon/url").asText()).doesNotContain("thmctla");
+
+        // a client that does not know the key keeps it (JSON PUT without assets.favicon)
+        ObjectNode old = doc("#7c2d12");
+        MvcResult kept = mvc.perform(putJson(A, adminA, old.toString())).andReturn();
+        assertThat(kept.getResponse().getStatus()).as(kept.getResponse().getContentAsString()).isEqualTo(200);
+        assertThat(data(kept).at("/assets/favicon/url").asText()).isEqualTo(url);
+        assertThat(storage.deletes).noneMatch(k -> k.contains("/favicon"));
+
+        // tenant B may not point at A's favicon
+        ObjectNode steal = doc("#7c2d12");
+        steal.with("assets").putObject("favicon").put("url", url);
+        MvcResult stolen = mvc.perform(putJson(B, adminB, steal.toString())).andReturn();
+        assertThat(stolen.getResponse().getStatus()).isEqualTo(400);
+        assertThat(stolen.getResponse().getContentAsString()).contains("assets.favicon.url").contains("ASSET_URL_NOT_OWNED");
+
+        // null removes it, and the asset is deleted after the save
+        ObjectNode removed = doc("#7c2d12");
+        removed.with("assets").putNull("favicon");
+        MvcResult gone = mvc.perform(putJson(A, adminA, removed.toString())).andReturn();
+        assertThat(data(gone).at("/assets/favicon").isNull()).isTrue();
+        assertThat(storage.deletes).filteredOn(k -> k.contains("/favicon")).singleElement().asString()
+                .matches("stores/thmctla/branding/favicon-[0-9a-f]{16}");
+    }
+
+    @Test
+    void favicon_badFiles_are400Or413_withThePartNameAsPath_andNothingIsUploaded() throws Exception {
+        ObjectNode d = doc("#7c2d12");
+        MvcResult svg = mvc.perform(putMultipart(A, adminA).file(themePart(d))
+                .file(new MockMultipartFile("favicon", "f.svg", "image/svg+xml", "<svg/>".getBytes()))).andReturn();
+        assertThat(svg.getResponse().getStatus()).isEqualTo(400);
+        assertThat(json(svg.getResponse().getContentAsString()).at("/data/0/path").asText()).isEqualTo("favicon");
+        assertThat(json(svg.getResponse().getContentAsString()).at("/data/0/code").asText()).isEqualTo("FILE_TYPE_NOT_ALLOWED");
+
+        MvcResult wide = mvc.perform(putMultipart(A, adminA).file(themePart(d))
+                .file(new MockMultipartFile("favicon", "f.png", "image/png", FakeBrandingStorage.png(300, 100)))).andReturn();
+        assertThat(wide.getResponse().getStatus()).isEqualTo(400);
+        assertThat(wide.getResponse().getContentAsString()).contains("\"favicon\"").contains("OUT_OF_RANGE");
+
+        MvcResult tiny = mvc.perform(putMultipart(A, adminA).file(themePart(d))
+                .file(new MockMultipartFile("favicon", "f.png", "image/png", FakeBrandingStorage.png(32, 32)))).andReturn();
+        assertThat(tiny.getResponse().getStatus()).isEqualTo(400);
+
+        byte[] over1 = new byte[1024 * 1024 + 1];
+        assertThat(mvc.perform(putMultipart(A, adminA).file(themePart(d)).file(new MockMultipartFile("favicon", "f.png", "image/png", over1)))
+                .andReturn().getResponse().getStatus()).isEqualTo(413);
+        assertThat(storage.uploads).isEmpty();
+    }
+
+    @Test
+    void favicon_uploadByACustomerOrAnotherTenantsAdmin_isRefused() throws Exception {
+        MockMultipartFile icon = new MockMultipartFile("favicon", "f.png", "image/png", FakeBrandingStorage.png(64, 64));
+        assertThat(mvc.perform(putMultipart(A, customerA).file(themePart(doc("#7c2d12"))).file(icon)).andReturn().getResponse().getStatus())
+                .isEqualTo(403);
+        assertThat(mvc.perform(putMultipart(A, adminB).file(themePart(doc("#7c2d12"))).file(icon)).andReturn().getResponse().getStatus())
+                .isEqualTo(401);
+        assertThat(storage.uploads).isEmpty();
+    }
+
     @Test
     void put_multipart_themeAsPlainFormField_isAccepted() throws Exception {
         MvcResult r = mvc.perform(putMultipart(A, adminA).param("theme", doc("#7c2d12").toString())).andReturn();
