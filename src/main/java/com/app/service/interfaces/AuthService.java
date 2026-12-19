@@ -14,11 +14,16 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 public interface AuthService {
-    LoginResponse login(LoginRequest request, HttpServletResponse response);
+    /**
+     * LOGIN-RL-01: tenant password login, throttled per client IP and (failures only) per tenant + email; {@code httpRequest}
+     * supplies the client IP and this store's device cookie (see {@code StoreLoginRateLimiter}).
+     */
+    LoginResponse login(LoginRequest request, HttpServletRequest httpRequest, HttpServletResponse response);
     void register(RegistrationRequest request);
 
     AuthResponse verifyRegistrationOtp(OtpVerificationRequest otpRequest, HttpServletResponse response, HttpServletRequest request);
-    AuthResponse verifyLoginOtp(LoginOtpVerificationRequest otpRequest, HttpServletResponse response);
+    AuthResponse verifyLoginOtp(LoginOtpVerificationRequest otpRequest, HttpServletRequest httpRequest,
+                                HttpServletResponse response);
 
     void resendRegistrationOtp(String email);
     void resendLoginOtp(LoginOtpResendRequest request);

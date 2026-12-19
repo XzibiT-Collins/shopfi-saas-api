@@ -17,7 +17,10 @@ import com.app.exception.InactiveAccountException;
 import com.app.mapper.UserMapper;
 import com.app.model.User;
 import com.app.repository.UserRepository;
-import com.app.security.AuthUser;
+import com.app.security.ClientIps;
+import com.app.security.StoreDeviceTokens;
+import com.app.security.StoreLoginRateLimiter;
+import com.app.tenancy.TenantContext;
 import com.app.service.interfaces.AuthService;
 import com.app.service.interfaces.FrontDeskAccessService;
 import com.app.service.interfaces.FeatureFlagService;
@@ -29,13 +32,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 @Slf4j
@@ -43,7 +46,6 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
     private final UserRepository userRepository;
-    private final AuthenticationManager authenticationManager;
     private final AuthCookieUtil authCookieUtil;
     private final PasswordEncoder passwordEncoder;
     private final AuthUserUtil authUserUtil;
@@ -51,22 +53,75 @@ public class AuthServiceImpl implements AuthService {
     private final FeatureFlagService featureFlagService;
     private final FrontDeskAccessService frontDeskAccessService;
     private final AccountSelfService accountSelfService;
+    private final StoreLoginRateLimiter loginRateLimiter;
+    private final StoreDeviceTokens deviceTokens;
 
-    @Override
-    public LoginResponse login(LoginRequest request, HttpServletResponse response) {
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        request.email().strip().toLowerCase(),request.password().strip())
-        );
+    /** The answer for a wrong password, an unknown email, another store's account and a deactivated account alike. */
+    static final String BAD_CREDENTIALS = "Bad credentials";
+    static final String UNVERIFIED = "Email address has not been verified.";
+    /** BCrypt reads at most 72 bytes; a longer password never matches (and is never truncated into a match). */
+    private static final int MAX_PASSWORD_BYTES = 72;
 
-        AuthUser authUser = (AuthUser) authentication.getPrincipal();
-        User user = getActiveUserByEmail(authUser.getUsername());
+    /** Hash of a random value, same encoder and cost as real hashes: compared when no usable password hash exists. */
+    private volatile String dummyHash;
 
-        if(!user.isEmailVerified()){
-            throw new InactiveAccountException("Email address has not been verified.");
+    private String dummyHash() {
+        String h = dummyHash;
+        if (h == null) {
+            synchronized (this) {
+                if (dummyHash == null) {
+                    dummyHash = passwordEncoder.encode(java.util.UUID.randomUUID().toString());
+                }
+                h = dummyHash;
+            }
         }
+        return h;
+    }
+
+    /**
+     * LOGIN-RL-01. Throttled like the platform console login (see {@link StoreLoginRateLimiter}): every attempt costs the
+     * client IP a token; the per-account (tenant + email) budgets are charged before the password compare and refunded when
+     * the password is right, so only failures count, and a browser holding this store's device cookie for the account
+     * (bound to its current password hash) has budgets of its own that failures from other browsers never spend.
+     *
+     * <p>Exactly one BCrypt compare on every path that reaches it (the real hash, or a dummy one for an unknown email, an
+     * account without a local password or a too-long password), and the same {@code 401 Bad credentials} for a wrong
+     * password, an unknown email, another store's account and a deactivated account, so neither the answer nor the timing
+     * tells whether the email exists in this store. Only the right password learns more (unverified e-mail).
+     */
+    @Override
+    public LoginResponse login(LoginRequest request, HttpServletRequest httpRequest, HttpServletResponse response) {
+        String ipKey = httpRequest == null ? "unknown" : ClientIps.rateLimitKey(httpRequest);
+        loginRateLimiter.checkIp(ipKey);
+        String email = request.email().strip().toLowerCase(Locale.ROOT);
+        String password = PasswordPolicy.normalize(request.password());
+        String slug = TenantContext.getSlug();
+
+        Optional<User> found = userRepository.findByEmail(email);
+        String stored = found.map(User::getPassword).filter(h -> !h.isBlank()).orElse(null);
+        String hash = stored != null ? stored : dummyHash();
+        String deviceCookie = StoreDeviceTokens.read(httpRequest, slug);
+        Optional<String> deviceId = deviceTokens.verify(deviceCookie, slug, email, deviceTokens.credentialBinding(hash));
+        StoreLoginRateLimiter.LoginAttempt attempt = loginRateLimiter.begin(slug, email, ipKey, deviceId.orElse(null));
+
+        boolean tooLong = password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES;
+        boolean passwordOk = passwordEncoder.matches(tooLong ? "" : password, hash) && stored != null && !tooLong;
+        if (!passwordOk) {
+            throw new BadCredentialsException(BAD_CREDENTIALS);
+        }
+        User user = found.get();
+        if (!user.isEmailVerified()) {
+            attempt.succeeded(); // the right password: not a guess, costs the account nothing
+            throw new InactiveAccountException(UNVERIFIED);
+        }
+        if (!user.isActive()) {
+            // a deactivated account answers like a wrong password and stays counted as a failure
+            throw new BadCredentialsException(BAD_CREDENTIALS);
+        }
+        attempt.succeeded();
 
         if(featureFlagService.isEnabled(FeatureFlagKey.LOGIN_OTP, user.getRoles())){
+            // the device cookie is issued once the e-mail code is verified, i.e. when the sign-in is complete
             String challengeToken = otpService.initiateLoginOtp(user.getEmail());
             return LoginResponse.builder()
                     .requiresOtp(true)
@@ -78,6 +133,7 @@ public class AuthServiceImpl implements AuthService {
 
         // Generate JWT tokens and set cookies
         authCookieUtil.setAuthCookies(null, response, user);
+        deviceTokens.remember(response, slug, email, user.getPassword(), deviceCookie);
         return LoginResponse.builder()
                 .requiresOtp(false)
                 .challengeToken(null)
@@ -120,7 +176,8 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    public AuthResponse verifyLoginOtp(LoginOtpVerificationRequest otpRequest, HttpServletResponse response) {
+    public AuthResponse verifyLoginOtp(LoginOtpVerificationRequest otpRequest, HttpServletRequest httpRequest,
+                                       HttpServletResponse response) {
         String email = otpService.getEmailFromLoginChallenge(otpRequest.challengeToken());
         if(email == null){
             throw new BadRequestException("Invalid or expired login challenge");
@@ -131,8 +188,11 @@ public class AuthServiceImpl implements AuthService {
             throw new BadRequestException("Invalid or expired OTP");
         }
 
-        User user = getActiveUserByEmail(email.strip().toLowerCase());
+        String normalized = email.strip().toLowerCase(Locale.ROOT);
+        User user = getActiveUserByEmail(normalized);
         authCookieUtil.setAuthCookies(null, response, user);
+        String slug = TenantContext.getSlug();
+        deviceTokens.remember(response, slug, normalized, user.getPassword(), StoreDeviceTokens.read(httpRequest, slug));
         return buildAuthResponse(user);
     }
 
@@ -173,6 +233,9 @@ public class AuthServiceImpl implements AuthService {
                 request.newPassword(), request.confirmPassword());
         // Every older token is now revoked (token version bumped); this session continues on fresh cookies.
         authCookieUtil.setAuthCookies(null, response, saved);
+        // LOGIN-RL-01: every older device cookie is unbound by the new hash; this browser gets one bound to it.
+        deviceTokens.remember(response, TenantContext.getSlug(), saved.getEmail().strip().toLowerCase(Locale.ROOT),
+                saved.getPassword(), null);
     }
 
     private User requireCurrentUser() {

@@ -16,7 +16,10 @@ import com.app.exception.DuplicateResourceException;
 import com.app.exception.InactiveAccountException;
 import com.app.model.User;
 import com.app.repository.UserRepository;
-import com.app.security.AuthUser;
+import com.app.exception.RateLimitExceededException;
+import com.app.security.StoreDeviceTokens;
+import com.app.security.StoreLoginProperties;
+import com.app.security.StoreLoginRateLimiter;
 import com.app.service.interfaces.FrontDeskAccessService;
 import com.app.service.interfaces.FeatureFlagService;
 import com.app.service.interfaces.OtpService;
@@ -29,11 +32,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Optional;
@@ -41,6 +42,9 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -48,8 +52,11 @@ class AuthServiceImplTest {
 
     @Mock
     private UserRepository userRepository;
-    @Mock
-    private AuthenticationManager authenticationManager;
+    @Spy
+    private StoreLoginRateLimiter loginRateLimiter = new StoreLoginRateLimiter(new StoreLoginProperties());
+    @Spy
+    private StoreDeviceTokens deviceTokens = new StoreDeviceTokens(
+            java.util.Base64.getEncoder().encodeToString(new byte[32]), new StoreLoginProperties(), true, "None");
     @Mock
     private AuthCookieUtil authCookieUtil;
     @Mock
@@ -97,17 +104,20 @@ class AuthServiceImplTest {
         loginOtpResendRequest = new LoginOtpResendRequest("challenge-123");
     }
 
+    @org.junit.jupiter.api.AfterEach
+    void clearTenant() {
+        com.app.tenancy.TenantContext.clear();
+    }
+
     @Test
     void login_Success() {
-        Authentication authentication = mock(Authentication.class);
-        AuthUser authUser = new AuthUser(testUser);
-        when(authentication.getPrincipal()).thenReturn(authUser);
-        when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class))).thenReturn(authentication);
-        when(userRepository.findByEmail(anyString())).thenReturn(Optional.of(testUser));
+        com.app.tenancy.TenantContext.set(com.app.tenancy.TenantIdentity.tenant("acme", "tenant_acme"));
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("password", "encodedPassword")).thenReturn(true);
         when(featureFlagService.isEnabled(FeatureFlagKey.LOGIN_OTP, testUser.getRoles())).thenReturn(false);
         when(frontDeskAccessService.getEffectivePermissions(testUser)).thenReturn(Set.of());
 
-        LoginResponse result = authService.login(loginRequest, response);
+        LoginResponse result = authService.login(loginRequest, request, response);
 
         assertNotNull(result);
         assertFalse(result.requiresOtp());
@@ -115,57 +125,97 @@ class AuthServiceImplTest {
         assertEquals(testUser.getEmail(), result.auth().email());
         assertEquals(testUser.getFullName(), result.auth().fullName());
         verify(authCookieUtil).setAuthCookies(null, response, testUser);
+        verify(response).addHeader(eq("Set-Cookie"), startsWith(StoreDeviceTokens.COOKIE_PREFIX));
     }
 
     @Test
     void login_Success_WhenLoginOtpEnabled_ReturnsChallenge() {
-        Authentication authentication = mock(Authentication.class);
-        AuthUser authUser = new AuthUser(testUser);
-        when(authentication.getPrincipal()).thenReturn(authUser);
-        when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class))).thenReturn(authentication);
-        when(userRepository.findByEmail(anyString())).thenReturn(Optional.of(testUser));
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("password", "encodedPassword")).thenReturn(true);
         when(featureFlagService.isEnabled(FeatureFlagKey.LOGIN_OTP, testUser.getRoles())).thenReturn(true);
         when(otpService.initiateLoginOtp(testUser.getEmail())).thenReturn("challenge-123");
 
-        LoginResponse result = authService.login(loginRequest, response);
+        LoginResponse result = authService.login(loginRequest, request, response);
 
         assertTrue(result.requiresOtp());
         assertEquals("challenge-123", result.challengeToken());
         assertEquals(testUser.getEmail(), result.email());
         assertNull(result.auth());
         verify(authCookieUtil, never()).setAuthCookies(any(), any(), any());
+        verify(response, never()).addHeader(any(), any()); // the device cookie waits for the code
     }
 
     @Test
     void login_Failure_InvalidCredentials() {
-        when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class)))
-                .thenThrow(new BadCredentialsException("Invalid credentials"));
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("password", "encodedPassword")).thenReturn(false);
 
-        assertThrows(BadCredentialsException.class, () -> authService.login(loginRequest, response));
+        BadCredentialsException e = assertThrows(BadCredentialsException.class,
+                () -> authService.login(loginRequest, request, response));
+        assertEquals("Bad credentials", e.getMessage());
     }
 
     @Test
-    void login_Failure_InactiveUser() {
-        testUser.setActive(false);
-        Authentication authentication = mock(Authentication.class);
-        AuthUser authUser = new AuthUser(testUser);
-        when(authentication.getPrincipal()).thenReturn(authUser);
-        when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class))).thenReturn(authentication);
-        when(userRepository.findByEmail(anyString())).thenReturn(Optional.of(testUser));
+    void login_UnknownEmail_ComparesADummyHash_andAnswersLikeAWrongPassword() {
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.empty());
+        when(passwordEncoder.encode(anyString())).thenReturn("dummyHash");
+        when(passwordEncoder.matches("password", "dummyHash")).thenReturn(true); // even a "match" never signs in
 
-        assertThrows(InactiveAccountException.class, () -> authService.login(loginRequest, response));
+        BadCredentialsException e = assertThrows(BadCredentialsException.class,
+                () -> authService.login(loginRequest, request, response));
+        assertEquals("Bad credentials", e.getMessage());
+        verify(passwordEncoder).matches("password", "dummyHash");
+    }
+
+    @Test
+    void login_InactiveUser_AnswersLikeAWrongPassword_afterTheCompare() {
+        testUser.setActive(false);
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("password", "encodedPassword")).thenReturn(true);
+
+        BadCredentialsException e = assertThrows(BadCredentialsException.class,
+                () -> authService.login(loginRequest, request, response));
+        assertEquals("Bad credentials", e.getMessage());
+        verify(passwordEncoder).matches("password", "encodedPassword");
     }
 
     @Test
     void login_Failure_UnverifiedUser() {
         testUser.setEmailVerified(false);
-        Authentication authentication = mock(Authentication.class);
-        AuthUser authUser = new AuthUser(testUser);
-        when(authentication.getPrincipal()).thenReturn(authUser);
-        when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class))).thenReturn(authentication);
-        when(userRepository.findByEmail(anyString())).thenReturn(Optional.of(testUser));
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("password", "encodedPassword")).thenReturn(true);
 
-        assertThrows(InactiveAccountException.class, () -> authService.login(loginRequest, response));
+        InactiveAccountException e = assertThrows(InactiveAccountException.class,
+                () -> authService.login(loginRequest, request, response));
+        assertEquals("Email address has not been verified.", e.getMessage());
+    }
+
+    @Test
+    void login_PasswordOver72Bytes_neverMatches() {
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("", "encodedPassword")).thenReturn(false);
+
+        assertThrows(BadCredentialsException.class,
+                () -> authService.login(new LoginRequest("test@example.com", "A1!" + "x".repeat(80)), request, response));
+        verify(passwordEncoder, never()).matches(startsWith("A1!"), anyString());
+    }
+
+    @Test
+    void login_FailuresAreThrottled_andTheRightPasswordIsRefunded() {
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("password", "encodedPassword")).thenReturn(true);
+        when(passwordEncoder.matches("wrong", "encodedPassword")).thenReturn(false);
+        when(featureFlagService.isEnabled(FeatureFlagKey.LOGIN_OTP, testUser.getRoles())).thenReturn(false);
+        LoginRequest wrong = new LoginRequest("test@example.com", "wrong");
+        // many right passwords cost the account nothing
+        for (int i = 0; i < 8; i++) {
+            authService.login(loginRequest, request, response);
+        }
+        for (int i = 0; i < 5; i++) {
+            assertThrows(BadCredentialsException.class, () -> authService.login(wrong, request, response));
+        }
+        assertThrows(RateLimitExceededException.class, () -> authService.login(wrong, request, response));
+        assertThrows(RateLimitExceededException.class, () -> authService.login(loginRequest, request, response));
     }
 
     @Test
@@ -231,7 +281,7 @@ class AuthServiceImplTest {
         when(userRepository.findByEmail(testUser.getEmail())).thenReturn(Optional.of(testUser));
         when(frontDeskAccessService.getEffectivePermissions(testUser)).thenReturn(Set.of());
 
-        AuthResponse result = authService.verifyLoginOtp(loginOtpVerificationRequest, response);
+        AuthResponse result = authService.verifyLoginOtp(loginOtpVerificationRequest, request, response);
 
         assertNotNull(result);
         assertEquals(testUser.getEmail(), result.email());
@@ -242,7 +292,7 @@ class AuthServiceImplTest {
     void verifyLoginOtp_Failure_InvalidChallenge() {
         when(otpService.getEmailFromLoginChallenge("challenge-123")).thenReturn(null);
 
-        assertThrows(BadRequestException.class, () -> authService.verifyLoginOtp(loginOtpVerificationRequest, response));
+        assertThrows(BadRequestException.class, () -> authService.verifyLoginOtp(loginOtpVerificationRequest, request, response));
     }
 
     @Test
@@ -250,7 +300,7 @@ class AuthServiceImplTest {
         when(otpService.getEmailFromLoginChallenge("challenge-123")).thenReturn(testUser.getEmail());
         when(otpService.verifyLoginOtp("challenge-123", "123456")).thenReturn(false);
 
-        assertThrows(BadRequestException.class, () -> authService.verifyLoginOtp(loginOtpVerificationRequest, response));
+        assertThrows(BadRequestException.class, () -> authService.verifyLoginOtp(loginOtpVerificationRequest, request, response));
     }
 
     @Test
