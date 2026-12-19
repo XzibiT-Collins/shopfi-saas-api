@@ -185,6 +185,22 @@ public class ThemeServiceImpl implements ThemeService {
                 }
             }
         }
+        if (files.favicon() != null) {
+            // FAVICON-01: like the logo, but no alt text (an icon is decoration in the browser's own UI)
+            checkFile(BrandingUploadService.Kind.FAVICON, files.favicon(), "favicon", errors);
+            BrandingUploadService.Kind k = BrandingUploadService.Kind.FAVICON;
+            JsonNode assets = working.get("assets");
+            if (assets != null && assets.isObject()) {
+                JsonNode fav = assets.get("favicon");
+                if (fav == null || fav.isNull()) {
+                    fav = ((ObjectNode) assets).putObject("favicon");
+                }
+                if (fav.isObject()) { // any other type is left for the schema to report
+                    ((ObjectNode) fav).put("url", validator.placeholderUrl(slug, BrandingUploadService.publicId(k, null)));
+                    plan.add(new Upload(k, null, files.favicon(), (d, u) -> ((ObjectNode) d.get("assets").get("favicon")).put("url", u)));
+                }
+            }
+        }
         for (Map.Entry<String, BrandingFile> e : new TreeMap<>(files.sectionImages()).entrySet()) {
             String id = e.getKey();
             if (id == null || !id.matches("^[a-z0-9][a-z0-9-]{0,39}$")) {
@@ -272,6 +288,7 @@ public class ThemeServiceImpl implements ThemeService {
         Set<String> urls = new HashSet<>();
         add(urls, doc.path("assets").path("logo").get("url"));
         add(urls, doc.path("assets").path("background").get("url"));
+        add(urls, doc.path("assets").path("favicon").get("url"));
         JsonNode home = doc.path("pages").path("home");
         if (home.isArray()) {
             for (JsonNode s : home) {

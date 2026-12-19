@@ -276,6 +276,9 @@ class ThemeCanonicalizerTest {
         stored.put("themeId", "slate");
         stored.set("tokens", catalog.tokens("ocean")); // catalog edited since: stored data is not re-skinned
         ObjectNode r = canon.resolveStored(stored, defaults());
+        // FAVICON-01: the only addition is the in-memory `assets.favicon: null` of a document stored before the favicon
+        assertThat(r.at("/assets/favicon").isNull()).isTrue();
+        ((ObjectNode) r.get("assets")).remove("favicon");
         assertThat(r).isEqualTo(stored);
     }
 

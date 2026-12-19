@@ -50,7 +50,7 @@ public class ThemeValidator {
     private static final Pattern VERSION_SEGMENT = Pattern.compile("^v[0-9]{1,12}$");
     /** Final path segment of a branding image: fixed names (optionally with the unique upload suffix). */
     static final Pattern BRANDING_FILE = Pattern.compile(
-            "^(?:(?:logo|background)(?:-[0-9a-f]{16})?|section-[a-z0-9-]+)\\.(?:png|jpe?g|webp)$");
+            "^(?:(?:logo|background|favicon)(?:-[0-9a-f]{16})?|section-[a-z0-9-]+)\\.(?:png|jpe?g|webp)$");
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$");
     private static final Pattern UNSAFE_CHARS = Pattern.compile("[<>\\u0000-\\u001F\\u007F]");
 
@@ -343,6 +343,7 @@ public class ThemeValidator {
     private void checkImageOwnership(JsonNode doc, String tenantSlug, Set<String> storedUrls, Errors errors) {
         check(doc.path("assets").path("logo").get("url"), "assets.logo.url", tenantSlug, storedUrls, errors);
         check(doc.path("assets").path("background").get("url"), "assets.background.url", tenantSlug, storedUrls, errors);
+        check(doc.path("assets").path("favicon").get("url"), "assets.favicon.url", tenantSlug, storedUrls, errors);
         JsonNode home = doc.path("pages").path("home");
         if (home.isArray()) {
             for (int i = 0; i < Math.min(home.size(), SLOT_MAX.get("home") + 1); i++) {
